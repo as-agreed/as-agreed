@@ -26,7 +26,7 @@ import json
 import os
 import re
 from dataclasses import dataclass
-from typing import Any, Callable, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from .commitment import number
 from .grades import CHECK_KINDS, check_check, relative_path
@@ -98,11 +98,23 @@ def follow_file(root: Optional[str], pointer: str) -> Optional[str]:
     return None
 
 
-# Calls that start another program or load code by name: off a limit over code whatever they are given
-SHELL_CALLS = ("os.system", "os.popen", "builtins.__import__", "importlib.import_module", "__import__", "eval",
-               "exec", "compile")
-SHELL_PREFIXES = ("os.exec", "os.spawn", "os.posix_spawn")
-SHELL_NAMES = ("system", "popen", "__import__", "import_module")  # also when reached by getattr or `from x import`
+# Standard modules that make no call out and start no program. The limit over code fails closed (security review 2,
+# finding 1): an import passes only when it is a local .py under the root that itself passes, or names one of these.
+# Anything else (an installed package, a standard module off this list, a compiled module) cannot be judged.
+ALLOWED_MODULES = frozenset((
+    "__future__", "abc", "argparse", "ast", "base64", "binascii", "bisect", "calendar", "collections",
+    "collections.abc", "contextlib", "copy", "csv", "dataclasses", "datetime", "decimal", "difflib", "enum",
+    "fnmatch", "fractions", "functools", "glob", "hashlib", "heapq", "io", "itertools", "json", "math", "numbers",
+    "operator", "os", "os.path", "pathlib", "posixpath", "pprint", "pwd", "random", "re", "shlex", "stat",
+    "statistics", "string", "struct", "sys", "textwrap", "time", "types", "typing", "unicodedata"))
+RISKY_MODULES = ("os", "sys", "posix")  # allowed, but some of their names start a program or reach any module
+RISKY_NAMES = ("system", "popen", "exec", "spawn", "posix_spawn", "fork", "modules")
+CODE_CALLS = ("eval", "exec", "compile", "__import__", "breakpoint")
+OPAQUE_CALLS = ("vars", "globals", "locals")
+NAME_CALLS = ("getattr", "setattr", "delattr", "hasattr")
+SAFE_DUNDERS = ("__name__", "__file__", "__doc__", "__version__", "__qualname__", "__module__", "__init__",
+                "__class__", "__all__")
+COMPILED = (".pyc", ".so", ".pyd")
 
 
 def _dotted(node: Any) -> Optional[str]:
@@ -114,8 +126,8 @@ def _dotted(node: Any) -> Optional[str]:
     return None
 
 
-def _shell_name(name: str) -> bool:
-    return name in SHELL_NAMES or name.startswith(("exec", "spawn", "posix_spawn"))
+def _risky_name(name: str) -> bool:
+    return any(name == r or name.startswith(r) for r in RISKY_NAMES)
 
 
 def _banned(name: str, banned: Iterable[str]) -> bool:
@@ -129,40 +141,9 @@ def _banned(name: str, banned: Iterable[str]) -> bool:
     return False
 
 
-def _scan(tree: ast.AST, banned: Tuple[str, ...]) -> Tuple[List[Tuple[int, str]], List[Tuple[int, Optional[str], List[str]]]]:
-    """The calls off the limit in one file, and its imports: (level, module, names) for each, to read local ones."""
-    hits: List[Tuple[int, str]] = []
-    imports: List[Tuple[int, Optional[str], List[str]]] = []
-    for node in ast.walk(tree):
-        line = getattr(node, "lineno", 0)
-        if isinstance(node, ast.Import):
-            for a in node.names:
-                imports.append((0, a.name, []))
-                if _banned(a.name, banned):
-                    hits.append((line, a.name))
-        elif isinstance(node, ast.ImportFrom):
-            names = [a.name for a in node.names]
-            imports.append((node.level, node.module, names))
-            mod = node.module or ""
-            if node.level == 0 and (_banned(mod, banned) or any(_banned(f"{mod}.{n}", banned) for n in names)):
-                hits.append((line, mod))
-            if mod in ("os", "builtins", "importlib") and any(_shell_name(n) for n in names):
-                hits.append((line, f"from {mod} import {', '.join(n for n in names if _shell_name(n))}"))
-        elif isinstance(node, ast.Call):
-            name = _dotted(node.func) or ""
-            if name in SHELL_CALLS or name.startswith(SHELL_PREFIXES):
-                hits.append((line, name))
-            elif name == "getattr" and any(isinstance(a, ast.Constant) and isinstance(a.value, str)
-                                           and (_shell_name(a.value) or _banned(a.value, banned)) for a in node.args):
-                hits.append((line, "getattr(..., a name off the limit)"))
-        elif isinstance(node, ast.Attribute) and _dotted(node) == "sys.modules":
-            hits.append((line, "sys.modules"))
-    return hits, imports
-
-
-def _local(fp: str, base: str, level: int, module: Optional[str], names: List[str]) -> List[str]:
-    """The files under the root that one import of `fp` would load, as Python would look for them beside the script
-    and at the root (review 1, finding 2e)."""
+def _stems(fp: str, base: str, level: int, module: str) -> List[str]:
+    """Where Python would look for `module` imported from `fp`: beside the file and at the root, or for a relative
+    import in the package `level` steps up."""
     if level:
         top = os.path.dirname(fp)
         for _ in range(level - 1):
@@ -170,18 +151,128 @@ def _local(fp: str, base: str, level: int, module: Optional[str], names: List[st
         dirs = [top]
     else:
         dirs = [os.path.dirname(fp), base]
-    mods = [module] if module else []
-    mods += [f"{module}.{n}" if module else n for n in names if n != "*"]
-    out = []
-    for d in dirs:
-        for m in mods:
-            parts = m.split(".")
-            for i in range(1, len(parts) + 1):
-                stem = os.path.join(d, *parts[:i])
-                for cand in (stem + ".py", os.path.join(stem, "__init__.py")):
-                    if os.path.isfile(cand) and cand not in out:
-                        out.append(cand)
+    return [os.path.join(d, *module.split(".")) for d in dirs] if module else list(dirs)
+
+
+def _local(stems: List[str]) -> List[str]:
+    out: List[str] = []
+    for stem in stems:
+        for cand in (stem + ".py", os.path.join(stem, "__init__.py")):
+            if os.path.isfile(cand) and cand not in out:
+                out.append(cand)
     return out
+
+
+def _compiled(stems: List[str]) -> bool:
+    for stem in stems:
+        d, name = os.path.split(stem)
+        try:
+            entries = os.listdir(d) if os.path.isdir(d) else []
+        except OSError:
+            return True
+        if any(e.startswith(name + ".") and e.endswith(COMPILED) for e in entries):
+            return True
+    return False
+
+
+class _Scan:
+    """One file's syntax tree, read fail-closed: `hits` are calls off the limit, `opaque` what code cannot judge,
+    `files` the local modules it imports."""
+
+    def __init__(self, fp: str, base: str, banned: Tuple[str, ...]):
+        self.fp, self.base, self.banned = fp, base, banned
+        self.hits: List[Tuple[int, str]] = []
+        self.opaque: List[Tuple[int, str]] = []
+        self.files: List[str] = []
+        self.aliases: Dict[str, str] = {}
+
+    def module(self, line: int, level: int, name: str) -> bool:
+        """Judge one imported module; True when it is allowed (local and queued, or on the allowlist)."""
+        stems = _stems(self.fp, self.base, level, name)
+        local = _local(stems)
+        if local:
+            self.files += local
+            return True
+        if _compiled(stems):
+            self.opaque.append((line, f"cannot judge {name}: a compiled module, no source to read"))
+            return False
+        if level:
+            self.opaque.append((line, f"cannot judge {'.' * level}{name}: a relative import with no file under the root"))
+            return False
+        if _banned(name, self.banned):
+            self.hits.append((line, name))
+            return False
+        if name in ALLOWED_MODULES:
+            return True
+        self.opaque.append((line, f"cannot judge {name}: not a local file, nor a standard module on the allowlist"))
+        return False
+
+    def imports(self, tree: ast.AST) -> None:
+        for node in ast.walk(tree):
+            line = getattr(node, "lineno", 0)
+            if isinstance(node, ast.Import):
+                for a in node.names:
+                    self.module(line, 0, a.name)
+                    if a.asname:
+                        self.aliases[a.asname] = a.name
+                    else:
+                        top = a.name.split(".")[0]
+                        self.aliases[top] = top
+            elif isinstance(node, ast.ImportFrom):
+                mod = node.module or ""
+                ok = self.module(line, node.level, mod) if mod else True
+                for a in node.names:
+                    if a.name == "*":
+                        if node.level == 0 and (mod in RISKY_MODULES or not ok):
+                            self.opaque.append((line, f"cannot judge `from {mod} import *`"))
+                        continue
+                    full = f"{mod}.{a.name}" if mod else a.name
+                    if node.level == 0 and mod in RISKY_MODULES and _risky_name(a.name):
+                        self.hits.append((line, f"from {mod} import {a.name}"))
+                    elif node.level == 0 and _banned(full, self.banned):
+                        self.hits.append((line, full))
+                    elif node.level or not mod:
+                        self.files += _local(_stems(self.fp, self.base, node.level, full))
+                    elif ok and full in ALLOWED_MODULES:
+                        self.aliases[a.asname or a.name] = full
+
+    def canonical(self, node: Any) -> Optional[str]:
+        name = _dotted(node)
+        if not name:
+            return None
+        head, _, rest = name.partition(".")
+        head = self.aliases.get(head, head)
+        return f"{head}.{rest}" if rest else head
+
+    def calls(self, tree: ast.AST) -> None:
+        bases = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
+        for node in ast.walk(tree):
+            line = getattr(node, "lineno", 0)
+            if isinstance(node, ast.Attribute):
+                full = self.canonical(node) or ""
+                head, _, tail = full.partition(".")
+                if head in RISKY_MODULES and tail and _risky_name(tail.split(".")[0]):
+                    self.hits.append((line, full))
+                if node.attr.startswith("__") and node.attr.endswith("__") and node.attr not in SAFE_DUNDERS:
+                    self.opaque.append((line, f"cannot judge an access to {node.attr}"))
+            elif isinstance(node, ast.Name):
+                if node.id == "__builtins__":
+                    self.opaque.append((line, "cannot judge an access to __builtins__"))
+                elif id(node) not in bases and self.aliases.get(node.id) in RISKY_MODULES \
+                        and isinstance(node.ctx, ast.Load):
+                    self.opaque.append((line, f"cannot judge {node.id} passed on as a value"))
+            elif isinstance(node, ast.Call):
+                name = self.canonical(node.func) or ""
+                if name in CODE_CALLS:
+                    self.hits.append((line, name))
+                elif name in OPAQUE_CALLS:
+                    self.opaque.append((line, f"cannot judge {name}()"))
+                elif name in NAME_CALLS:
+                    arg = node.args[1] if len(node.args) > 1 else None
+                    if not (isinstance(arg, ast.Constant) and isinstance(arg.value, str)):
+                        self.opaque.append((line, f"cannot judge {name} with a name built at run time"))
+                    elif _risky_name(arg.value) or arg.value in CODE_CALLS or _banned(arg.value, self.banned):
+                        self.hits.append((line, f"{name}(..., {arg.value!r})"))
 
 
 def _no_call(real: str, path: str, modules: Optional[List[str]], base: str) -> Measure:
@@ -197,12 +288,15 @@ def _no_call(real: str, path: str, modules: Optional[List[str]], base: str) -> M
                 return Measure(kind, False, None, f"{os.path.relpath(os.path.join(d, linked[0]), base)} is a linked "
                                                   f"directory, so {path} is not read whole")
             queue += sorted(os.path.join(d, n) for n in ns if n.endswith(".py"))
+            if any(n.endswith(COMPILED) for n in ns) and not any(n.endswith(".py") for n in ns):
+                return Measure(kind, False, None, f"{os.path.relpath(d, base)} holds compiled modules only")
     else:
         queue = []
     if not queue:
         return Measure(kind, False, None, f"no Python file at {path}")
     seen: List[str] = []
     hits: List[str] = []
+    opaque: List[str] = []
     while queue:
         fp = queue.pop(0)
         rp = os.path.realpath(fp)
@@ -219,14 +313,20 @@ def _no_call(real: str, path: str, modules: Optional[List[str]], base: str) -> M
             tree = ast.parse(data, filename=os.path.basename(rp))
         except (SyntaxError, ValueError, LookupError, UnicodeError, MemoryError, RecursionError) as e:
             return Measure(kind, False, None, f"{os.path.relpath(rp, base)} does not parse: {type(e).__name__}")
-        found, imports = _scan(tree, banned)
-        hits += [f"{os.path.relpath(rp, base)}:{line} {name}" for line, name in found]
-        for level, module, names in imports:
-            queue += [c for c in _local(rp, base, level, module, names) if os.path.realpath(c) not in seen]
+        s = _Scan(rp, base, banned)
+        s.imports(tree)
+        s.calls(tree)
+        rel = os.path.relpath(rp, base)
+        hits += [f"{rel}:{line} {name}" for line, name in s.hits]
+        opaque += [f"{rel}:{line} {why}" for line, why in s.opaque]
+        queue += [c for c in s.files if os.path.realpath(c) not in seen]
     if hits:
         return Measure(kind, True, False, f"{len(hits)} call(s) off the limit on {path}: " + "; ".join(hits[:10]))
-    return Measure(kind, True, True, f"{len(seen)} file(s) on {path}, with the local files they import, import no "
-                                     f"network module or model client and start no program; read from the syntax "
+    if opaque:
+        return Measure(kind, False, None, f"{len(opaque)} place(s) on {path} code cannot judge, so the limit is not "
+                                          f"read as met: " + "; ".join(opaque[:10]))
+    return Measure(kind, True, True, f"{len(seen)} file(s) on {path}, with the local files they import, import only "
+                                     f"standard modules on the allowlist and start no program; read from the syntax "
                                      f"tree, never run")
 
 
@@ -291,9 +391,9 @@ def same(a: Any, b: Any) -> bool:
 
 
 def _leaves(data: Any) -> Iterable[Any]:
+    """The values of a JSON document; a key is never a value (security review 2, finding 2)."""
     if isinstance(data, dict):
-        for k, v in data.items():
-            yield k
+        for v in data.values():
             yield from _leaves(v)
     elif isinstance(data, list):
         for v in data:
@@ -330,10 +430,21 @@ def _stated(text: str, value: Any) -> bool:
     return False
 
 
+def _equals(rest: str, value: Any) -> bool:
+    """The rest of a field's line, stripped of quotes and trailing punctuation, equals the value: containing it is not
+    enough ("status: not sent" does not state "sent"; review 2, finding 2)."""
+    r = rest.strip()
+    for _ in range(2):
+        r = r.strip("\"'`").rstrip(".,;").strip()
+    if isinstance(value, bool):
+        return r.casefold() in ("true", "false") and (r.casefold() == "true") is value
+    return same(r, value)
+
+
 def value_in(text: Optional[str], value: Any, key: Optional[str] = None) -> bool:
     """The value is stated in the evidence text.
     JSON: a value equal to it under `key` where the JSON holds that key, else any leaf.
-    Plain text with a `key`: the key and the value on one line (`key: value` or `key = value`).
+    Plain text with a `key`: the rest of the key's line equals the value (`key: value` or `key = value`).
     Plain text without a key: the value anywhere, as whole words.
     Evidence too deep or too large to read states nothing (review 1, finding 5)."""
     if not isinstance(text, str) or value is None:
@@ -346,14 +457,13 @@ def value_in(text: Optional[str], value: Any, key: Optional[str] = None) -> bool
             return False  # JSON code cannot read whole is not read as plain text either
     try:
         if isinstance(data, (dict, list)):
-            keyed = _under(data, key) if key else []
-            if keyed:
-                return any(same(leaf, value) for v in keyed for leaf in _leaves(v))
+            if key:  # the JSON must hold the field; no other value stands in for it (review 2, finding 2)
+                return any(same(leaf, value) for v in _under(data, key) for leaf in _leaves(v))
             return any(same(leaf, value) for leaf in _leaves(data))
     except (RecursionError, MemoryError):
         return False
     if key:
         head = re.compile(rf"(?<![\w-]){re.escape(key)}(?![\w-])\s*[:=]\s*(.*)$", re.I)
         rests = [m.group(1) for m in (head.search(line) for line in text.splitlines()) if m]
-        return any(_stated(rest, value) for rest in rests)
+        return any(_equals(rest, value) for rest in rests)
     return _stated(text, value)

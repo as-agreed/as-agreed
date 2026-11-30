@@ -377,5 +377,21 @@ class SecurityReview1(Case):
             decide(rec, r, check_grades(rec, r))
 
 
+class SecurityReview2Grades(Case):
+    """Security review 2, finding 2, through the grade check: probes 4a and 4c read short."""
+
+    def test_4a(self):
+        p = self.put("r4/a.json", json.dumps({"payment_failed": True}))
+        _, g = self.one([machine_term("tool result")],
+                        {"values": {"payment_sent": True}, "evidence": {"payment_sent": ev("tool result", p, "t")}})
+        self.assertEqual(g.status, SHORT)
+
+    def test_4c(self):
+        rec = [machine_term("tool result", field="status", equals="sent")]
+        p = self.put("r4/c.txt", "status: not sent\n")
+        _, g = self.one(rec, {"values": {"status": "sent"}, "evidence": {"status": ev("tool result", p, "t")}})
+        self.assertEqual(g.status, SHORT)
+
+
 if __name__ == "__main__":
     unittest.main()

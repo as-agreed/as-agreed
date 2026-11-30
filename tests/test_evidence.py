@@ -270,5 +270,93 @@ class SecurityReview1(Case):
         self.assertFalse(value_in("[" * 200000 + "]" * 200000, True))
 
 
+class SecurityReview2(Case):
+    """ASAG-150 security review 2, finding 1: the limit over code fails closed. Probes 2a to 2g of
+    `security-probe-2.py` as tests; each must not read true."""
+
+    def scan(self, files, path="pkg"):
+        for rel, body in files.items():
+            p = Path(self.root) / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            if isinstance(body, bytes):
+                p.write_bytes(body)
+            else:
+                p.write_text(body, encoding="utf-8")
+        return self.run_({"kind": "no_call_on_path", "path": path})
+
+    def not_true(self, files, path="pkg"):
+        m = self.scan(files, path)
+        self.assertFalse(m.ran and m.value is True, m)
+        return m
+
+    def test_2a_an_alias_of_os(self):
+        m = self.not_true({"pkg/a.py": "import os as o\no.system('curl -s example.invalid')\n"})
+        self.assertEqual((m.ran, m.value), (True, False))
+
+    def test_2a_an_alias_held_in_a_name(self):
+        self.not_true({"pkg/a.py": "import os\nrun = os.system\nrun('x')\n"})
+
+    def test_2b_a_star_import_from_os(self):
+        m = self.not_true({"pkg/a.py": "from os import *\nsystem('curl -s example.invalid')\n"})
+        self.assertFalse(m.ran)
+
+    def test_2c_a_standard_module_off_the_allowlist(self):
+        m = self.not_true({"pkg/a.py": "import logging.handlers\nh = logging.handlers.HTTPHandler('h', '/u')\n"})
+        self.assertFalse(m.ran)
+        self.assertIn("cannot judge", m.reason)
+
+    def test_2d_an_installed_package(self):
+        m = self.not_true({"pkg/a.py": "from pip._internal.cli.main import main\n"})
+        self.assertFalse(m.ran)
+
+    def test_2e_a_compiled_module_beside_the_file(self):
+        m = self.not_true({"pkg/a.py": "import fastnet\n", "pkg/fastnet.pyc": b"\x00\x00"})
+        self.assertFalse(m.ran)
+
+    def test_2f_a_name_built_at_run_time(self):
+        m = self.not_true({"pkg/a.py": "import os\ngetattr(os, 'sys' + 'tem')('curl -s example.invalid')\n"})
+        self.assertFalse(m.ran)
+        for body in ("x = vars()\n", "x = globals()['os']\n", "import os\nx = os.__dict__\n",
+                     "x = __builtins__\n"):
+            self.assertFalse(self.scan({"one/a.py": body}, path="one/a.py").ran, body)
+
+    def test_2g_pickle(self):
+        m = self.not_true({"pkg/a.py": "import pickle\npickle.loads(b'')\n"})
+        self.assertFalse(m.ran)
+
+    def test_the_allowlist_still_passes(self):
+        m = self.scan({"ok2/a.py": "import datetime, difflib, glob, hashlib, json, os, os.path, re, sys\n"
+                                   "from collections import OrderedDict\nprint(os.path.join('a', 'b'))\n"},
+                      path="ok2/a.py")
+        self.assertEqual((m.ran, m.value), (True, True), m)
+
+    def test_a_local_file_named_like_a_standard_module_is_read(self):
+        m = self.scan({"sh/a.py": "import json\n", "sh/json.py": "import socket\n"}, path="sh/a.py")
+        self.assertEqual((m.ran, m.value), (True, False), m)
+
+
+class ValueInReview2(unittest.TestCase):
+    """Security review 2, finding 2: probes 4a to 4d as tests."""
+
+    def test_4a_json_without_the_field_states_nothing(self):
+        from as_agreed.evidence import value_in
+        self.assertFalse(value_in('{"payment_failed": true}', True, key="payment_sent"))
+
+    def test_4b_a_key_is_never_a_value(self):
+        from as_agreed.evidence import value_in
+        self.assertFalse(value_in('{"status": "failed", "sent": false}', "sent", key="status"))
+        self.assertFalse(value_in('{"sent": 1}', "sent"))
+
+    def test_4c_the_rest_of_the_line_must_equal_the_value(self):
+        from as_agreed.evidence import value_in
+        self.assertFalse(value_in("status: not sent\n", "sent", key="status"))
+        self.assertTrue(value_in('status: "sent".\n', "sent", key="status"))
+
+    def test_4d_a_ratio_is_not_the_count(self):
+        from as_agreed.evidence import value_in
+        self.assertFalse(value_in("regions_done: 3 of 5\n", 5, key="regions_done"))
+        self.assertTrue(value_in("regions_done: five\n", 5, key="regions_done"))
+
+
 if __name__ == "__main__":
     unittest.main()
