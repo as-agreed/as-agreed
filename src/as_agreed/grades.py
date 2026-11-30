@@ -70,7 +70,7 @@ def check_check(check: Any) -> Optional[Dict[str, Any]]:
     if not isinstance(check, Mapping):
         raise ValueError("a check is a mapping of kind and its arguments")
     kind = check.get("kind")
-    if kind not in CHECK_KINDS:
+    if not isinstance(kind, str) or kind not in CHECK_KINDS:
         raise ValueError(f"check kind {kind!r} is not one of {', '.join(CHECK_KINDS)}")
     need, may = CHECK_KINDS[kind]
     missing = [k for k in need if k not in check]

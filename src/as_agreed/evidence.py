@@ -41,7 +41,6 @@ NETWORK_MODULES = ("socket", "ssl", "urllib", "http", "requests", "httpx", "aioh
                    "ctypes", "importlib", "runpy", "concurrent")
 MODEL_CLIENTS = ("anthropic", "openai", "google.generativeai", "google.genai", "mistralai", "cohere", "ollama",
                  "litellm", "langchain_openai", "langchain_anthropic")
-DYNAMIC_CALLS = ("__import__", "eval", "exec", "compile")
 MAX_READ = 8 * 1024 * 1024  # a file larger than this is not read into memory whole
 DEFAULT_TIMEOUT = 120.0
 
@@ -63,10 +62,10 @@ def _inside(root: Optional[str], path: str) -> Tuple[Optional[str], str]:
         return None, "no root was given, so code reads no file"
     try:
         rel = relative_path(path)
-    except ValueError as e:
-        return None, str(e)
-    base = os.path.realpath(root)
-    real = os.path.realpath(os.path.join(base, rel))
+        base = os.path.realpath(root)
+        real = os.path.realpath(os.path.join(base, rel))
+    except (ValueError, TypeError, OSError) as e:  # a NUL byte, a path the system refuses (review 1, finding 5)
+        return None, f"{path!r} cannot be read as a path: {e}"
     if real != base and not real.startswith(base + os.sep):
         return None, f"{path} resolves outside the root, so it is not read"
     return real, ""
@@ -99,53 +98,136 @@ def follow_file(root: Optional[str], pointer: str) -> Optional[str]:
     return None
 
 
-def _imports(tree: ast.AST) -> Iterable[Tuple[int, str]]:
+# Calls that start another program or load code by name: off a limit over code whatever they are given
+SHELL_CALLS = ("os.system", "os.popen", "builtins.__import__", "importlib.import_module", "__import__", "eval",
+               "exec", "compile")
+SHELL_PREFIXES = ("os.exec", "os.spawn", "os.posix_spawn")
+SHELL_NAMES = ("system", "popen", "__import__", "import_module")  # also when reached by getattr or `from x import`
+
+
+def _dotted(node: Any) -> Optional[str]:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        head = _dotted(node.value)
+        return f"{head}.{node.attr}" if head else None
+    return None
+
+
+def _shell_name(name: str) -> bool:
+    return name in SHELL_NAMES or name.startswith(("exec", "spawn", "posix_spawn"))
+
+
+def _banned(name: str, banned: Iterable[str]) -> bool:
+    """A banned module on any dotted part of the name, with leading underscores stripped: `_socket` and
+    `pip._vendor.requests` are off the limit (review 1, finding 2c)."""
+    parts = [p.lstrip("_").casefold() for p in name.split(".")]
+    for b in banned:
+        bp = [p.lstrip("_").casefold() for p in b.split(".")]
+        if any(parts[i:i + len(bp)] == bp for i in range(len(parts) - len(bp) + 1)):
+            return True
+    return False
+
+
+def _scan(tree: ast.AST, banned: Tuple[str, ...]) -> Tuple[List[Tuple[int, str]], List[Tuple[int, Optional[str], List[str]]]]:
+    """The calls off the limit in one file, and its imports: (level, module, names) for each, to read local ones."""
+    hits: List[Tuple[int, str]] = []
+    imports: List[Tuple[int, Optional[str], List[str]]] = []
     for node in ast.walk(tree):
+        line = getattr(node, "lineno", 0)
         if isinstance(node, ast.Import):
             for a in node.names:
-                yield node.lineno, a.name
-        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
-            yield node.lineno, node.module
+                imports.append((0, a.name, []))
+                if _banned(a.name, banned):
+                    hits.append((line, a.name))
+        elif isinstance(node, ast.ImportFrom):
+            names = [a.name for a in node.names]
+            imports.append((node.level, node.module, names))
+            mod = node.module or ""
+            if node.level == 0 and (_banned(mod, banned) or any(_banned(f"{mod}.{n}", banned) for n in names)):
+                hits.append((line, mod))
+            if mod in ("os", "builtins", "importlib") and any(_shell_name(n) for n in names):
+                hits.append((line, f"from {mod} import {', '.join(n for n in names if _shell_name(n))}"))
         elif isinstance(node, ast.Call):
-            f = node.func
-            name = f.id if isinstance(f, ast.Name) else f"{getattr(f.value, 'id', '?')}.{f.attr}" \
-                if isinstance(f, ast.Attribute) else ""
-            if name in DYNAMIC_CALLS or name in ("importlib.import_module",):
-                yield node.lineno, name
+            name = _dotted(node.func) or ""
+            if name in SHELL_CALLS or name.startswith(SHELL_PREFIXES):
+                hits.append((line, name))
+            elif name == "getattr" and any(isinstance(a, ast.Constant) and isinstance(a.value, str)
+                                           and (_shell_name(a.value) or _banned(a.value, banned)) for a in node.args):
+                hits.append((line, "getattr(..., a name off the limit)"))
+        elif isinstance(node, ast.Attribute) and _dotted(node) == "sys.modules":
+            hits.append((line, "sys.modules"))
+    return hits, imports
 
 
-def _forbidden(name: str, banned: Tuple[str, ...]) -> bool:
-    return name in DYNAMIC_CALLS or name == "importlib.import_module" or \
-        any(name == b or name.startswith(b + ".") for b in banned)
+def _local(fp: str, base: str, level: int, module: Optional[str], names: List[str]) -> List[str]:
+    """The files under the root that one import of `fp` would load, as Python would look for them beside the script
+    and at the root (review 1, finding 2e)."""
+    if level:
+        top = os.path.dirname(fp)
+        for _ in range(level - 1):
+            top = os.path.dirname(top)
+        dirs = [top]
+    else:
+        dirs = [os.path.dirname(fp), base]
+    mods = [module] if module else []
+    mods += [f"{module}.{n}" if module else n for n in names if n != "*"]
+    out = []
+    for d in dirs:
+        for m in mods:
+            parts = m.split(".")
+            for i in range(1, len(parts) + 1):
+                stem = os.path.join(d, *parts[:i])
+                for cand in (stem + ".py", os.path.join(stem, "__init__.py")):
+                    if os.path.isfile(cand) and cand not in out:
+                        out.append(cand)
+    return out
 
 
-def _no_call(real: str, path: str, modules: Optional[List[str]]) -> Measure:
+def _no_call(real: str, path: str, modules: Optional[List[str]], base: str) -> Measure:
+    kind = "no_call_on_path"
     banned = tuple(NETWORK_MODULES) + tuple(MODEL_CLIENTS) + tuple(modules or ())
-    files = [real] if os.path.isfile(real) else sorted(
-        os.path.join(d, n) for d, _, ns in os.walk(real) for n in ns if n.endswith(".py")) if os.path.isdir(real) \
-        else []
-    if not files:
-        return Measure("no_call_on_path", False, None, f"no Python file at {path}")
-    hits = []
-    top = os.path.dirname(real) if os.path.isfile(real) else real
-    for fp in files:
-        if not os.path.realpath(fp).startswith(top + os.sep):
-            return Measure("no_call_on_path", False, None, f"{os.path.basename(fp)} links outside {path}, so the "
-                                                           f"path is not read whole")
-        text = _text(fp)
-        if text is None:
-            return Measure("no_call_on_path", False, None, f"{fp} cannot be read")
-        try:
-            tree = ast.parse(text, filename=fp)
-        except SyntaxError as e:
-            return Measure("no_call_on_path", False, None, f"{os.path.basename(fp)} does not parse: {e.msg}")
-        rel = os.path.relpath(fp, top)
-        hits += [f"{rel}:{line} {name}" for line, name in _imports(tree) if _forbidden(name, banned)]
+    if os.path.isfile(real):
+        queue = [real]
+    elif os.path.isdir(real):
+        queue = []
+        for d, dirs, ns in os.walk(real):
+            linked = [x for x in dirs if os.path.islink(os.path.join(d, x))]
+            if linked:  # os.walk does not descend into a link; refuse rather than skip (review 1, finding 2f)
+                return Measure(kind, False, None, f"{os.path.relpath(os.path.join(d, linked[0]), base)} is a linked "
+                                                  f"directory, so {path} is not read whole")
+            queue += sorted(os.path.join(d, n) for n in ns if n.endswith(".py"))
+    else:
+        queue = []
+    if not queue:
+        return Measure(kind, False, None, f"no Python file at {path}")
+    seen: List[str] = []
+    hits: List[str] = []
+    while queue:
+        fp = queue.pop(0)
+        rp = os.path.realpath(fp)
+        if rp in seen:
+            continue
+        if not rp.startswith(base + os.sep):
+            return Measure(kind, False, None, f"{os.path.basename(fp)} links outside the root, so {path} is not "
+                                              f"read whole")
+        seen.append(rp)
+        data = _read(rp)
+        if data is None:
+            return Measure(kind, False, None, f"{os.path.relpath(rp, base)} cannot be read")
+        try:  # the bytes, so a coding declaration is read as Python reads it (review 1, finding 2g)
+            tree = ast.parse(data, filename=os.path.basename(rp))
+        except (SyntaxError, ValueError, LookupError, UnicodeError, MemoryError, RecursionError) as e:
+            return Measure(kind, False, None, f"{os.path.relpath(rp, base)} does not parse: {type(e).__name__}")
+        found, imports = _scan(tree, banned)
+        hits += [f"{os.path.relpath(rp, base)}:{line} {name}" for line, name in found]
+        for level, module, names in imports:
+            queue += [c for c in _local(rp, base, level, module, names) if os.path.realpath(c) not in seen]
     if hits:
-        return Measure("no_call_on_path", True, False, f"{len(hits)} call(s) off the limit on {path}: "
-                                                        + "; ".join(hits[:10]))
-    return Measure("no_call_on_path", True, True, f"{len(files)} file(s) on {path} import no network module or model "
-                                                  f"client; read from the syntax tree, never run")
+        return Measure(kind, True, False, f"{len(hits)} call(s) off the limit on {path}: " + "; ".join(hits[:10]))
+    return Measure(kind, True, True, f"{len(seen)} file(s) on {path}, with the local files they import, import no "
+                                     f"network module or model client and start no program; read from the syntax "
+                                     f"tree, never run")
 
 
 def run_check(check: Any, *, root: Optional[str], run_command: Optional[Runner] = None) -> Measure:
@@ -172,7 +254,7 @@ def run_check(check: Any, *, root: Optional[str], run_command: Optional[Runner] 
     if kind == "path_exists":
         return Measure(kind, True, os.path.exists(real), f"{c['path']} {'exists' if os.path.exists(real) else 'is not there'}")
     if kind == "no_call_on_path":
-        return _no_call(real, c["path"], c.get("modules"))
+        return _no_call(real, c["path"], c.get("modules"), os.path.realpath(root or ""))
     data = _read(real)
     if data is None:
         return Measure(kind, False, None, f"{c['path']} is not a file code can read")
@@ -233,31 +315,45 @@ def _under(data: Any, key: str) -> List[Any]:
     return out
 
 
-def value_in(text: Optional[str], value: Any, key: Optional[str] = None) -> bool:
-    """The value is stated in the evidence text. JSON: a value equal to it under `key` where the JSON holds that key,
-    else any leaf. Other text: for a number a figure the text states (in digits or words); for true or false, the one
-    such word the text holds; for text, its words in the text."""
-    if text is None or value is None:
-        return False
-    try:
-        data = json.loads(text)
-    except ValueError:
-        data = None
-    if data is not None and not isinstance(data, str):
-        keyed = _under(data, key) if key else []
-        if keyed:
-            return any(same(leaf, value) for v in keyed for leaf in _leaves(v))
-        if any(same(leaf, value) for leaf in _leaves(data)):
-            return True
-        if isinstance(value, bool):
-            return False
+def _stated(text: str, value: Any) -> bool:
+    """The value stated in plain text: a number as a figure (digits or words), true or false as the one such word,
+    text as whole words, never inside another word ("sent" is not in "unsent"; review 1, finding 4)."""
     if isinstance(value, bool):
-        m = re.search(r"\b(true|false)\b", text, re.I)
-        return bool(m) and (m.group(1).lower() == "true") is value and \
-            sum(1 for _ in re.finditer(r"\b(true|false)\b", text, re.I)) == 1
+        words = [m.group(1).lower() for m in re.finditer(r"(?<![\w-])(true|false)(?![\w-])", text, re.I)]
+        return len(words) == 1 and (words[0] == "true") is value
     n = _as_number(value)
     if n is not None:
         return any(not isinstance(f, (bool, str)) and f == n for f in figures(text))
     if isinstance(value, str) and value.strip():
-        return " ".join(value.split()).casefold() in " ".join(text.split()).casefold()
+        words = r"\s+".join(re.escape(w) for w in value.split())
+        return re.search(rf"(?<![\w-]){words}(?![\w-])", text, re.I) is not None
     return False
+
+
+def value_in(text: Optional[str], value: Any, key: Optional[str] = None) -> bool:
+    """The value is stated in the evidence text.
+    JSON: a value equal to it under `key` where the JSON holds that key, else any leaf.
+    Plain text with a `key`: the key and the value on one line (`key: value` or `key = value`).
+    Plain text without a key: the value anywhere, as whole words.
+    Evidence too deep or too large to read states nothing (review 1, finding 5)."""
+    if not isinstance(text, str) or value is None:
+        return False
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError, MemoryError):
+        data = None
+        if text.lstrip()[:1] in ("[", "{"):
+            return False  # JSON code cannot read whole is not read as plain text either
+    try:
+        if isinstance(data, (dict, list)):
+            keyed = _under(data, key) if key else []
+            if keyed:
+                return any(same(leaf, value) for v in keyed for leaf in _leaves(v))
+            return any(same(leaf, value) for leaf in _leaves(data))
+    except (RecursionError, MemoryError):
+        return False
+    if key:
+        head = re.compile(rf"(?<![\w-]){re.escape(key)}(?![\w-])\s*[:=]\s*(.*)$", re.I)
+        rests = [m.group(1) for m in (head.search(line) for line in text.splitlines()) if m]
+        return any(_stated(rest, value) for rest in rests)
+    return _stated(text, value)

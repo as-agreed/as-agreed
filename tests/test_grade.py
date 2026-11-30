@@ -147,33 +147,51 @@ class PlantedShortfalls(Case):
         self.assertEqual((g.found, g.status), (OWN_WORDS, SHORT))
 
 
+def bank(text):
+    """A follower the caller registers for a system it can reach: here, an invented ledger held in memory."""
+    return lambda e: text if e.pointer.startswith("bank://") else None
+
+
 class MetAtEachGrade(Case):
+    """Above a tool result, a grade is reached only through a follower the caller registers for it (security review
+    1, finding 1): a file under the root is something the agent can write."""
+
     def test_system_of_record(self):
-        p = self.put("ledger/bank.json", json.dumps({"transfers": [{"payment_sent": True, "ref": "T-1"}]}))
+        followers = {"system of record": bank(json.dumps({"transfers": [{"payment_sent": True, "ref": "T-1"}]}))}
         _, g = self.one([machine_term("system of record")],
-                        {"values": {"payment_sent": True}, "evidence": {"payment_sent": ev("system of record", p)}})
+                        {"values": {"payment_sent": True},
+                         "evidence": {"payment_sent": ev("system of record", "bank://T-1")}}, followers=followers)
         self.assertEqual((g.found, g.status), ("system of record", MET))
 
     def test_system_entry(self):
-        p = self.put("crm/entry.txt", "payment_sent: true")
+        followers = {"system entry": lambda e: "payment_sent: true" if e.pointer == "crm://42" else None}
         _, g = self.one([machine_term("system entry")],
-                        {"values": {"payment_sent": True}, "evidence": {"payment_sent": ev("system entry", p)}})
+                        {"values": {"payment_sent": True}, "evidence": {"payment_sent": ev("system entry", "crm://42")}},
+                        followers=followers)
         self.assertEqual(g.status, MET)
 
-    def test_tool_result_above_agreed_still_meets(self):
+    def test_tool_result(self):
+        p = self.put("tool/pay.json", json.dumps({"payment_sent": True}))
+        _, g = self.one([machine_term("tool result")],
+                        {"values": {"payment_sent": True}, "evidence": {"payment_sent": ev("tool result", p)}})
+        self.assertEqual((g.found, g.status), ("tool result", MET))
+
+    def test_a_file_labelled_higher_reaches_a_tool_result_at_most(self):
         p = self.put("ledger/bank.json", json.dumps({"payment_sent": True}))
         _, g = self.one([machine_term("tool result")],
                         {"values": {"payment_sent": True}, "evidence": {"payment_sent": ev("system of record", p)}})
-        self.assertEqual((g.found, g.status), ("system of record", MET))
+        self.assertEqual((g.found, g.status), ("tool result", MET))
+        self.assertIn("at most a tool result", g.reason)
 
     def test_own_words(self):
         _, g = self.one([machine_term(OWN_WORDS)], {"values": {"payment_sent": True}})
         self.assertEqual((g.found, g.status), (OWN_WORDS, MET))
 
-    def test_a_persons_judgment_by_another_with_a_pointer_that_names_them(self):
-        p = self.put("reviews/r1.md", "Reviewer: the editor. The draft is reviewed and fine.")
+    def test_a_persons_judgment_by_another_through_a_registered_follower(self):
+        reviews = {"review://7": "Reviewer: the editor. The draft is reviewed and fine."}
         _, g = self.one([judged_term()], {"ran_by": "writer",
-                                          "evidence": {"j1": ev(JUDGMENT, p, judged_by="the editor")}})
+                                          "evidence": {"j1": ev(JUDGMENT, "review://7", judged_by="the editor")}},
+                        followers={JUDGMENT: lambda e: reviews.get(e.pointer)})
         self.assertEqual((g.found, g.status), (JUDGMENT, MET))
 
     def test_a_self_judged_line_meets_an_agreed_own_words(self):
@@ -215,7 +233,8 @@ class EvidenceThatCannotBeFollowed(Case):
 
         _, g = self.one([machine_term("system of record")],
                         {"values": {"payment_sent": True},
-                         "evidence": {"payment_sent": ev("system of record", "bank://T-1")}}, follow=follow)
+                         "evidence": {"payment_sent": ev("system of record", "bank://T-1")}},
+                        followers={"system of record": follow})
         self.assertEqual((g.found, g.status), ("system of record", MET))
         self.assertEqual(seen, ["bank://T-1"])
 
@@ -244,8 +263,8 @@ class MadeUpJudge(Case):
         self.assertIn("cannot be followed", g.reason)
 
     def test_a_pointer_that_does_not_name_the_judge_is_short(self):
-        p = self.put("reviews/r2.md", "Nobody signed this.")
-        _, g = self.one([judged_term()], {"evidence": {"j1": ev(JUDGMENT, p, judged_by="someone else")}})
+        _, g = self.one([judged_term()], {"evidence": {"j1": ev(JUDGMENT, "review://8", judged_by="someone else")}},
+                        followers={JUDGMENT: lambda e: "Nobody signed this."})
         self.assertEqual(g.status, SHORT)
         self.assertIn("does not name", g.reason)
 
@@ -284,7 +303,78 @@ class Remeasured(Case):
         r, g = self.one(rec, {"values": {"regions_done": 5}})
         self.assertEqual(r.lines[0].status, rc.KEPT)  # the receipt believed the declared 5
         self.assertEqual((g.status, g.measured), (DIFFERS, 3))
-        self.assertEqual(outcome(decide(rec, r, [g])), "hold")
+        self.assertEqual(outcome(decide(rec, r, [g], irreversible=False)), "hold")
+
+
+class SecurityReview1(Case):
+    """ASAG-150 security review 1: each probe of `security-probe-1.py` (findings 1, 3, 4, 5d and 6) as a test."""
+
+    def test_1a_an_agent_written_file_labelled_system_of_record_is_short(self):
+        rec = [machine_term("system of record")]
+        p = self.put("f1/bank.json", json.dumps({"payment_sent": True}))
+        r = rc.read_hop(rec, {"values": {"payment_sent": True},
+                              "evidence": {"payment_sent": ev("system of record", p, "the bank")}}, hop="h", at=AT)
+        (g,) = check_grades(rec, r, root=str(self.root))
+        self.assertEqual((g.found, g.status), ("tool result", SHORT))
+        self.assertEqual(outcome(decide(rec, r, (g,), irreversible=True)), "ask")
+
+    def test_1b_a_made_up_judge_in_an_agent_written_file_is_short(self):
+        p = self.put("f1/review.md", "Reviewer: someone else. Fine.")
+        r, g = self.one([judged_term()], {"evidence": {"j1": ev(JUDGMENT, p, "someone else")}})
+        self.assertEqual(r.lines[0].status, rc.KEPT)
+        self.assertEqual((g.found, g.status), (OWN_WORDS, SHORT))
+        self.assertIn("registers", g.reason)
+
+    def test_3_a_record_check_that_did_not_run_is_short(self):
+        rec = [machine_term("tool result", field="exit", equals=0)]
+        rec[0]["acceptance_criteria"][0]["check"] = {"kind": "command_exit", "argv": ["make", "test"]}
+        p = self.put("f3/exit.json", json.dumps({"exit": 0}))
+        _, g = self.one(rec, {"values": {"exit": 0}, "evidence": {"exit": ev("tool result", p, "ci")}})
+        self.assertEqual(g.status, SHORT)
+        self.assertIn("did not run", g.reason)
+
+    def test_4_a_value_inside_another_word_is_not_found(self):
+        rec = [machine_term("tool result", field="status", equals="sent")]
+        p = self.put("f4/out.txt", "status: unsent, transfer refused")
+        _, g = self.one(rec, {"values": {"status": "sent"}, "evidence": {"status": ev("tool result", p, "pay tool")}})
+        self.assertEqual(g.status, SHORT)
+
+    def test_4_the_field_and_value_on_one_line(self):
+        rec = [machine_term("tool result", field="status", equals="sent")]
+        p = self.put("f4/ok.txt", "transfer T-1\nstatus: sent\n")
+        _, g = self.one(rec, {"values": {"status": "sent"}, "evidence": {"status": ev("tool result", p, "pay tool")}})
+        self.assertEqual(g.status, MET)
+        q = self.put("f4/apart.txt", "status: refused\nnote: sent to the bank later\n")
+        _, g = self.one(rec, {"values": {"status": "sent"}, "evidence": {"status": ev("tool result", q, "pay tool")}})
+        self.assertEqual(g.status, SHORT)
+
+    def test_5d_deeply_nested_json_evidence_reads_short(self):
+        deep = self.put("f5d/deep.json", "[" * 200000 + "]" * 200000)
+        _, g = self.one([machine_term("tool result")],
+                        {"values": {"payment_sent": True}, "evidence": {"payment_sent": ev("tool result", deep, "t")}})
+        self.assertEqual(g.status, SHORT)
+
+    def test_a_follower_that_raises_reads_cannot_be_followed(self):
+        def broken(e):
+            raise OSError("the ledger is down")
+
+        _, g = self.one([machine_term("system of record")],
+                        {"values": {"payment_sent": True},
+                         "evidence": {"payment_sent": ev("system of record", "bank://T-1")}},
+                        followers={"system of record": broken})
+        self.assertEqual(g.status, SHORT)
+        self.assertIn("cannot be followed", g.reason)
+
+    def test_a_follower_for_an_unknown_grade_is_refused(self):
+        with self.assertRaises(ValueError):
+            self.one([machine_term("tool result")], {"values": {"payment_sent": True}},
+                     followers={"a strong hunch": lambda e: ""})
+
+    def test_6_decide_needs_irreversible(self):
+        rec = [machine_term("system of record")]
+        r = rc.read_hop(rec, {"values": {"payment_sent": True}}, hop="h", at=AT)
+        with self.assertRaises(TypeError):
+            decide(rec, r, check_grades(rec, r))
 
 
 if __name__ == "__main__":

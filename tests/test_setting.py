@@ -122,7 +122,7 @@ class Default(unittest.TestCase):
     def test_a_held_line_holds_even_without_grades(self):
         rec = [term()]
         r = rc.read_hop(rec, {"values": {"regions_done": 3}}, hop="h", at=AT)
-        self.assertEqual(outcome(decide(rec, r)), HOLD)
+        self.assertEqual(outcome(decide(rec, r, irreversible=False)), HOLD)
 
 
 class Explicit(unittest.TestCase):

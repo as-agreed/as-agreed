@@ -66,9 +66,10 @@ def _one(c: Any, field: str, loss: Optional[str], short: Optional[str], passed: 
 
 
 def decide(record: Any, receipt: Receipt, grades: Iterable[GradeLine] = (), *,
-           irreversible: bool = False) -> Tuple[Decision, ...]:
+           irreversible: bool) -> Tuple[Decision, ...]:
     """One decision per receipt line, and one per graded criterion of a term the hop never named. `irreversible`:
-    the effect this hand-off leads to cannot be undone."""
+    whether the effect this hand-off leads to cannot be undone. It has no default: a caller that does not say would
+    otherwise never ask a person before a payment (security review 1, finding 6)."""
     terms = {c.commitment_id: c for c in load_terms(record)}
     by_field: Dict[Tuple[str, str], GradeLine] = {(g.commitment_id, g.field): g for g in grades}
     out: List[Decision] = []

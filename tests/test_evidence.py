@@ -192,5 +192,83 @@ class InTheRecord(Case):
         self.assertEqual((g.status, g.measured), (DIFFERS, 2))
 
 
+class SecurityReview1(Case):
+    """ASAG-150 security review 1, findings 2 and 5: each probe of `security-probe-1.py` as a test."""
+
+    def off_limit(self, files, path=None, setup=None):
+        for rel, body in files.items():
+            p = Path(self.root) / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            if isinstance(body, bytes):
+                p.write_bytes(body)
+            else:
+                p.write_text(body, encoding="utf-8")
+        if setup:
+            setup()
+        m = self.run_({"kind": "no_call_on_path", "path": path or "pkg"})
+        self.assertFalse(m.ran and m.value is True, m)
+        return m
+
+    def test_2a_a_private_module_name(self):
+        self.assertIn("_socket", self.off_limit({"pkg/a.py": "import _socket\n"}).reason)
+
+    def test_2b_a_shell_out(self):
+        self.off_limit({"pkg/a.py": "import os\nos.system('curl -s example.invalid')\n"}, path="pkg/a.py")
+        self.off_limit({"pkg/b.py": "from os import popen\n"}, path="pkg/b.py")
+        self.off_limit({"pkg/c.py": "import os\nos.execv('sh', ['sh'])\n"}, path="pkg/c.py")
+
+    def test_2c_builtins_and_getattr_and_sys_modules(self):
+        self.off_limit({"pkg/a.py": "import builtins\nbuiltins.__import__('socket')\n"}, path="pkg/a.py")
+        self.off_limit({"pkg/b.py": "import builtins\ngetattr(builtins, '__import__')('socket')\n"}, path="pkg/b.py")
+        self.off_limit({"pkg/c.py": "import sys\nsock = sys.modules['socket']\n"}, path="pkg/c.py")
+
+    def test_2d_a_vendored_module(self):
+        self.off_limit({"pkg/a.py": "from pip._vendor import requests\n"})
+
+    def test_2e_a_local_helper_that_imports_the_network(self):
+        m = self.off_limit({"pkg/a.py": "import helper\n", "pkg/helper.py": "import socket\n"}, path="pkg/a.py")
+        self.assertIn("helper.py", m.reason)
+
+    def test_2e_a_relative_import_is_read(self):
+        self.off_limit({"rel/__init__.py": "", "rel/b.py": "from . import net\n", "rel/net.py": "import socket\n"},
+                       path="rel/b.py")
+
+    def test_2e_a_clean_local_helper_passes(self):
+        self.put("ok/a.py", "import helper\nimport json\n")
+        self.put("ok/helper.py", "import re\n")
+        m = self.run_({"kind": "no_call_on_path", "path": "ok/a.py"})
+        self.assertEqual((m.ran, m.value), (True, True))
+        self.assertIn("2 file(s)", m.reason)
+
+    def test_2f_a_linked_directory_is_not_read_past(self):
+        def link():
+            self.put("elsewhere/net.py", "import socket\n")
+            os.symlink(os.path.join(self.root, "elsewhere"), os.path.join(self.root, "pkg", "sub"))
+
+        m = self.off_limit({"pkg/__init__.py": "from pkg.sub import net\n"}, setup=link)
+        self.assertFalse(m.ran)
+
+    def test_2g_a_coding_declaration_is_honoured(self):
+        self.off_limit({"pkg/a.py": b"# -*- coding: utf-7 -*-\n# +AAo-import socket\n"})
+
+    def test_5a_a_nul_byte_in_a_pointer(self):
+        from as_agreed.evidence import follow_file
+        self.assertIsNone(follow_file(self.root, "a\x00b.json"))
+
+    def test_5b_a_kind_that_is_not_text_is_refused(self):
+        from as_agreed.grades import check_check
+        with self.assertRaises(ValueError):
+            check_check({"kind": ["sha256"], "path": "a"})
+
+    def test_5c_a_nul_byte_in_code_is_not_run(self):
+        self.put("pkg/a.py", "import os\x00\n")
+        m = self.run_({"kind": "no_call_on_path", "path": "pkg"})
+        self.assertFalse(m.ran)
+
+    def test_5_value_in_never_raises(self):
+        from as_agreed.evidence import value_in
+        self.assertFalse(value_in("[" * 200000 + "]" * 200000, True))
+
+
 if __name__ == "__main__":
     unittest.main()
