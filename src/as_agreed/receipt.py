@@ -1,0 +1,287 @@
+"""The receipt per hand-off (0.2.0, design-ledger parts 4 and 5).
+
+Commitments travel down and a claim's status travels up; they meet at each hand-off. A hop's delivery is read against
+the terms its parent's record owes, never against the previous hop's retelling. The receipt it leaves has one line per
+owed field: the owed value (from the record), the delivered value, its evidence (grade, pointer, who judged, when) and
+its status. The parties, the act and the modality are read from the record and never asked again of the hop, so they
+are never UNDECLARED on a receipt (S2d finding 3). A person's judgment has an evidence form (S2d finding 4).
+
+A delivery is a mapping:
+    delivers   the commitment ids the hop delivers (default: every owed term)
+    values     output key -> delivered value (a criterion's `field`, or a key a term's `carried_by` names)
+    evidence   output key or criterion id -> {grade, pointer, judged_by, at}
+    ran_by     the agent that ran the hop; another than the obligor of record reads "carried by another agent"
+               on a passed line and never holds; a failed line holds whoever ran it (D-374)
+
+Statuses: kept, carried_by_other, changed and lost (both held), unchecked (no key or no evidence: undeclared).
+Standard library only; no network.
+"""
+from __future__ import annotations
+
+import datetime as _dt
+import hashlib
+import json
+import os
+from collections import OrderedDict
+from dataclasses import dataclass, field
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+
+from .commitment import Commitment
+from .drift import FAITHFUL, MISSING, decide_value
+
+GRADES = ("system of record", "system entry", "tool result", "the agent's own words", "a person's judgment")
+FROM_RECORD = ("obligor", "obligee", "act", "modality")
+KEPT, CARRIED_BY_OTHER, CHANGED, LOST, UNCHECKED = "kept", "carried_by_other", "changed", "lost", "unchecked"
+STATUSES = (KEPT, CARRIED_BY_OTHER, CHANGED, LOST, UNCHECKED)
+HELD = (CHANGED, LOST)
+DELIVERY_KEYS = ("delivers", "values", "evidence", "ran_by")
+EVIDENCE_KEYS = ("grade", "pointer", "judged_by", "at")
+RECORD_DROPS = ("parent",)  # a spine record's link to its design-ledger part; the library's terms never carry it
+WHOLE_TERM = "*"
+
+
+def _name(value: Any) -> str:
+    return " ".join(str(value).split()).casefold()
+
+
+def _now() -> str:
+    return _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+@dataclass(frozen=True)
+class Evidence:
+    """Who judged, where it is recorded, when, and at which grade (CORNERSTONE.md lines 10 and 17)."""
+    grade: str
+    pointer: str
+    judged_by: str
+    at: str
+
+    def __post_init__(self) -> None:
+        if self.grade not in GRADES:
+            raise ValueError(f"evidence grade {self.grade!r} is not one of: {'; '.join(GRADES)}")
+        for k in ("pointer", "judged_by", "at"):
+            if not isinstance(getattr(self, k), str) or not getattr(self, k).strip():
+                raise ValueError(f"evidence needs {k}, as text")
+
+    @classmethod
+    def from_mapping(cls, data: Any) -> "Evidence":
+        if not isinstance(data, Mapping):
+            raise ValueError("evidence is a mapping of grade, pointer, judged_by and at")
+        unknown = sorted(str(k) for k in data if k not in EVIDENCE_KEYS)
+        if unknown:
+            raise ValueError(f"evidence keys not known: {', '.join(unknown)}")
+        missing = [k for k in EVIDENCE_KEYS if k not in data]
+        if missing:
+            raise ValueError(f"evidence needs {', '.join(missing)}")
+        return cls(**{k: data[k] for k in EVIDENCE_KEYS})
+
+    def to_dict(self) -> Dict[str, str]:
+        return {k: getattr(self, k) for k in EVIDENCE_KEYS}
+
+
+@dataclass(frozen=True)
+class TermLine:
+    """One owed field at one hop. `field` is the field path, or "*" for a term the hop does not name."""
+    commitment_id: str
+    field: str
+    owed: Any
+    value: Any
+    status: str
+    reason: str
+    evidence: Optional[Evidence] = None
+    ran_by: Optional[str] = None
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {"commitment_id": self.commitment_id, "field": self.field, "owed": self.owed, "value": self.value,
+                "status": self.status, "reason": self.reason, "ran_by": self.ran_by,
+                "evidence": self.evidence.to_dict() if self.evidence else None}
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> "TermLine":
+        ev = d.get("evidence")
+        return cls(d["commitment_id"], d["field"], d.get("owed"), d.get("value"), d["status"], d["reason"],
+                   Evidence.from_mapping(ev) if ev else None, d.get("ran_by"))
+
+
+@dataclass(frozen=True)
+class Receipt:
+    """One per hand-off: what the hop owed, what it delivered, and where a term was lost."""
+    receipt_id: str
+    hop: str
+    record_ref: Optional[str]
+    at: str
+    delivers: Tuple[str, ...]
+    obligors: Dict[str, str]
+    lines: Tuple[TermLine, ...]
+    fields: int
+    from_record: int
+
+    @property
+    def held(self) -> Tuple[TermLine, ...]:
+        return tuple(x for x in self.lines if x.status in HELD)
+
+    @property
+    def kept(self) -> Tuple[TermLine, ...]:
+        return tuple(x for x in self.lines if x.status in (KEPT, CARRIED_BY_OTHER))
+
+    def counts(self) -> Dict[str, int]:
+        by = {s: sum(1 for x in self.lines if x.status == s) for s in STATUSES}
+        return {"fields": self.fields, "from_record": self.from_record, "kept": by[KEPT],
+                "carried_by_other": by[CARRIED_BY_OTHER], "held": by[CHANGED] + by[LOST], "undeclared": by[UNCHECKED]}
+
+    def body(self) -> Dict[str, Any]:
+        return {"hop": self.hop, "record_ref": self.record_ref, "at": self.at, "delivers": list(self.delivers),
+                "obligors": dict(sorted(self.obligors.items())), "lines": [x.to_dict() for x in self.lines],
+                "fields": self.fields, "from_record": self.from_record}
+
+    def to_dict(self) -> Dict[str, Any]:
+        return dict(self.body(), kind="receipt", receipt_id=self.receipt_id)
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> "Receipt":
+        known = {"kind", "receipt_id", "hop", "record_ref", "at", "delivers", "obligors", "lines", "fields",
+                 "from_record"}
+        unknown = sorted(str(k) for k in d if k not in known)
+        if unknown:
+            raise ValueError(f"receipt keys not known: {', '.join(unknown)}")
+        r = _make(d["hop"], d.get("record_ref"), d["at"], tuple(d["delivers"]), dict(d["obligors"]),
+                  tuple(TermLine.from_dict(x) for x in d["lines"]), int(d["fields"]), int(d["from_record"]))
+        if d.get("receipt_id") not in (None, r.receipt_id):
+            raise ValueError("the receipt's id does not match its content")
+        return r
+
+    def write(self, folder: str) -> str:
+        """`<folder>/receipts/<receipt_id>.json`, keys sorted, UTF-8; the path written."""
+        out = os.path.join(folder, "receipts")
+        os.makedirs(out, exist_ok=True)
+        path = os.path.join(out, f"{self.receipt_id}.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(self.to_dict(), f, indent=1, sort_keys=True, ensure_ascii=False)
+            f.write("\n")
+        return path
+
+
+def _make(hop: str, record_ref: Optional[str], at: str, delivers: Tuple[str, ...], obligors: Dict[str, str],
+          lines: Tuple[TermLine, ...], fields: int, from_record: int) -> Receipt:
+    r = Receipt("", hop, record_ref, at, delivers, obligors, lines, fields, from_record)
+    text = json.dumps(r.body(), sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+    return Receipt(hashlib.sha256(text.encode("utf-8")).hexdigest()[:16], hop, record_ref, at, delivers, obligors,
+                   lines, fields, from_record)
+
+
+def load_terms(record: Any) -> List[Commitment]:
+    """The terms of a record: an AsAgreed, a list of commitments, or the object form `{"commitments": [...]}`.
+    A spine record's `parent` link is dropped; any other field 0.1.x does not know is refused."""
+    if hasattr(record, "commitments") and not isinstance(record, Mapping):
+        items: Iterable[Any] = record.commitments
+    elif isinstance(record, Mapping):
+        items = record.get("commitments") or []
+    else:
+        items = record
+    out = []
+    for c in items:
+        if isinstance(c, Commitment):
+            out.append(c)
+            continue
+        if not isinstance(c, Mapping):
+            raise ValueError("a term is a commitment mapping")
+        out.append(Commitment.from_mapping({k: v for k, v in c.items() if k not in RECORD_DROPS}))
+    return out
+
+
+def _evidence(table: Mapping[str, Any], key: Optional[str]) -> Optional[Evidence]:
+    return Evidence.from_mapping(table[key]) if key is not None and key in table else None
+
+
+def _line(c: Commitment, path: str, values: Mapping[str, Any], evidence: Mapping[str, Any],
+          ran_by: Optional[str]) -> TermLine:
+    head, _, tail = path.partition(".")
+    crit = c.criterion(tail) if head == "acceptance_criteria" else None
+    if crit is not None and crit.verification != "machine_checkable":
+        ev = _evidence(evidence, crit.criterion_id)
+        if ev is None:
+            return TermLine(c.commitment_id, path, crit.text, None, UNCHECKED,
+                            f"{crit.verification}: no evidence of who judged it, where and when", None, ran_by)
+        return _party(c, TermLine(c.commitment_id, path, crit.text, None, KEPT,
+                                  f"judged by {ev.judged_by} ({ev.grade}), recorded at {ev.pointer}", ev, ran_by))
+    key = crit.field if crit is not None else (c.carried_by or {}).get(path)
+    owed = crit.equals if crit is not None else c.value_at(path)
+    if key is None:
+        return TermLine(c.commitment_id, path, owed, None, UNCHECKED,
+                        "no key carries this field, so no code can check it at this hop", None, ran_by)
+    ev = _evidence(evidence, key)
+    if key not in values:
+        return TermLine(c.commitment_id, path, owed, None, LOST, f"owed, and its key {key} is not in the delivery",
+                        ev, ran_by)
+    value = values[key]
+    f = decide_value(c, path, MISSING if value is None else value)
+    if f.drift_class in FAITHFUL:
+        return _party(c, TermLine(c.commitment_id, path, owed, value, KEPT, f.reason, ev, ran_by))
+    if f.drift_class is None:
+        return TermLine(c.commitment_id, path, owed, value, UNCHECKED, f"{f.undecided}: {f.reason}", ev, ran_by)
+    return TermLine(c.commitment_id, path, owed, value, CHANGED, f"{f.drift_class}: {f.reason}", ev, ran_by)
+
+
+def _party(c: Commitment, x: TermLine) -> TermLine:
+    """A passed line run by another agent than the obligor of record is carried, never held (D-374)."""
+    if x.ran_by and _name(x.ran_by) != _name(c.obligor):
+        return TermLine(x.commitment_id, x.field, x.owed, x.value, CARRIED_BY_OTHER,
+                        f"kept, carried by another agent: {x.ran_by.strip()} ran it, and the obligor of record is "
+                        f"{c.obligor}", x.evidence, x.ran_by)
+    return x
+
+
+def read_hop(record: Any, delivery: Mapping[str, Any], *, hop: str, owed: Optional[Sequence[str]] = None,
+             record_ref: Optional[str] = None, at: Optional[str] = None) -> Receipt:
+    """Read one hop's delivery against the parent record's owed terms: every binding term (MUST, MUST_NOT), or the
+    ids `owed` names (the terms one child was handed)."""
+    if not isinstance(delivery, Mapping):
+        raise ValueError("a delivery is a mapping of delivers, values, evidence and ran_by")
+    unknown = sorted(str(k) for k in delivery if k not in DELIVERY_KEYS)
+    if unknown:
+        raise ValueError(f"delivery keys not known: {', '.join(unknown)}; use {', '.join(DELIVERY_KEYS)}")
+    terms = load_terms(record)
+    by_id = {c.commitment_id: c for c in terms}
+    if owed is None:
+        due = [c for c in terms if c.binding]
+    else:
+        missing = [str(i) for i in owed if i not in by_id]
+        if missing:
+            raise ValueError(f"owed names terms the record does not hold: {', '.join(missing)}")
+        due = [by_id[i] for i in owed]
+    values = delivery.get("values") or {}
+    evidence = delivery.get("evidence") or {}
+    if not isinstance(values, Mapping) or not isinstance(evidence, Mapping):
+        raise ValueError("a delivery's values and evidence are mappings")
+    ran_by = delivery.get("ran_by")
+    ran_by = str(ran_by) if ran_by is not None and str(ran_by).strip() else None
+    named = delivery.get("delivers")
+    named_ids = [c.commitment_id for c in due] if named is None else [str(i) for i in named]
+    lines: List[TermLine] = []
+    fields = from_record = 0
+    for c in due:
+        paths = c.field_paths()
+        fields += len(paths)
+        from_record += sum(1 for p in paths if p in FROM_RECORD)
+        if c.commitment_id not in named_ids:
+            lines.append(TermLine(c.commitment_id, WHOLE_TERM, c.act, None, LOST,
+                                  "owed, and the delivery does not name this term", None, ran_by))
+            continue
+        lines.extend(_line(c, p, values, evidence, ran_by) for p in paths if p not in FROM_RECORD)
+    delivers = tuple(i for i in named_ids if i in by_id)
+    return _make(hop, record_ref, at or _now(), delivers, {c.commitment_id: c.obligor for c in due}, tuple(lines),
+                 fields, from_record)
+
+
+def read_chain(record: Any, hops: Iterable[Tuple[str, Mapping[str, Any]]], **kw: Any) -> List[Receipt]:
+    """Every hop read against the same parent record, in order: one receipt per hop."""
+    return [read_hop(record, delivery, hop=hop, **kw) for hop, delivery in hops]
+
+
+def where_lost(receipts: Iterable[Receipt]) -> "OrderedDict[str, str]":
+    """`<commitment_id>/<field>` -> the first hop where it was held, in the order first lost."""
+    out: "OrderedDict[str, str]" = OrderedDict()
+    for r in receipts:
+        for x in r.held:
+            out.setdefault(f"{x.commitment_id}/{x.field}", r.hop)
+    return out
