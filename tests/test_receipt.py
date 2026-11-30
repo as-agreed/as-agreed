@@ -2,6 +2,7 @@
 grade, and the commitment it delivers (S2d findings 3 and 4). The parties, the act and the modality are read from the
 record, never asked again of the hop, so they are never UNDECLARED on a receipt."""
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -31,6 +32,10 @@ DELIVERY = {"delivers": ["regions", "scope"], "values": {"regions_done": 5}, "ev
 
 
 class ReceiptLines(unittest.TestCase):
+    @staticmethod
+    def receipt():
+        return read_hop(RECORD, DELIVERY, hop="lead -> researcher", record_ref="r@abc", at=AT)
+
     def setUp(self):
         self.r = read_hop(RECORD, DELIVERY, hop="lead -> researcher", record_ref="orders/x/commitments.json@abc",
                           at=AT)
@@ -103,3 +108,102 @@ class ReceiptLines(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SecurityReview1(unittest.TestCase):
+    """The five findings of security review 1 (orders/ASAG-152/security-review-1.md), one or more tests each."""
+
+    def judged(self, judged_by, grade="a person's judgment", ran_by="Researcher"):
+        ev = dict(EVIDENCE, read={"grade": grade, "pointer": "comment 01a2", "judged_by": judged_by, "at": AT})
+        r = read_hop(RECORD, dict(DELIVERY, evidence=ev, ran_by=ran_by), hop="h", at=AT)
+        return next(x for x in r.lines if x.field == "acceptance_criteria.read")
+
+    def test_1_a_criterion_judged_by_the_agent_that_ran_it_is_unchecked(self):
+        x = self.judged("Researcher", "the agent's own words")
+        self.assertEqual(x.status, "unchecked")
+        self.assertIsNotNone(x.evidence)
+        self.assertIn("judged by the agent that ran it", x.reason)
+
+    def test_1_judged_by_the_runner_when_another_agent_ran_it(self):
+        self.assertEqual(self.judged("Reviewer", ran_by="Reviewer").status, "unchecked")
+
+    def test_1_judged_by_the_obligor_of_record_is_unchecked(self):
+        self.assertEqual(self.judged(" researcher ", ran_by="Reviewer").status, "unchecked")
+
+    def test_1_the_agent_s_own_words_never_keep_a_judged_criterion(self):
+        self.assertEqual(self.judged("Lead", "the agent's own words").status, "unchecked")
+
+    def test_1_judged_by_another_party_is_kept(self):
+        self.assertEqual(self.judged("Lead").status, "kept")
+
+    def test_2_a_link_at_receipts_is_refused_and_nothing_is_written_outside(self):
+        with tempfile.TemporaryDirectory() as d:
+            out, folder = Path(d, "elsewhere"), Path(d, "record")
+            out.mkdir()
+            folder.mkdir()
+            Path(folder, "receipts").symlink_to(out)
+            with self.assertRaises(OSError):
+                ReceiptLines.receipt().write(str(folder))
+            self.assertEqual(list(out.iterdir()), [])
+
+    def test_2_a_link_at_the_file_name_is_refused_and_its_target_kept(self):
+        r = ReceiptLines.receipt()
+        with tempfile.TemporaryDirectory() as d:
+            victim = Path(d, "victim.txt")
+            victim.write_text("mine", encoding="utf-8")
+            Path(d, "record", "receipts").mkdir(parents=True)
+            Path(d, "record", "receipts", f"{r.receipt_id}.json").symlink_to(victim)
+            with self.assertRaises(OSError):
+                r.write(str(Path(d, "record")))
+            self.assertEqual(victim.read_text(encoding="utf-8"), "mine")
+
+    def test_2_an_id_that_is_not_16_hex_is_refused(self):
+        r = ReceiptLines.receipt()
+        bad = Receipt("../escaped", r.hop, r.record_ref, r.at, r.delivers, r.obligors, r.lines, r.fields,
+                      r.from_record)
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(ValueError):
+                bad.write(d)
+            self.assertEqual(list(Path(d).rglob("*escaped*")), [])
+
+    def test_2_the_file_is_private_and_a_second_write_of_the_same_receipt_is_kept(self):
+        r = ReceiptLines.receipt()
+        with tempfile.TemporaryDirectory() as d:
+            path = r.write(d)
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+            self.assertEqual(r.write(d), path)
+
+    def test_2_a_different_file_at_the_receipt_s_name_is_not_overwritten(self):
+        r = ReceiptLines.receipt()
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "receipts").mkdir()
+            Path(d, "receipts", f"{r.receipt_id}.json").write_text("{}", encoding="utf-8")
+            with self.assertRaises(OSError):
+                r.write(d)
+            self.assertEqual(Path(d, "receipts", f"{r.receipt_id}.json").read_text(encoding="utf-8"), "{}")
+
+    def test_3_an_unknown_status_is_refused_when_loaded(self):
+        d = ReceiptLines.receipt().to_dict()
+        d["lines"][0]["status"] = "Lost"
+        with self.assertRaises(ValueError):
+            Receipt.from_dict(d)
+
+    def test_3_an_unknown_or_missing_line_key_is_refused(self):
+        d = ReceiptLines.receipt().to_dict()
+        d["lines"][0]["extra"] = 1
+        with self.assertRaises(ValueError):
+            Receipt.from_dict(d)
+        d = ReceiptLines.receipt().to_dict()
+        del d["lines"][0]["reason"]
+        with self.assertRaises(ValueError):
+            Receipt.from_dict(d)
+
+    def test_4_a_value_json_cannot_hold_is_refused_before_any_file_is_made(self):
+        with self.assertRaises(ValueError):
+            read_hop(RECORD, dict(DELIVERY, values={"regions_done": {5}}), hop="h", at=AT)
+
+    def test_5_a_receipt_with_no_id_is_refused(self):
+        d = ReceiptLines.receipt().to_dict()
+        del d["receipt_id"]
+        with self.assertRaises(ValueError):
+            Receipt.from_dict(d)

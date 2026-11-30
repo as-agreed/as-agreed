@@ -14,6 +14,12 @@ A delivery is a mapping:
                on a passed line and never holds; a failed line holds whoever ran it (D-374)
 
 Statuses: kept, carried_by_other, changed and lost (both held), unchecked (no key or no evidence: undeclared).
+A judged criterion reads kept only when someone other than the agent that ran the hop and the obligor of record
+judged it, at a grade above the agent's own words (security review 1, finding 1).
+
+The receipt id is a hash of the content: it detects corruption, never tampering. Anyone who can write the folder can
+rewrite a receipt and its id. A Hold decides from `read_hop(record, delivery)` itself, never from a receipt file in a
+folder the agent can write; signed proof is a later part (security review 1, finding 5).
 Standard library only; no network.
 """
 from __future__ import annotations
@@ -22,10 +28,12 @@ import datetime as _dt
 import hashlib
 import json
 import os
+import re
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
+from .band import _AT, _own_dir, _own_file
 from .commitment import Commitment
 from .drift import FAITHFUL, MISSING, decide_value
 
@@ -38,6 +46,17 @@ DELIVERY_KEYS = ("delivers", "values", "evidence", "ran_by")
 EVIDENCE_KEYS = ("grade", "pointer", "judged_by", "at")
 RECORD_DROPS = ("parent",)  # a spine record's link to its design-ledger part; the library's terms never carry it
 WHOLE_TERM = "*"
+LINE_KEYS = ("commitment_id", "field", "owed", "value", "status", "reason", "evidence", "ran_by")
+RECEIPT_ID = re.compile(r"[0-9a-f]{16}")
+OWN_WORDS = "the agent's own words"
+
+
+def _json_text(value: Any) -> str:
+    """The one encoder for a receipt's hash and its file; a value JSON cannot hold is refused (finding 4)."""
+    try:
+        return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError) as e:
+        raise ValueError(f"a receipt holds JSON values only: {e}") from None
 
 
 def _name(value: Any) -> str:
@@ -91,13 +110,27 @@ class TermLine:
     evidence: Optional[Evidence] = None
     ran_by: Optional[str] = None
 
+    def __post_init__(self) -> None:
+        if self.status not in STATUSES:
+            raise ValueError(f"line status {self.status!r} is not one of {', '.join(STATUSES)}")
+        for k in ("commitment_id", "field", "reason"):
+            if not isinstance(getattr(self, k), str):
+                raise ValueError(f"a line's {k} is text")
+        _json_text([self.owed, self.value])
+
     def to_dict(self) -> Dict[str, Any]:
         return {"commitment_id": self.commitment_id, "field": self.field, "owed": self.owed, "value": self.value,
                 "status": self.status, "reason": self.reason, "ran_by": self.ran_by,
                 "evidence": self.evidence.to_dict() if self.evidence else None}
 
     @classmethod
-    def from_dict(cls, d: Mapping[str, Any]) -> "TermLine":
+    def from_dict(cls, d: Any) -> "TermLine":
+        if not isinstance(d, Mapping):
+            raise ValueError("a receipt line is a mapping")
+        unknown = sorted(str(k) for k in d if k not in LINE_KEYS)
+        missing = [k for k in ("commitment_id", "field", "status", "reason") if k not in d]
+        if unknown or missing:
+            raise ValueError(f"receipt line: keys not known {unknown}, keys missing {missing}")
         ev = d.get("evidence")
         return cls(d["commitment_id"], d["field"], d.get("owed"), d.get("value"), d["status"], d["reason"],
                    Evidence.from_mapping(ev) if ev else None, d.get("ran_by"))
@@ -146,25 +179,45 @@ class Receipt:
             raise ValueError(f"receipt keys not known: {', '.join(unknown)}")
         r = _make(d["hop"], d.get("record_ref"), d["at"], tuple(d["delivers"]), dict(d["obligors"]),
                   tuple(TermLine.from_dict(x) for x in d["lines"]), int(d["fields"]), int(d["from_record"]))
-        if d.get("receipt_id") not in (None, r.receipt_id):
-            raise ValueError("the receipt's id does not match its content")
+        if d.get("receipt_id") != r.receipt_id:  # a missing id is refused too (finding 5)
+            raise ValueError("the receipt's id is missing or does not match its content")
         return r
 
     def write(self, folder: str) -> str:
-        """`<folder>/receipts/<receipt_id>.json`, keys sorted, UTF-8; the path written."""
-        out = os.path.join(folder, "receipts")
-        os.makedirs(out, exist_ok=True)
-        path = os.path.join(out, f"{self.receipt_id}.json")
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(self.to_dict(), f, indent=1, sort_keys=True, ensure_ascii=False)
-            f.write("\n")
-        return path
+        """`<folder>/receipts/<receipt_id>.json`, keys sorted, UTF-8; the path written. Written as band.py writes a
+        run (security review 1, finding 2): `receipts/` is opened without following a link and made 0o700, and the
+        file is made 0o600, new only, never through a link. The same receipt written twice is kept; another file at
+        its name is never overwritten. The text is whole before the file is made, so a failed write leaves nothing."""
+        if not RECEIPT_ID.fullmatch(self.receipt_id or ""):
+            raise ValueError(f"receipt id {self.receipt_id!r} is not 16 lowercase hex characters")
+        data = (_json_text(self.to_dict()) + "\n").encode("utf-8")
+        name = f"{self.receipt_id}.json"
+        root = os.open(folder, os.O_RDONLY | os.O_DIRECTORY) if _AT else folder
+        out = None
+        try:
+            out = _own_dir(root, "receipts", make=True)
+            try:
+                fd = _own_file(out, name, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
+            except FileExistsError:
+                fd = _own_file(out, name, os.O_RDONLY)
+                with os.fdopen(fd, "rb") as f:
+                    if f.read() != data:
+                        raise OSError(f"{name} exists with other content; a receipt is never overwritten") from None
+            else:
+                with os.fdopen(fd, "wb") as f:
+                    f.write(data)
+        finally:
+            if _AT:
+                if out is not None:
+                    os.close(out)
+                os.close(root)
+        return os.path.join(folder, "receipts", name)
 
 
 def _make(hop: str, record_ref: Optional[str], at: str, delivers: Tuple[str, ...], obligors: Dict[str, str],
           lines: Tuple[TermLine, ...], fields: int, from_record: int) -> Receipt:
     r = Receipt("", hop, record_ref, at, delivers, obligors, lines, fields, from_record)
-    text = json.dumps(r.body(), sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+    text = _json_text(r.body())
     return Receipt(hashlib.sha256(text.encode("utf-8")).hexdigest()[:16], hop, record_ref, at, delivers, obligors,
                    lines, fields, from_record)
 
@@ -202,6 +255,11 @@ def _line(c: Commitment, path: str, values: Mapping[str, Any], evidence: Mapping
         if ev is None:
             return TermLine(c.commitment_id, path, crit.text, None, UNCHECKED,
                             f"{crit.verification}: no evidence of who judged it, where and when", None, ran_by)
+        own = {_name(c.obligor)} | ({_name(ran_by)} if ran_by else set())
+        if _name(ev.judged_by) in own or ev.grade == OWN_WORDS:
+            return TermLine(c.commitment_id, path, crit.text, None, UNCHECKED,
+                            f"judged by the agent that ran it ({ev.judged_by}, {ev.grade}); its grade waits for the "
+                            f"agreed-grade check", ev, ran_by)
         return _party(c, TermLine(c.commitment_id, path, crit.text, None, KEPT,
                                   f"judged by {ev.judged_by} ({ev.grade}), recorded at {ev.pointer}", ev, ran_by))
     key = crit.field if crit is not None else (c.carried_by or {}).get(path)
