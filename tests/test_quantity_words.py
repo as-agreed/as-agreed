@@ -203,5 +203,49 @@ class X64(unittest.TestCase):
         self.assertEqual(held, {})
 
 
+class Remeasured(unittest.TestCase):
+    """ASAG-150 (part 6): a count declared in words is re-measured by code; "three" reads as 3."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        (self.root / "regions.txt").write_text("north\nsouth\neast\n", encoding="utf-8")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def record(self, equals):
+        return [{"commitment_id": "regions", "obligor": "a", "obligee": "b", "act": "cover the regions",
+                 "modality": "MUST", "acceptance_criteria": [
+                     {"criterion_id": "r", "text": "agreed grade: tool result. The regions are covered",
+                      "verification": "machine_checkable", "field": "regions_done", "equals": equals,
+                      "check": {"kind": "line_count", "path": "regions.txt"}}]}]
+
+    def grade(self, equals, declared):
+        from as_agreed import receipt
+        from as_agreed.grade import check_grades
+        rec = self.record(equals)
+        r = receipt.read_hop(rec, {"values": {"regions_done": declared}}, hop="h", at="2026-11-30T12:00:00Z")
+        (g,) = check_grades(rec, r, root=str(self.root))
+        return r, g
+
+    def test_three_in_words_is_remeasured_as_3(self):
+        r, g = self.grade(3, "three")
+        self.assertEqual(r.lines[0].status, "kept")
+        self.assertEqual((g.status, g.measured, g.found), ("met", 3, "tool result"))
+
+    def test_five_in_words_against_a_measured_three_differs(self):
+        r, g = self.grade(5, "five")
+        self.assertEqual(r.lines[0].status, "kept")  # the words matched the record; the measure does not
+        self.assertEqual((g.status, g.measured), ("differs", 3))
+
+    def test_a_count_in_words_is_found_in_the_evidence(self):
+        from as_agreed.evidence import value_in
+        self.assertTrue(value_in("We covered three regions.", 3))
+        self.assertTrue(value_in("We covered 3 regions.", "three"))
+        self.assertFalse(value_in("We covered four regions.", 3))
+
+
 if __name__ == "__main__":
     unittest.main()

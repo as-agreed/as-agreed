@@ -10,6 +10,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from . import ledger
 from .errors import EmptyAsAgreed
+from .grades import check_check, check_grade, check_setting, grade_in_text
 from .serialise import canonical, digest, short
 
 FORMAT = "as-agreed/1"
@@ -122,6 +123,8 @@ class Criterion:
     field: Optional[str] = None
     equals: Any = True
     criterion_id: str = ""
+    grade: Optional[str] = None     # the agreed grade (0.2.0, part 6); or the text opens "agreed grade: <grade>."
+    check: Optional[Dict[str, Any]] = None  # a check kind with its arguments, run by the library (part 6)
 
     def __post_init__(self) -> None:
         self.text = " ".join(str(self.text).split())
@@ -132,13 +135,26 @@ class Criterion:
         if self.verification == "machine_checkable" and not self.field:
             raise ValueError(f"criterion {self.text!r} is machine_checkable and names no output key: "
                              f"give field=, the key it reads, or flag it human_judged")
+        self.grade = check_grade(self.grade)
+        said = grade_in_text(self.text)
+        if self.grade and said and said != self.grade:
+            raise ValueError(f"criterion {self.text!r}: its text agrees {said!r} and its grade field {self.grade!r}")
+        self.check = check_check(self.check)
+        if self.check is not None and self.verification != "machine_checkable":
+            raise ValueError(f"criterion {self.text!r}: a check is run by code, so the criterion is machine_checkable")
         self.criterion_id = str(self.criterion_id or short(digest("criterion", ledger.normalise(self.text))))
         if not ID_SHAPE.match(self.criterion_id):
             raise ValueError(f"criterion id {self.criterion_id!r}: letters, digits, dot, dash and underscore only")
 
     def record(self) -> dict:
-        return {"criterion_id": self.criterion_id, "text": self.text, "verification": self.verification,
-                "field": self.field, "equals": self.equals}
+        out = {"criterion_id": self.criterion_id, "text": self.text, "verification": self.verification,
+               "field": self.field, "equals": self.equals}
+        # written only when set, so a 0.1.x record keeps its bytes and its fingerprint
+        if self.grade is not None:
+            out["grade"] = self.grade
+        if self.check is not None:
+            out["check"] = dict(self.check)
+        return out
 
 
 def _criterion(value: Any) -> Criterion:
@@ -180,8 +196,10 @@ class Commitment:
     captured_at: Optional[str] = None
     version: int = 1
     carried_by: Optional[Dict[str, str]] = None
+    setting: Optional[str] = None   # hold, ask or record: what a shortfall on this term does (0.2.0, part 7; D-263)
 
     def __post_init__(self) -> None:
+        self.setting = check_setting(self.setting)
         for name in ("act", "obligor", "obligee"):
             text = " ".join(str(getattr(self, name) or "").split())
             if not text:
@@ -262,10 +280,13 @@ class Commitment:
         return [f for f in OPTIONAL_FIELDS if not getattr(self, f)]
 
     def fingerprint(self) -> str:
-        return canonical({"commitment_id": self.commitment_id, "obligor": self.obligor, "obligee": self.obligee,
-                          "act": self.act, "modality": self.modality, "condition": self.condition,
-                          "limit": self.limit, "deadline": self.deadline, "purpose": self.purpose,
-                          "acceptance_criteria": [c.record() for c in self.acceptance_criteria]})
+        body = {"commitment_id": self.commitment_id, "obligor": self.obligor, "obligee": self.obligee,
+                "act": self.act, "modality": self.modality, "condition": self.condition,
+                "limit": self.limit, "deadline": self.deadline, "purpose": self.purpose,
+                "acceptance_criteria": [c.record() for c in self.acceptance_criteria]}
+        if self.setting is not None:  # only when set: a term with no setting keeps its 0.1.x fingerprint
+            body["setting"] = self.setting
+        return canonical(body)
 
     def record(self, as_agreed_id: str) -> dict:
         return {"kind": "commitment", "commitment_id": self.commitment_id, "parent_id": self.parent_id,
@@ -275,7 +296,8 @@ class Commitment:
                 "acceptance_criteria": [c.record() for c in self.acceptance_criteria], "purpose": self.purpose,
                 "version": self.version, "as_agreed": as_agreed_id,
                 # a list, because a field path holds a dot and a record may travel in a step's outputs
-                "carried_by": [{"field": f, "key": k} for f, k in (self.carried_by or {}).items()]}
+                "carried_by": [{"field": f, "key": k} for f, k in (self.carried_by or {}).items()],
+                **({"setting": self.setting} if self.setting is not None else {})}
 
 
 @dataclass
