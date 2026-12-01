@@ -1,5 +1,11 @@
 # Changes
 
+## 0.2.1, 2026-12-01
+
+- The screen reads a figure with its unit glued to it, as in "120EUR" or "5kg". A changed value in this form is now written on the receipt.
+- The screen also reads a figure padded past 48 characters. It collapses the spaces and drops format characters before it reads the line.
+- The known limit of 0.2.0 on these two forms is gone. The screen still does not stop a step on its own.
+
 ## 0.2.0, 2026-12-01
 
 - A term of the record may carry `setting`: `hold`, `ask` or `record`. It says what a shortfall on that term does. A term with no setting keeps its 0.1.x hash.
@@ -12,7 +18,6 @@
 - `as-agreed statement <folder>` runs the local Hold on a folder and writes the Statement, from `as_agreed.statement`. The page shows for each order what was owed, what was proven and what was not. It opens offline, loads nothing and sends nothing. Exit 0 lets the effect go ahead; any other exit stops it.
 - `as-agreed statement` needs `--irreversible` or `--reversible`: whether the effect after the hand-off can be undone. `--root` names the folder that the evidence and the checks are read under.
 - `as_agreed.screen` reads the step's own text for a typed value of an owed term. A different value goes on the receipt, with its file and line. On its own, a screened line does not stop the step.
-- Known limit: the screen does not read a figure with its unit glued to it, as in "120EUR". It also does not read a figure padded past 48 characters. A changed value in these forms is not written on the receipt. The screen does not stop a step, so no hold is lost.
 
 ## 0.1.3, 2026-11-23
 
