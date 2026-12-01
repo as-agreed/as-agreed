@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -48,7 +49,7 @@ class DemoSummary(unittest.TestCase):
 
     # Done when 1: at most 10 lines; invented; stopped before the payment; the next command.
     def test_no_retry_default_is_short_and_says_the_three_things(self):
-        r = self.cli("--no-retry", "--out", self.tmp)
+        r = self.cli("--fixture", "widened", "--no-retry", "--out", self.tmp)
         lines = r.stdout.splitlines()
         self.assertLessEqual(len(lines), 10, r.stdout)
         self.assertTrue(any("invented" in ln for ln in lines), r.stdout)
@@ -80,7 +81,7 @@ class DemoSummary(unittest.TestCase):
 
     # Done when 3: each path true to its own gate result.
     def test_retry_summary_says_sent_back_and_paid_once(self):
-        r = self.cli("--out", self.tmp)
+        r = self.cli("--fixture", "widened", "--out", self.tmp)
         self.assertLessEqual(len(r.stdout.splitlines()), 10, r.stdout)
         self.assertNotIn("stopped", r.stdout)
         self.assertNotIn("never called", r.stdout)
@@ -129,7 +130,8 @@ class DemoSummary(unittest.TestCase):
 
     # Done when 2: --verbose prints the 0.2.1 printout, and keeps its code.
     def test_verbose_matches_the_0_2_1_printout(self):
-        cases = (("widened-retry", [], 0), ("widened-no-retry", ["--no-retry"], 1),
+        cases = (("widened-retry", ["--fixture", "widened"], 0),
+                 ("widened-no-retry", ["--fixture", "widened", "--no-retry"], 1),
                  ("dropped-retry", ["--fixture", "dropped"], 0),
                  ("dropped-no-retry", ["--fixture", "dropped", "--no-retry"], 1))
         for name, args, code in cases:
@@ -138,6 +140,66 @@ class DemoSummary(unittest.TestCase):
                 want = (GOLDEN / f"demo-0.2.1-{name}.txt").read_text(encoding="utf-8")
                 self.assertEqual(mask(r.stdout), want)
                 self.assertEqual(r.returncode, code)
+
+
+class DemoOnProblemOne(unittest.TestCase):
+    """ASAG-212: the demo's default story is the top problem people state, an agent that says a task is done when the
+    agreed check is not met; the invoice stories stay one flag away (`--fixture widened`, `--fixture dropped`)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="as-agreed-test-demo-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def cli(self, *args):
+        return subprocess.run([sys.executable, "-B", "-m", "as_agreed", "demo", *args], capture_output=True, text=True,
+                              env=dict(os.environ, PYTHONPATH=str(ROOT / "src")))
+
+    def test_the_default_stops_a_done_report_while_tests_fail(self):
+        r = self.cli("--no-retry", "--out", self.tmp)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        lines = r.stdout.splitlines()
+        self.assertLessEqual(len(lines), 10, r.stdout)
+        self.assertIn("invented", lines[0])
+        self.assertIn("The order said: report the task done only when the test suite runs with 0 failures.", lines)
+        self.assertIn("The agent's step reported the task done with 3 tests failing.", lines)
+        self.assertIn("As-Agreed stopped the step before the task tracker was marked done (gate: hold).", lines)
+        for cmd in COMMANDS:
+            self.assertIn(cmd, r.stdout)
+        for word in ("invoice", "payment", "dollars", "tier 1", "claim ledger", "verdicts", "code 1"):
+            self.assertNotIn(word, r.stdout)
+
+    def test_the_default_retry_marks_the_task_done_once_with_0_failing(self):
+        r = self.cli("--out", self.tmp)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertLessEqual(len(r.stdout.splitlines()), 10, r.stdout)
+        self.assertIn("The agent's step first reported the task done with 3 tests failing.", r.stdout)
+        self.assertIn("As-Agreed sent the step back once; the corrected step kept the order, and the task tracker was "
+                      "marked done once, with 0 tests failing (gate: pass).", r.stdout)
+        self.assertNotIn("stopped", r.stdout)
+
+    def test_verbose_on_the_default_names_the_weakened_check_and_keeps_its_code(self):
+        r = self.cli("--no-retry", "--verbose", "--out", self.tmp)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("acceptance_criteria.suite-passes", r.stdout)
+        self.assertIn("WEAKENED", r.stdout)
+        self.assertIn("the task tracker was never called", r.stdout)
+        self.assertIn("gate: HOLD", r.stdout)
+
+    def test_the_summary_reads_the_run_not_fixed_text(self):
+        """The count that arrived is the one the lines give: a run whose step reported 5 failing says 5."""
+        from as_agreed.demo import run_demo
+        facts = {}
+        with mock.patch("as_agreed.demo._read", side_effect=_five_failing):
+            run_demo("done", retry=False, out_dir=self.tmp, quiet=True, facts=facts)
+        ok, lines = summary_lines(facts)
+        self.assertTrue(ok)
+        self.assertIn("The agent's step reported the task done with 5 tests failing.", lines)
+
+
+def _five_failing(path):
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    return text.replace('"tests_failed": 3', '"tests_failed": 5') if path.endswith("03-commit.json") else text
 
 
 if __name__ == "__main__":

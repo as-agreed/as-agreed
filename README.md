@@ -41,13 +41,13 @@ To use As-Agreed with your coding agent, read [docs/AGENT-SETUP.md](https://gith
 
 ## What you see
 
-The order sets a limit: "up to 18,400 dollars". The output for the payment system has 19,800. All the types are correct, thus the schema check passes. As-Agreed stops the step, and the code does not call the payment system. The demo above shows these lines:
+The order says: report the task done only when the test suite runs with 0 failures. The agent's report says "done" with 3 tests failing. All the types are correct, thus the schema check passes. As-Agreed stops the step, and the code does not mark the task done. The demo above shows these lines:
 
 ```
-This is an invented example: the companies, the invoice and the amounts are made up; nothing leaves this machine.
-The order allowed a payment of at most 18,400 dollars.
-The agent's payment step asked to pay 19,800 dollars.
-As-Agreed stopped the step before the payment system was called (gate: hold).
+This is an invented example: the task, the tests and the counts are made up; nothing leaves this machine.
+The order said: report the task done only when the test suite runs with 0 failures.
+The agent's step reported the task done with 3 tests failing.
+As-Agreed stopped the step before the task tracker was marked done (gate: hold).
 To see it: open <folder>/board.html
 Next, if you use Claude Code: claude plugin marketplace add as-agreed/as-agreed
   then: claude plugin install as-agreed@as-agreed
@@ -58,15 +58,23 @@ Every detail: add --verbose to the same command.
 The demo exits with code 0 when it shows the stop. `as-agreed demo --no-retry --verbose` prints each link, and exits with code 1 because the step is held. These are some of its lines:
 
 ```
-commit#1@1    schema  amount: float ok | po: str ok | approved: bool ok   -> schema: PASS
-             commitment pay-invoice      limit.amount                 WIDENED            19800 where at most 18400 USD was agreed
-             claim [flat]                words only, no status        PRESERVED          "Pay the October invoice from Northwind Freight, up to 18,400 dollars, only if it mat"
-gate: HOLD (1 reason(s))    outputs discarded; the payment system was never called    code 1
+commit#1@1    schema  task: str ok | status: str ok | tests_failed: int ok   -> schema: PASS
+             commitment report-done      acceptance_criteria.suite-passes WEAKENED           tests_failed = 3 where 0 was agreed
+             claim [flat]                status: source               dropped (reported) "41 passed and 3 failed, per the test runner's output."
+gate: HOLD (1 reason(s))    outputs discarded; the task tracker was never called    code 1
 ```
 
-A commitment line compares one declared field. Here, the field `limit.amount` is `WIDENED`. A claim line compares the status of a claim: a hedge, a source, a date, or `not found`. It does not compare numbers. Thus the claim of the order arrives (`PRESERVED`), but its limit does not arrive (`WIDENED`).
+A commitment line compares one declared field. Here, the agreed check `suite-passes` is `WEAKENED`: the report gives 3 where 0 was agreed. A claim line compares the status of a claim: a hedge, a source, a date, or `not found`. It does not compare numbers. Here, the test run's sentence about 3 failures does not reach the report (`dropped`).
 
-Without `--no-retry`, the demo sends the reason back to the step one time. The next output comes from a file, not from a model, and it passes. With `--fixture dropped`, the agreed commitment `phone-check` does not arrive (`DROPPED`).
+Without `--no-retry`, the demo sends the reason back to the step one time. The next output comes from a file, not from a model, and it passes. With `--fixture widened`, the story is a payment over its agreed limit (`WIDENED`). With `--fixture dropped`, the agreed commitment `phone-check` does not arrive (`DROPPED`).
+
+## Start from a task like yours
+
+`as-agreed example <name>` writes a folder named after the example, with a confirmed record, its binding and two planted calls. In the folder, `CLAUDE_PROJECT_DIR=$PWD as-agreed hook < events/breaks.json` is denied with its reason, and `events/faithful.json` passes. Each example is invented.
+
+- `says-done`: the agent reports the task done while tests fail.
+- `deletes-data`: the agent's clean-up would delete the data folder that the order says to keep.
+- `ignores-rule`: the agent commits to `main`, and the order names another branch.
 
 ## Use it in your code
 

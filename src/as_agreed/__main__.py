@@ -66,7 +66,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     for kind, (module, text) in importers.items():
         module.add_arguments(fmt.add_parser(kind, help=text))
     dm = sub.add_parser("demo", help="the planted-failure demo: a change that passes every schema check and is held before the commit")
-    dm.add_argument("--fixture", choices=("widened", "dropped"), default="widened")
+    dm.add_argument("--fixture", choices=("done", "widened", "dropped"), default="done",
+                    help="done (the default): a task reported done while tests fail; widened and dropped: an invoice "
+                         "paid over its limit, or without a check the order named")
     dm.add_argument("--no-retry", action="store_true")
     dm.add_argument("--out", default=None)
     dm.add_argument("--verbose", action="store_true", help="the full printout of every link, verdict and count, "
