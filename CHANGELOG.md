@@ -11,7 +11,7 @@
 - `as_agreed.hold_local` is the local Hold. It reads the delivery itself, not a receipt file that the agent can write. It stops before the effect when a must or must-not term is lost.
 - `as-agreed statement <folder>` runs the local Hold on a folder and writes the Statement, from `as_agreed.statement`. The page shows for each order what was owed, what was proven and what was not. It opens offline, loads nothing and sends nothing. Exit 0 lets the effect go ahead; any other exit stops it.
 - `as-agreed statement` needs `--irreversible` or `--reversible`: whether the effect after the hand-off can be undone. `--root` names the folder that the evidence and the checks are read under.
-- `as_agreed.screen` reads the step's own text for a typed value of an owed term. A different value goes on the receipt, with its file and line. The screen never holds alone.
+- `as_agreed.screen` reads the step's own text for a typed value of an owed term. A different value goes on the receipt, with its file and line. On its own, a screened line does not stop the step.
 
 ## 0.1.3, 2026-11-23
 
