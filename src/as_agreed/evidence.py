@@ -11,7 +11,9 @@ and returns a `Measure`; a measure that ran is a tool result. Kinds:
                                            gives; the library starts no program itself
     no_call_on_path  {path, modules?}   -> true when no file under path imports a network module or a model client
                                            (or one of `modules`), read from the syntax tree and never executed:
-                                           a limit over code
+                                           a limit over code. Its limit, stated (security review 3, limit g): a
+                                           scan of the syntax tree: it catches plain and accidental calls; code
+                                           written to get past a scan can still pass
 
 Every path is relative to the `root` the caller names. A path that leaves it, through `..` or a link, is not read.
 No root: nothing is read. A pointer of an evidence entry is followed the same way (`follow_file`), and a caller may
@@ -115,6 +117,21 @@ NAME_CALLS = ("getattr", "setattr", "delattr", "hasattr")
 SAFE_DUNDERS = ("__name__", "__file__", "__doc__", "__version__", "__qualname__", "__module__", "__init__",
                 "__class__", "__all__")
 COMPILED = (".pyc", ".so", ".pyd")
+# Security review 3, finding 1.
+# (a) names that start a program or reach any module, checked on every attribute of a chain, whatever its base
+DEEP_RISKY = frozenset(("system", "popen", "execl", "execle", "execlp", "execlpe", "execv", "execve", "execvp",
+                        "execvpe", "spawnl", "spawnle", "spawnlp", "spawnlpe", "spawnv", "spawnve", "spawnvp",
+                        "spawnvpe", "posix_spawn", "posix_spawnp", "fork", "forkpty", "modules"))
+# (a) a module object reached through another module (`argparse._os`, `os.path.os`, `os.sys`)
+MODULE_OBJECTS = frozenset(("os", "sys", "posix", "builtins"))
+# (b) getters that reach any attribute by a name held in data
+GETTERS = frozenset(("operator.attrgetter", "operator.itemgetter", "operator.methodcaller"))
+# (c) calls that run text as code, like eval
+CODE_SINKS = frozenset(("typing.get_type_hints", "typing.ForwardRef", "types.CodeType", "types.FunctionType"))
+# (e) the import machinery's search path
+IMPORT_PATHS = frozenset(("sys.path", "sys.meta_path", "sys.path_hooks", "sys.path_importer_cache"))
+LIMIT = ("a scan of the syntax tree: it catches plain and accidental calls; code written to get past a scan can "
+         "still pass")
 
 
 def _dotted(node: Any) -> Optional[str]:
@@ -231,10 +248,21 @@ class _Scan:
                         self.hits.append((line, f"from {mod} import {a.name}"))
                     elif node.level == 0 and _banned(full, self.banned):
                         self.hits.append((line, full))
-                    elif node.level or not mod:
-                        self.files += _local(_stems(self.fp, self.base, node.level, full))
-                    elif ok and full in ALLOWED_MODULES:
-                        self.aliases[a.asname or a.name] = full
+                    elif node.level == 0 and full in CODE_SINKS:
+                        self.hits.append((line, f"from {mod} import {a.name}"))
+                    elif node.level == 0 and (full in GETTERS or full in IMPORT_PATHS
+                                              or (mod == "builtins" and a.name in NAME_CALLS + OPAQUE_CALLS)):
+                        self.opaque.append((line, f"cannot judge `from {mod} import {a.name}`"))
+                    else:
+                        stems = _stems(self.fp, self.base, node.level, full)
+                        sub = _local(stems)
+                        if sub:  # a submodule under the root is read too (review 3, finding 1d)
+                            self.files += sub
+                        elif _compiled(stems):
+                            self.opaque.append((line, f"cannot judge {'.' * node.level}{full}: a compiled module, "
+                                                      f"no source to read"))
+                        elif node.level == 0 and ok and full in ALLOWED_MODULES:
+                            self.aliases[a.asname or a.name] = full
 
     def canonical(self, node: Any) -> Optional[str]:
         name = _dotted(node)
@@ -246,13 +274,25 @@ class _Scan:
 
     def calls(self, tree: ast.AST) -> None:
         bases = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
+        funcs = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
         for node in ast.walk(tree):
             line = getattr(node, "lineno", 0)
             if isinstance(node, ast.Attribute):
                 full = self.canonical(node) or ""
                 head, _, tail = full.partition(".")
+                deep = node.attr.lstrip("_")
                 if head in RISKY_MODULES and tail and _risky_name(tail.split(".")[0]):
                     self.hits.append((line, full))
+                elif deep in DEEP_RISKY:  # on any attribute of a chain, whatever its base (review 3, finding 1a)
+                    self.hits.append((line, full or f"...{node.attr}"))
+                elif deep in MODULE_OBJECTS:
+                    self.opaque.append((line, f"cannot judge {full or node.attr}: a module reached through another"))
+                if full in CODE_SINKS:
+                    self.hits.append((line, full))
+                elif full in GETTERS:
+                    self.opaque.append((line, f"cannot judge {full}: it reaches attributes by a name held in data"))
+                elif full in IMPORT_PATHS or any(full.startswith(x + ".") for x in IMPORT_PATHS):
+                    self.opaque.append((line, f"cannot judge {full}: it changes where modules are loaded from"))
                 if node.attr.startswith("__") and node.attr.endswith("__") and node.attr not in SAFE_DUNDERS:
                     self.opaque.append((line, f"cannot judge an access to {node.attr}"))
             elif isinstance(node, ast.Name):
@@ -260,6 +300,8 @@ class _Scan:
                     self.opaque.append((line, "cannot judge an access to __builtins__"))
                 elif id(node) not in bases and self.aliases.get(node.id) in RISKY_MODULES \
                         and isinstance(node.ctx, ast.Load):
+                    self.opaque.append((line, f"cannot judge {node.id} passed on as a value"))
+                elif node.id in NAME_CALLS + OPAQUE_CALLS + CODE_CALLS and id(node) not in funcs:
                     self.opaque.append((line, f"cannot judge {node.id} passed on as a value"))
             elif isinstance(node, ast.Call):
                 name = self.canonical(node.func) or ""
@@ -273,6 +315,9 @@ class _Scan:
                         self.opaque.append((line, f"cannot judge {name} with a name built at run time"))
                     elif _risky_name(arg.value) or arg.value in CODE_CALLS or _banned(arg.value, self.banned):
                         self.hits.append((line, f"{name}(..., {arg.value!r})"))
+                    elif arg.value.lstrip("_") in MODULE_OBJECTS:
+                        self.opaque.append((line, f"cannot judge {name}(..., {arg.value!r}): a module reached "
+                                                  f"through another"))
 
 
 def _no_call(real: str, path: str, modules: Optional[List[str]], base: str) -> Measure:
@@ -324,10 +369,10 @@ def _no_call(real: str, path: str, modules: Optional[List[str]], base: str) -> M
         return Measure(kind, True, False, f"{len(hits)} call(s) off the limit on {path}: " + "; ".join(hits[:10]))
     if opaque:
         return Measure(kind, False, None, f"{len(opaque)} place(s) on {path} code cannot judge, so the limit is not "
-                                          f"read as met: " + "; ".join(opaque[:10]))
+                                          f"read as met ({LIMIT}): " + "; ".join(opaque[:10]))
     return Measure(kind, True, True, f"{len(seen)} file(s) on {path}, with the local files they import, import only "
                                      f"standard modules on the allowlist and start no program; read from the syntax "
-                                     f"tree, never run")
+                                     f"tree, never run; the limit: {LIMIT}")
 
 
 def run_check(check: Any, *, root: Optional[str], run_command: Optional[Runner] = None) -> Measure:
@@ -443,8 +488,9 @@ def _equals(rest: str, value: Any) -> bool:
 
 def value_in(text: Optional[str], value: Any, key: Optional[str] = None) -> bool:
     """The value is stated in the evidence text.
-    JSON: a value equal to it under `key` where the JSON holds that key, else any leaf.
-    Plain text with a `key`: the rest of the key's line equals the value (`key: value` or `key = value`).
+    JSON with a `key`: the JSON holds the key, and every value under it equals the value. Without a key: any value.
+    Plain text with a `key`: the rest of every line that holds the key equals the value (`key: value` or `key = value`).
+    A field stated more than once with values that disagree states nothing (security review 3, finding 2).
     Plain text without a key: the value anywhere, as whole words.
     Evidence too deep or too large to read states nothing (review 1, finding 5)."""
     if not isinstance(text, str) or value is None:
@@ -458,12 +504,14 @@ def value_in(text: Optional[str], value: Any, key: Optional[str] = None) -> bool
     try:
         if isinstance(data, (dict, list)):
             if key:  # the JSON must hold the field; no other value stands in for it (review 2, finding 2)
-                return any(same(leaf, value) for v in _under(data, key) for leaf in _leaves(v))
+                found = [leaf for v in _under(data, key) for leaf in _leaves(v)]
+                # occurrences that disagree mean the value is not stated (review 3, finding 2)
+                return bool(found) and all(same(leaf, value) for leaf in found)
             return any(same(leaf, value) for leaf in _leaves(data))
     except (RecursionError, MemoryError):
         return False
     if key:
         head = re.compile(rf"(?<![\w-]){re.escape(key)}(?![\w-])\s*[:=]\s*(.*)$", re.I)
         rests = [m.group(1) for m in (head.search(line) for line in text.splitlines()) if m]
-        return any(_equals(rest, value) for rest in rests)
+        return bool(rests) and all(_equals(rest, value) for rest in rests)  # review 3, finding 2
     return _stated(text, value)

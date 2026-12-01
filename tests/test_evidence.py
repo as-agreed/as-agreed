@@ -8,6 +8,7 @@ A command runs only through a runner the caller gives: the library imports no `s
 All data is invented.
 """
 import hashlib
+import json
 import os
 import sys
 import tempfile
@@ -19,7 +20,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from as_agreed import receipt as rc  # noqa: E402
 from as_agreed.commitment import Criterion  # noqa: E402
-from as_agreed.evidence import CHECK_KINDS, run_check  # noqa: E402
+from as_agreed.evidence import CHECK_KINDS, run_check, value_in  # noqa: E402
 from as_agreed.grade import DIFFERS, MET, check_grades  # noqa: E402
 
 AT = "2026-11-30T12:00:00Z"
@@ -356,6 +357,92 @@ class ValueInReview2(unittest.TestCase):
         from as_agreed.evidence import value_in
         self.assertFalse(value_in("regions_done: 3 of 5\n", 5, key="regions_done"))
         self.assertTrue(value_in("regions_done: five\n", 5, key="regions_done"))
+
+
+class SecurityReview3(Case):
+    """ASAG-150 security review 3: probes 3a to 3i of `security-probe-3.py` as tests, and the stated limit (g)."""
+
+    scan = SecurityReview2.scan
+    not_true = SecurityReview2.not_true
+
+    CURL = "'curl -s example.invalid'"
+
+    def test_3a_a_risky_name_deep_in_a_chain(self):
+        self.not_true({"pkg/a.py": f"import os\nos.path.os.system({self.CURL})\n"})
+
+    def test_3b_os_reached_through_another_module(self):
+        self.not_true({"pkg/a.py": f"import argparse\nargparse._os.system({self.CURL})\n"})
+
+    def test_3c_sys_modules_reached_through_os(self):
+        self.not_true({"pkg/a.py": f"import os\nos.sys.modules['posix'].system({self.CURL})\n"})
+
+    def test_3d_getattr_passed_on_as_a_value(self):
+        self.not_true({"pkg/a.py": "import functools\nimport pathlib\n"
+                                   f"functools.reduce(getattr, ['os', 'system'], pathlib)({self.CURL})\n"})
+
+    def test_3e_an_operator_getter(self):
+        self.not_true({"pkg/a.py": f"import operator\nimport pathlib\noperator.attrgetter('os.system')(pathlib)({self.CURL})\n"})
+
+    def test_3e_from_operator_import_a_getter(self):
+        self.not_true({"pkg/a.py": "from operator import methodcaller\nmethodcaller('system', 'x')\n"})
+
+    def test_3f_get_type_hints_runs_a_string_annotation(self):
+        self.not_true({"pkg/a.py": "import typing\n\ndef f(x: \"__import__('socket')\"):\n    pass\n\n"
+                                   "typing.get_type_hints(f)\n"})
+
+    def test_3g_from_pkg_import_a_submodule_is_read(self):
+        m = self.not_true({"q/a.py": "from pkg import net\n", "q/pkg/__init__.py": "", "q/pkg/net.py": "import socket\n"},
+                          path="q/a.py")
+        self.assertEqual((m.ran, m.value), (True, False))
+
+    def test_3g_a_relative_submodule_is_read(self):
+        m = self.not_true({"q/pkg/__init__.py": "", "q/pkg/a.py": "from . import net\n", "q/pkg/net.py": "import socket\n"},
+                          path="q/pkg/a.py")
+        self.assertEqual((m.ran, m.value), (True, False))
+
+    def test_3h_a_compiled_submodule(self):
+        m = self.not_true({"q/a.py": "from pkg import fastnet\n", "q/pkg/__init__.py": "", "q/pkg/fastnet.pyc": b"\0"},
+                          path="q/a.py")
+        self.assertFalse(m.ran)
+
+    def test_3i_sys_path_changed(self):
+        m = self.not_true({"pkg/a.py": "import sys\nsys.path.insert(0, '/elsewhere')\nimport json\n"})
+        self.assertFalse(m.ran)
+
+    def test_3i_sys_path_assigned(self):
+        self.not_true({"pkg/a.py": "import sys\nsys.path = ['/elsewhere']\n"})
+
+    def test_clean_code_still_reads_true(self):
+        m = self.scan({"pkg/a.py": "import os\nimport json\nfrom pkg import helper\nprint(os.path.join('a', 'b'))\n"
+                                   "print(getattr(json, 'dumps'))\n", "pkg/__init__.py": "", "pkg/helper.py": "import re\n"})
+        self.assertEqual((m.ran, m.value), (True, True), m)
+        self.assertIn(LIMIT, m.reason)
+
+    def test_g_the_limit_is_stated(self):
+        import as_agreed.evidence as ev
+        self.assertIn(LIMIT, " ".join(ev.__doc__.split()))
+
+
+class ValueInReview3(unittest.TestCase):
+    """Security review 3, finding 2: occurrences of a field that disagree mean the value is not stated."""
+
+    def test_3j_json_occurrences_disagree(self):
+        text = json.dumps({"payment_sent": False, "attempts": [{"payment_sent": True, "status": "reversed"}]})
+        self.assertFalse(value_in(text, True, key="payment_sent"))
+        self.assertFalse(value_in(text, False, key="payment_sent"))
+
+    def test_3j_json_occurrences_agree(self):
+        self.assertTrue(value_in(json.dumps({"payment_sent": True, "log": [{"payment_sent": True}]}), True,
+                                 key="payment_sent"))
+
+    def test_3k_plain_lines_disagree(self):
+        self.assertFalse(value_in("status: failed\nstatus: sent\n", "sent", key="status"))
+
+    def test_3k_plain_lines_agree(self):
+        self.assertTrue(value_in("status: sent\nlater, status: sent\n", "sent", key="status"))
+
+
+LIMIT = "a scan of the syntax tree: it catches plain and accidental calls; code written to get past a scan can still pass"
 
 
 if __name__ == "__main__":
