@@ -14,6 +14,9 @@ A delivery is a mapping:
                on a passed line and never holds; a failed line holds whoever ran it (D-374)
 
 Statuses: kept, carried_by_other, changed and lost (both held), unchecked (no key or no evidence: undeclared).
+A receipt may also carry `screened` lines (part 9a, `screen.py`): a typed value the hop's own text states that differs
+from the record. They are written into the receipt's body only when there are any, so a receipt without them keeps its
+id; they never hold alone.
 A judged criterion reads kept only when someone other than the agent that ran the hop and the obligor of record
 judged it, at a grade above the agent's own words (security review 1, finding 1).
 
@@ -47,6 +50,7 @@ EVIDENCE_KEYS = ("grade", "pointer", "judged_by", "at")
 RECORD_DROPS = ("parent",)  # a spine record's link to its design-ledger part; the library's terms never carry it
 WHOLE_TERM = "*"
 LINE_KEYS = ("commitment_id", "field", "owed", "value", "status", "reason", "evidence", "ran_by")
+SCREEN_KEYS = ("commitment_id", "field", "owed", "stated", "where", "reason")
 RECEIPT_ID = re.compile(r"[0-9a-f]{16}")
 OWN_WORDS = "the agent's own words"
 
@@ -137,6 +141,32 @@ class TermLine:
 
 
 @dataclass(frozen=True)
+class ScreenLine:
+    """A typed value the hop's own text states, different from the record (part 9a): written, never held alone."""
+    commitment_id: str
+    field: str
+    owed: Any
+    stated: Any
+    where: str
+    reason: str
+
+    def __post_init__(self) -> None:
+        for k in ("commitment_id", "field", "where", "reason"):
+            if not isinstance(getattr(self, k), str):
+                raise ValueError(f"a screened line's {k} is text")
+        _json_text([self.owed, self.stated])
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {k: getattr(self, k) for k in SCREEN_KEYS}
+
+    @classmethod
+    def from_dict(cls, d: Any) -> "ScreenLine":
+        if not isinstance(d, Mapping) or sorted(d) != sorted(SCREEN_KEYS):
+            raise ValueError(f"a screened line is a mapping of {', '.join(SCREEN_KEYS)}")
+        return cls(**{k: d[k] for k in SCREEN_KEYS})
+
+
+@dataclass(frozen=True)
 class Receipt:
     """One per hand-off: what the hop owed, what it delivered, and where a term was lost."""
     receipt_id: str
@@ -148,6 +178,7 @@ class Receipt:
     lines: Tuple[TermLine, ...]
     fields: int
     from_record: int
+    screened: Tuple[ScreenLine, ...] = ()
 
     @property
     def held(self) -> Tuple[TermLine, ...]:
@@ -163,9 +194,12 @@ class Receipt:
                 "carried_by_other": by[CARRIED_BY_OTHER], "held": by[CHANGED] + by[LOST], "undeclared": by[UNCHECKED]}
 
     def body(self) -> Dict[str, Any]:
-        return {"hop": self.hop, "record_ref": self.record_ref, "at": self.at, "delivers": list(self.delivers),
-                "obligors": dict(sorted(self.obligors.items())), "lines": [x.to_dict() for x in self.lines],
-                "fields": self.fields, "from_record": self.from_record}
+        out = {"hop": self.hop, "record_ref": self.record_ref, "at": self.at, "delivers": list(self.delivers),
+               "obligors": dict(sorted(self.obligors.items())), "lines": [x.to_dict() for x in self.lines],
+               "fields": self.fields, "from_record": self.from_record}
+        if self.screened:  # only when there are any: a receipt without them keeps its 0.2.0 part 4 id
+            out["screened"] = [x.to_dict() for x in self.screened]
+        return out
 
     def to_dict(self) -> Dict[str, Any]:
         return dict(self.body(), kind="receipt", receipt_id=self.receipt_id)
@@ -173,12 +207,13 @@ class Receipt:
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> "Receipt":
         known = {"kind", "receipt_id", "hop", "record_ref", "at", "delivers", "obligors", "lines", "fields",
-                 "from_record"}
+                 "from_record", "screened"}
         unknown = sorted(str(k) for k in d if k not in known)
         if unknown:
             raise ValueError(f"receipt keys not known: {', '.join(unknown)}")
         r = _make(d["hop"], d.get("record_ref"), d["at"], tuple(d["delivers"]), dict(d["obligors"]),
-                  tuple(TermLine.from_dict(x) for x in d["lines"]), int(d["fields"]), int(d["from_record"]))
+                  tuple(TermLine.from_dict(x) for x in d["lines"]), int(d["fields"]), int(d["from_record"]),
+                  tuple(ScreenLine.from_dict(x) for x in d.get("screened") or ()))
         if d.get("receipt_id") != r.receipt_id:  # a missing id is refused too (finding 5)
             raise ValueError("the receipt's id is missing or does not match its content")
         return r
@@ -215,11 +250,18 @@ class Receipt:
 
 
 def _make(hop: str, record_ref: Optional[str], at: str, delivers: Tuple[str, ...], obligors: Dict[str, str],
-          lines: Tuple[TermLine, ...], fields: int, from_record: int) -> Receipt:
-    r = Receipt("", hop, record_ref, at, delivers, obligors, lines, fields, from_record)
+          lines: Tuple[TermLine, ...], fields: int, from_record: int,
+          screened: Tuple[ScreenLine, ...] = ()) -> Receipt:
+    r = Receipt("", hop, record_ref, at, delivers, obligors, lines, fields, from_record, screened)
     text = _json_text(r.body())
     return Receipt(hashlib.sha256(text.encode("utf-8")).hexdigest()[:16], hop, record_ref, at, delivers, obligors,
-                   lines, fields, from_record)
+                   lines, fields, from_record, screened)
+
+
+def with_screened(r: Receipt, screened: Iterable[ScreenLine]) -> Receipt:
+    """The same receipt with its screened lines (part 9a), and the id of that content."""
+    return _make(r.hop, r.record_ref, r.at, r.delivers, r.obligors, r.lines, r.fields, r.from_record,
+                 tuple(r.screened) + tuple(screened))
 
 
 def load_terms(record: Any) -> List[Commitment]:

@@ -1,10 +1,11 @@
-"""python3 -m as_agreed {reconcile,import,demo,example,conformance,hook,band,show,confirm} and the ledger's own {run,register,check,report,flow}.
+"""python3 -m as_agreed {reconcile,statement,import,demo,example,conformance,hook,band,show,confirm} and the ledger's own {run,register,check,report,flow}.
 
 `run`, `register`, `check`, `report` and `flow` are today's command line, delegated unchanged to
 `as_agreed.ledger`. `reconcile <folder>` is the SDK's folder run: every link checked against the
 registered as-agreed record, numeric file order, the README's recommended selection. `import langfuse|langsmith|otlp
 <export>... <out_folder>` writes one stage folder per trace of a Langfuse, LangSmith or OpenTelemetry export, for
-`reconcile` (SPEC §8.2 to §8.4).
+`reconcile` (SPEC §8.2 to §8.4). `statement <folder> --irreversible|--reversible` is the 0.2.0 folder run: the
+local Hold over the commit stage, read against `commitments.json`, and the Statement page (`as_agreed/statement.py`).
 """
 from __future__ import annotations
 
@@ -46,6 +47,16 @@ def main(argv: Optional[List[str]] = None) -> int:
                  (("--expand-claims",), "draw one ribbon per claim on flow.svg instead of one grey band per link"))
     for names, text in map_flags:
         rc.add_argument(*names, action="store_true", help=text)
+    st = sub.add_parser("statement", help="the local Hold and the Statement page for a folder's commit stage, read "
+                                          "against commitments.json; the prose is never cut into claims. Exit 0 "
+                                          "lets the effect go ahead; any other exit stops it (1: the Hold stops it, "
+                                          "or the record or stage could not be read; 2: a usage error)")
+    st.add_argument("folder")
+    effect = st.add_mutually_exclusive_group(required=True)
+    effect.add_argument("--irreversible", action="store_true", help="the effect after this hand-off cannot be undone")
+    effect.add_argument("--reversible", action="store_true", help="the effect after this hand-off can be undone")
+    st.add_argument("--out", default=None, help="where the page goes (default <folder>/as-agreed/statement.html)")
+    st.add_argument("--root", default=None, help="the folder evidence pointers and the record's checks are read under")
     im = sub.add_parser("import", help="write a trace export as stage folders that reconcile reads (SPEC §8.2 to §8.4)")
     fmt = im.add_subparsers(dest="format", required=True)
     from .importers import langfuse, langsmith, otlp
@@ -111,6 +122,15 @@ def main(argv: Optional[List[str]] = None) -> int:
             # an error that carries its own code keeps it, the others are usage errors
             print(f"{NAME}: {' '.join(str(e).split())}", file=sys.stderr)
             return int(getattr(e, "code", 2))
+    if a.cmd == "statement":
+        from .statement import run_folder as statement_folder
+        try:
+            code, lines = statement_folder(a.folder, irreversible=a.irreversible, out=a.out, root=a.root)
+        except (ValueError, OSError) as e:  # SPEC §6: a bad input is code 2, one line, no traceback
+            print(f"{NAME}: {' '.join(str(e).split())}", file=sys.stderr)
+            return 2
+        print("\n".join(lines))
+        return code
     if a.cmd == "import":
         try:
             return importers[a.format][0].run_cli(a)
