@@ -1,5 +1,18 @@
 # Changes
 
+## 0.2.0, 2026-12-01
+
+- A term of the record may carry `setting`: `hold`, `ask` or `record`. It says what a shortfall on that term does. A term with no setting keeps its 0.1.x hash.
+- A criterion may carry `grade`, the least evidence the parties agreed for it. The grades are "system of record", "system entry", "tool result", "the agent's own words" and "a person's judgment". The text of a criterion may also open with `agreed grade: <grade>.`
+- A criterion may carry `check`, a check kind with its arguments. The library runs it, with no model and no network. The kinds are `path_exists`, `line_count`, `pattern_in_file`, `count_matches`, `sha256`, `command_exit` and `no_call_on_path`. A check that ran counts as a tool result.
+- `as_agreed.receipt` reads each hand-off against the terms of the parent's record. It does not read the step before. Each hand-off gets a receipt. For each owed field, it gives the value owed, the value delivered, the evidence and the status. `where_lost` names the first hand-off where a term was lost.
+- `as_agreed.grade` checks each criterion's evidence against its agreed grade. `as_agreed.evidence` runs a criterion's check. `as_agreed.grades` holds the names of the grades, the settings and the check kinds.
+- `as_agreed.setting` gives one action for each line of a receipt: hold, ask a person, or record it. By default, proof below the agreed grade goes to a person only before an effect that cannot be undone. Elsewhere it is written on the receipt with its grade.
+- `as_agreed.hold_local` is the local Hold. It reads the delivery itself, not a receipt file that the agent can write. It stops before the effect when a must or must-not term is lost.
+- `as-agreed statement <folder>` runs the local Hold on a folder and writes the Statement, from `as_agreed.statement`. The page shows for each order what was owed, what was proven and what was not. It opens offline, loads nothing and sends nothing. Exit 0 lets the effect go ahead; any other exit stops it.
+- `as-agreed statement` needs `--irreversible` or `--reversible`: whether the effect after the hand-off can be undone. `--root` names the folder that the evidence and the checks are read under.
+- `as_agreed.screen` reads the step's own text for a typed value of an owed term. A different value goes on the receipt, with its file and line. The screen never holds alone.
+
 ## 0.1.3, 2026-11-23
 
 - `as-agreed show` prints each term of the record with the person's words for it, from `said`. It marks a quote that is not in the order, and a value that differs from its words. It also marks a number or date with no words, and a hidden character. It marks a binding step that serves no term.
