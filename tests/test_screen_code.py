@@ -165,6 +165,77 @@ class LongLines(unittest.TestCase):
         self.assertEqual([x.stated for x in screen(record(), {"a.md": "price 1,200 EUR"})], [1200])
 
 
+class GluedAndPadded(unittest.TestCase):
+    """ASAG-189 (review 1 of ASAG-151, limit 1): a unit glued to its figure and a figure padded past the window are
+    read; whitespace is collapsed and format characters dropped before reading. One test per form."""
+
+    def stated(self, text, rec=None):
+        return [x.stated for x in screen(rec or record(), {"a.md": text})]
+
+    def test_a_unit_word_glued_to_the_figure(self):
+        self.assertEqual(self.stated("Price: 120EUR"), [120])
+
+    def test_a_unit_of_the_record_glued_to_the_figure(self):
+        rec = {"commitments": [{"commitment_id": "load", "obligor": "a", "obligee": "b", "act": "ship the parcel",
+                                "modality": "MUST", "limit": {"weight": {"max": 3, "unit": "kg"}}}]}
+        self.assertEqual(self.stated("Weight: 5kg", rec), [5])
+        self.assertEqual(self.stated("Weight: 2kg", rec), [])
+
+    def test_a_figure_glued_after_the_unit(self):
+        self.assertEqual(self.stated("Price: EUR120"), [120])
+
+    def test_spaces_past_the_window(self):
+        self.assertEqual(self.stated("Price: 120" + " " * 50 + "EUR"), [120])
+        self.assertEqual(self.stated("Price: EUR" + " " * 50 + "120"), [120])
+
+    def test_other_whitespace_past_the_window(self):
+        self.assertEqual(self.stated("Price: 120" + "\t\u00a0\u202f" * 20 + "EUR"), [120])
+
+    def test_leading_zeros_past_the_window(self):
+        self.assertEqual(self.stated("Price: " + "0" * 50 + "120 EUR"), [120])
+
+    def test_trailing_decimal_zeros_past_the_window(self):
+        self.assertEqual(self.stated("Price: 120." + "0" * 50 + " EUR"), [120])
+        self.assertEqual(self.stated("Price: 120.5" + "0" * 50 + " EUR"), [120.5])
+
+    def test_format_characters_are_dropped(self):
+        self.assertEqual(self.stated("Price: 1\u200b2\u00ad0 EUR"), [120])
+        self.assertEqual(self.stated("Price: 120\u2060EUR"), [120])
+
+    def test_the_forms_that_already_pass(self):
+        for text in ("Price: 120 EUR", "Price: EUR 120", "Price: 120   EUR", "Price: 1,200.50 EUR",
+                     "price 1 200 EUR", "price 120.50 EUR within", "price 120 euros"):
+            with self.subTest(text=text):
+                self.assertEqual(len(self.stated(text)), 1)
+        self.assertEqual(self.stated("Price: 1,200.50 EUR"), [1200.5])
+        self.assertEqual(self.stated("Price: 90 EUR"), [])
+
+    def test_a_unit_inside_a_word_is_still_not_a_unit(self):
+        self.assertEqual(self.stated("Price: 120 neurons"), [])
+        self.assertEqual(self.stated("Price: 120 bureau EUR"), [])
+
+    def test_a_long_figure_is_still_not_read_in_part(self):
+        self.assertEqual(self.stated("price " + "9" * 80 + "EUR"), [])
+        self.assertEqual(self.stated("price " + "9" * 80 + " " * 50 + "EUR"), [])
+
+    def test_a_glued_changed_price_never_holds_alone(self):
+        for irreversible in (True, False):
+            res = hold_local(record(), GREEN, hop="commit", irreversible=irreversible, at=AT,
+                             texts={"03-commit.md": "Price: 120EUR"})
+            self.assertEqual([(s.field, s.stated) for s in res.receipt.screened], [("limit.price", 120)])
+            self.assertEqual(res.action, RECORD)
+            self.assertFalse(res.stopped)
+
+    def test_padded_megabyte_lines_stay_linear(self):
+        for line in ("price " + " " * 1048576 + "120 EUR", "price " + "0" * 1048576 + "120 EUR",
+                     "price 1." + "0" * 1048576 + " EUR", "price " + "\u200b" * 1048576 + "120EUR",
+                     "price " + "1EUR" * 262144, "price " + "0.0" * 349525):
+            with self.subTest(start=line[:12]):
+                t = time.perf_counter()
+                screen(record(), {"a.md": line})
+                self.assertLess(time.perf_counter() - t, 1.0)
+
+
 class TheReceipt(unittest.TestCase):
     def test_no_screened_lines_keep_the_receipt_id(self):
         r = rc.read_hop(record(), GREEN, hop="commit", at=AT)
