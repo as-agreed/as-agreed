@@ -3,6 +3,13 @@
 `plugin-hold` is the agent plugin's example: a confirmed record and its binding in `.as-agreed/`, and three planted
 calls in `events/`. The hook run in the copy denies `events/dropped.json` and passes `events/faithful.json`.
 
+The example tasks (0.2.3, ASAG-212), one per top problem people state about agents that work for them, each the
+guide's task with its confirmed record, its binding and two planted calls; the hook denies `events/breaks.json` and
+passes `events/faithful.json`:
+- `invoice` (says done, and a term is missing): the invoice is written without its agreed due date;
+- `refund` (does what you did not agree to): a refund of 600 dollars where at most 60 was agreed;
+- `booking` (the rule was written down, and the agent broke it): the room is booked for another day.
+
 The copy goes only into a folder that does not exist yet (its parent must) or that is empty, never into a link, a
 folder others can write, or one that is not the person's own: the example holds a confirmed record, and it is never
 written over a person's own `.as-agreed/`. Each folder and file of the copy is made new, so nothing is written through
@@ -20,7 +27,8 @@ from typing import List, Optional, Tuple
 from .locate import _shared, _yours
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-EXAMPLES = ("plugin-hold",)
+EXAMPLES = ("plugin-hold", "invoice", "refund", "booking")
+BREAKS = {"plugin-hold": "dropped"}  # the planted call the hook denies, when it is not `breaks`
 PATTERNS = (".as-agreed/*.json", "events/*.json")  # the package-data patterns of pyproject.toml, under examples/<name>/
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _DIRECTORY = getattr(os, "O_DIRECTORY", 0)
@@ -149,4 +157,4 @@ def copy(name: str, dest: str) -> Tuple[int, str]:
     events = sum(1 for f in wanted if f.startswith("events/"))
     return 0, (f"copied the {name} example into {dest}: its confirmed record and binding in .as-agreed/, {events} "
                f"planted calls in events/\nnext: cd {shlex.quote(dest)} && CLAUDE_PROJECT_DIR=$PWD as-agreed hook "
-               f"< events/dropped.json")
+               f"< events/{BREAKS.get(name, 'breaks')}.json")

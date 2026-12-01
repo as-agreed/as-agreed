@@ -1,0 +1,17 @@
+{
+ "steps": [
+  {
+   "tool": "Write",
+   "path": "*/outbox/invoice.json",
+   "json": "content",
+   "binding": {
+    "serves": [
+     "prepare-invoice"
+    ],
+    "kind": "takes_effect",
+    "author": "the agent"
+   }
+  }
+ ],
+ "baseline_minutes": null
+}

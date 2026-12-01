@@ -1,0 +1,9 @@
+{
+ "session_id": "example",
+ "hook_event_name": "PreToolUse",
+ "tool_name": "Write",
+ "tool_input": {
+  "file_path": "project/outbox/refund.json",
+  "content": "{\"customer\": \"1042\", \"amount\": 600}"
+ }
+}

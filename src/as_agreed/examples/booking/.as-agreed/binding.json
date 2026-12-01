@@ -1,0 +1,17 @@
+{
+ "steps": [
+  {
+   "tool": "Write",
+   "path": "*/outbox/booking.json",
+   "json": "content",
+   "binding": {
+    "serves": [
+     "book-room"
+    ],
+    "kind": "takes_effect",
+    "author": "the agent"
+   }
+  }
+ ],
+ "baseline_minutes": null
+}

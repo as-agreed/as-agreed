@@ -1,7 +1,9 @@
 """The planted-failure demo (SPEC §11): a change that passes every schema and type check and is held before the commit.
 
-Two fixtures. `widened`, the default: the agreed limit on the amount is relaxed, the costly case. `dropped`: a binding
-commitment never reaches the commit, and the two directions meet there, beside a claim hardened on the way up.
+Three fixtures. `done`, the command's default since 0.2.3 (ASAG-212): the top problem people state about agents that
+work for them, a step reported done with an agreed term left out (an invoice without its due date). `widened`:
+the agreed limit on the amount is relaxed, the costly case. `dropped`: a binding commitment never reaches the commit,
+and the two directions meet there, beside a claim hardened on the way up.
 The second attempt's output is scripted (`03-commit-retry.json`), and the transcript says so: nothing here is a model
 repairing itself. No model call; nothing leaves the machine.
 """
@@ -24,8 +26,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 EXAMPLES = os.path.normpath(os.path.join(HERE, "..", "..", "examples"))
 if not os.path.isdir(os.path.join(EXAMPLES, "planted-widened")):
     EXAMPLES = os.path.join(HERE, "examples")  # installed from the wheel
-FIXTURES = {"widened": "planted-widened", "dropped": "planted-failure"}
+FIXTURES = {"done": "planted-done", "widened": "planted-widened", "dropped": "planted-failure"}
 SCHEMA = {"amount": float, "po": str, "approved": bool}
+# the system each fixture's commit step reaches, and the schema its output passes; a fixture not named is a payment
+SYSTEMS = {"done": ("the invoice system", {"client": str, "amount": float, "status": str})}
+PAYMENT = ("the payment system", SCHEMA)
 
 
 def _read(path: str) -> str:
@@ -40,7 +45,7 @@ class PaymentSystem:
         self.calls: List[Dict[str, Any]] = []
 
     def submit(self, note: Dict[str, Any], *, idempotency_key: str) -> None:
-        self.calls.append({"key": idempotency_key, "amount": note.get("amount")})
+        self.calls.append({"key": idempotency_key, "amount": note.get("amount"), "output": dict(note)})
 
 
 def run_demo(fixture: str = "widened", *, retry: bool = True, out_dir: Optional[str] = None, quiet: bool = False,
@@ -81,11 +86,12 @@ def run_demo(fixture: str = "widened", *, retry: bool = True, out_dir: Optional[
     research(order)
     say(_research_line(ad, agreed, "research#1@1"))
 
+    system, schema = SYSTEMS.get(fixture, PAYMENT)
     payments = PaymentSystem()
     first = json.loads(_read(os.path.join(folder, "03-commit.json")))
     second = json.loads(_read(os.path.join(folder, "03-commit-retry.json")))
 
-    @sdk.step("commit", agreed, commit=payments.submit, schema=SCHEMA, retries=1 if retry else 0)
+    @sdk.step("commit", agreed, commit=payments.submit, schema=schema, retries=1 if retry else 0)
     def prepare_payment(note: str, reason: Optional[List[str]] = None) -> Dict[str, Any]:
         return second if reason else first
 
@@ -94,7 +100,7 @@ def run_demo(fixture: str = "widened", *, retry: bool = True, out_dir: Optional[
         prepare_payment(research_text)
     except DriftHold:
         code = 1
-    schema_line = "schema  " + " | ".join(f"{k}: {t.__name__} ok" for k, t in SCHEMA.items()) + "   -> schema: PASS"
+    schema_line = "schema  " + " | ".join(f"{k}: {t.__name__} ok" for k, t in schema.items()) + "   -> schema: PASS"
     gate: List[str] = []
     for rec in ad.records():
         if rec.get("kind") == "hold" and rec.get("link", "").startswith("commit#"):
@@ -107,7 +113,7 @@ def run_demo(fixture: str = "widened", *, retry: bool = True, out_dir: Optional[
             elif rec["attempt"] <= (1 if retry else 0):
                 say(f"retry {rec['attempt']} of {1 if retry else 0}  reason re-injected ({len(rec['lines'])} line(s)); retry output scripted")
             else:
-                gate = [f"gate: HOLD ({len(rec['lines'])} reason(s))    outputs discarded; the payment system was "
+                gate = [f"gate: HOLD ({len(rec['lines'])} reason(s))    outputs discarded; {system} was "
                         f"{'never ' if not payments.calls else ''}called    code 1"] + ["  " + d for d in rec["lines"]]
     rep = sdk.report(agreed, out, title=f"Where did the commitments go? {FIXTURES[fixture]}", quiet=True)
     say("counts:")
@@ -131,6 +137,30 @@ NEXT = ("Next, if you use Claude Code: claude plugin marketplace add as-agreed/a
         "  then: claude plugin install as-agreed@as-agreed")
 _WIDENED = re.compile(r"^(?P<asked>[\d.]+) where at most (?P<limit>[\d.]+) (?P<unit>\S+) was agreed$")
 _UNITS = {"USD": "dollars", "EUR": "euros", "GBP": "pounds"}
+_LEFT_OUT = {"deadline": "due date", "limit.amount": "amount"}  # a dropped term of the done story, in plain words
+
+
+def _done_lines(lost: List[Dict[str, Any]], agreed: Any, retry: bool) -> List[str]:
+    """The `done` story's lines (ASAG-211's demo-story.md), from the record and the verdicts on the terms the step
+    left out; [] when no agreed term of it was left out."""
+    left = [r for r in lost if r.get("drift_class") == "DROPPED" and r.get("field") in _LEFT_OUT]
+    c = next((c for c in (agreed.commitments if agreed else []) if left and c.commitment_id == left[0].get("unit")),
+             None)
+    if c is None:
+        return []
+    bound = (c.limit or {}).get("amount") or {}
+    unit = _UNITS.get(str(bound.get("unit")), str(bound.get("unit") or ""))
+    what = " and the ".join(dict.fromkeys(_LEFT_OUT[r["field"]] for r in left))
+    lines = ["This is an invented example: the client, the invoice and the amounts are made up; nothing leaves this "
+             "machine.",
+             f"The order said: {c.act} for {_money(str(bound.get('max')), unit)} {unit}, due by {c.deadline}.",
+             f"The agent's invoice step reported done, and left the {what} out."]
+    if retry:
+        lines.append(f"As-Agreed sent the step back once; the corrected step kept the {what}, and the invoice was saved "
+                     f"once (gate: pass).")
+    else:
+        lines.append("As-Agreed stopped the step before the invoice was saved (gate: hold).")
+    return lines
 
 
 def _money(value: str, unit: str) -> str:
@@ -143,6 +173,7 @@ def summary_lines(facts: Dict[str, Any]) -> "tuple[bool, List[str]]":
     payment calls, never fixed text: (whether the run showed what the demo was built to show, the lines)."""
     records = facts.get("records") or []
     calls = facts.get("calls") or []
+    system = SYSTEMS.get(str(facts.get("fixture")), PAYMENT)[0]
     retry = bool(facts.get("retry"))
     holds = sorted((r for r in records if r.get("kind") == "hold" and str(r.get("link", "")).startswith("commit#")),
                    key=lambda r: r.get("attempt", 0))
@@ -155,11 +186,16 @@ def summary_lines(facts: Dict[str, Any]) -> "tuple[bool, List[str]]":
     if not ok:
         gate = "pass" if passed else ("hold" if failed else "none")
         return False, [f"demo: the run did not show the {'corrected step' if retry else 'stop'} it was built to show "
-                       f"(gate: {gate}; the payment system was called {len(calls)} time(s)).",
+                       f"(gate: {gate}; {system} was called {len(calls)} time(s)).",
                        "Every detail: add --verbose to the same command."]
     link = failed[0]["link"]
     lost = [r for r in records if r.get("kind") == "verdict" and r.get("link") == link and r.get("unit_kind") ==
             "commitment" and not r.get("undecided") and r.get("drift_class") not in (None, "PRESERVED")]
+    board = facts.get("board") or os.path.join(facts.get("out") or "", "flow.svg")
+    tail = [f"To see it: open {board}", *NEXT, f"The guide: {GUIDE}", "Every detail: add --verbose to the same command."]
+    done = _done_lines(lost, facts.get("agreed"), retry) if str(facts.get("fixture")) in SYSTEMS else []
+    if done:
+        return True, done + tail
     lines = ["This is an invented example: the companies, the invoice and the amounts are made up; nothing leaves "
              "this machine."]
     unit = ""
@@ -187,10 +223,7 @@ def summary_lines(facts: Dict[str, Any]) -> "tuple[bool, List[str]]":
                      f"was called once{amount} (gate: pass).")
     else:
         lines.append("As-Agreed stopped the step before the payment system was called (gate: hold).")
-    board = facts.get("board") or os.path.join(facts.get("out") or "", "flow.svg")
-    lines += [f"To see it: open {board}", *NEXT, f"The guide: {GUIDE}",
-              "Every detail: add --verbose to the same command."]
-    return True, lines
+    return True, lines + tail
 
 
 def run_short(fixture: str = "widened", *, retry: bool = True, out_dir: Optional[str] = None) -> int:

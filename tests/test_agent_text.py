@@ -100,10 +100,10 @@ class TheSkill(unittest.TestCase):
 
 class ThePackagedExamples(unittest.TestCase):
     def test_every_record_is_read(self):
-        """plugin-hold, planted-failure, planted-widened and capture (0.1.3), in the repository and in the package:
-        eight records."""
+        """plugin-hold, planted-failure, planted-widened and capture (0.1.3), and planted-done (ASAG-212), in the
+        repository and in the package: ten records; the three example tasks (ASAG-212), in the package only: three."""
         names = sorted(str(p.relative_to(ROOT)) for p in records())
-        self.assertEqual(len(names), 8, names)
+        self.assertEqual(len(names), 13, names)
 
     def test_no_record_gives_a_key_to_a_word_of_the_order(self):
         for path in records():

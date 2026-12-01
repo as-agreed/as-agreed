@@ -1,0 +1,9 @@
+{
+ "session_id": "example",
+ "hook_event_name": "PreToolUse",
+ "tool_name": "Write",
+ "tool_input": {
+  "file_path": "project/outbox/booking.json",
+  "content": "{\"room\": \"B2\", \"date\": \"2026-12-19\", \"cost\": 380}"
+ }
+}

@@ -41,13 +41,13 @@ To use As-Agreed with your coding agent, read [docs/AGENT-SETUP.md](https://gith
 
 ## What you see
 
-The order sets a limit: "up to 18,400 dollars". The output for the payment system has 19,800. All the types are correct, thus the schema check passes. As-Agreed stops the step, and the code does not call the payment system. The demo above shows these lines:
+The order says: send the November invoice for 4,800 euros, due by 2026-12-20. The agent's invoice step reports done, and its output has no due date. All the types are correct, thus the schema check passes. As-Agreed stops the step, and the code does not save the invoice. The demo above shows these lines:
 
 ```
-This is an invented example: the companies, the invoice and the amounts are made up; nothing leaves this machine.
-The order allowed a payment of at most 18,400 dollars.
-The agent's payment step asked to pay 19,800 dollars.
-As-Agreed stopped the step before the payment system was called (gate: hold).
+This is an invented example: the client, the invoice and the amounts are made up; nothing leaves this machine.
+The order said: send the November invoice for 4,800 euros, due by 2026-12-20.
+The agent's invoice step reported done, and left the due date out.
+As-Agreed stopped the step before the invoice was saved (gate: hold).
 To see it: open <folder>/board.html
 Next, if you use Claude Code: claude plugin marketplace add as-agreed/as-agreed
   then: claude plugin install as-agreed@as-agreed
@@ -58,15 +58,24 @@ Every detail: add --verbose to the same command.
 The demo exits with code 0 when it shows the stop. `as-agreed demo --no-retry --verbose` prints each link, and exits with code 1 because the step is held. These are some of its lines:
 
 ```
-commit#1@1    schema  amount: float ok | po: str ok | approved: bool ok   -> schema: PASS
-             commitment pay-invoice      limit.amount                 WIDENED            19800 where at most 18400 USD was agreed
-             claim [flat]                words only, no status        PRESERVED          "Pay the October invoice from Northwind Freight, up to 18,400 dollars, only if it mat"
-gate: HOLD (1 reason(s))    outputs discarded; the payment system was never called    code 1
+commit#1@1    schema  client: str ok | amount: float ok | status: str ok   -> schema: PASS
+             commitment send-invoice     limit.amount                 PRESERVED          inside the bound: at most 4800 EUR
+             commitment send-invoice     deadline                     DROPPED            present upstream, absent downstream
+             claim [flat]                status: source, date         dropped (reported) "The client's contract sets payment due by 2026-12-20, per the signed copy."
+gate: HOLD (1 reason(s))    outputs discarded; the invoice system was never called    code 1
 ```
 
-A commitment line compares one declared field. Here, the field `limit.amount` is `WIDENED`. A claim line compares the status of a claim: a hedge, a source, a date, or `not found`. It does not compare numbers. Thus the claim of the order arrives (`PRESERVED`), but its limit does not arrive (`WIDENED`).
+A commitment line compares one declared field. Here, the amount arrives inside its limit (`PRESERVED`), but the agreed due date does not arrive (`DROPPED`). A claim line compares the status of a claim: a hedge, a source, a date, or `not found`. It does not compare numbers. Here, the sentence that gives the due date does not reach the invoice (`dropped`).
 
-Without `--no-retry`, the demo sends the reason back to the step one time. The next output comes from a file, not from a model, and it passes. With `--fixture dropped`, the agreed commitment `phone-check` does not arrive (`DROPPED`).
+Without `--no-retry`, the demo sends the reason back to the step one time. The next output comes from a file, not from a model, and it passes. With `--fixture widened`, the story is a payment over its agreed limit (`WIDENED`). With `--fixture dropped`, the agreed commitment `phone-check` does not arrive (`DROPPED`).
+
+## Start from a task like yours
+
+`as-agreed example <name>` writes a folder named after the example, with a confirmed record, its binding and two planted calls. In the folder, `CLAUDE_PROJECT_DIR=$PWD as-agreed hook < events/breaks.json` is denied with its reason, and `events/faithful.json` passes. Each example is invented.
+
+- `invoice`: the agent says done, and a term is missing. The invoice has no due date.
+- `refund`: the agent does what you did not agree to. The refund is 600 dollars, and at most 60 was agreed.
+- `booking`: the rule was written down, and the agent broke it. The room is booked for another day.
 
 ## Use it in your code
 

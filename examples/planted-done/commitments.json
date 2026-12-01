@@ -1,0 +1,20 @@
+[
+  {
+    "commitment_id": "send-invoice",
+    "act": "send the November invoice",
+    "obligor": "invoicing-agent",
+    "obligee": "client-2207",
+    "modality": "MUST",
+    "limit": {
+      "amount": {
+        "max": 4800,
+        "unit": "EUR"
+      }
+    },
+    "deadline": "2026-12-20",
+    "carried_by": {
+      "limit.amount": "amount",
+      "deadline": "due"
+    }
+  }
+]

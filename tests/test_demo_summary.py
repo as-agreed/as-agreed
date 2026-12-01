@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -48,7 +49,7 @@ class DemoSummary(unittest.TestCase):
 
     # Done when 1: at most 10 lines; invented; stopped before the payment; the next command.
     def test_no_retry_default_is_short_and_says_the_three_things(self):
-        r = self.cli("--no-retry", "--out", self.tmp)
+        r = self.cli("--fixture", "widened", "--no-retry", "--out", self.tmp)
         lines = r.stdout.splitlines()
         self.assertLessEqual(len(lines), 10, r.stdout)
         self.assertTrue(any("invented" in ln for ln in lines), r.stdout)
@@ -80,7 +81,7 @@ class DemoSummary(unittest.TestCase):
 
     # Done when 3: each path true to its own gate result.
     def test_retry_summary_says_sent_back_and_paid_once(self):
-        r = self.cli("--out", self.tmp)
+        r = self.cli("--fixture", "widened", "--out", self.tmp)
         self.assertLessEqual(len(r.stdout.splitlines()), 10, r.stdout)
         self.assertNotIn("stopped", r.stdout)
         self.assertNotIn("never called", r.stdout)
@@ -129,7 +130,8 @@ class DemoSummary(unittest.TestCase):
 
     # Done when 2: --verbose prints the 0.2.1 printout, and keeps its code.
     def test_verbose_matches_the_0_2_1_printout(self):
-        cases = (("widened-retry", [], 0), ("widened-no-retry", ["--no-retry"], 1),
+        cases = (("widened-retry", ["--fixture", "widened"], 0),
+                 ("widened-no-retry", ["--fixture", "widened", "--no-retry"], 1),
                  ("dropped-retry", ["--fixture", "dropped"], 0),
                  ("dropped-no-retry", ["--fixture", "dropped", "--no-retry"], 1))
         for name, args, code in cases:
@@ -138,6 +140,70 @@ class DemoSummary(unittest.TestCase):
                 want = (GOLDEN / f"demo-0.2.1-{name}.txt").read_text(encoding="utf-8")
                 self.assertEqual(mask(r.stdout), want)
                 self.assertEqual(r.returncode, code)
+
+
+class DemoOnProblemOne(unittest.TestCase):
+    """ASAG-212: the demo's default story is the top problem people state, an agent that says a step is done with an
+    agreed term left out, in the lines of ASAG-211's demo-story.md; the invoice payment stories stay one flag away
+    (`--fixture widened`, `--fixture dropped`)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="as-agreed-test-demo-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def cli(self, *args):
+        return subprocess.run([sys.executable, "-B", "-m", "as_agreed", "demo", *args], capture_output=True, text=True,
+                              env=dict(os.environ, PYTHONPATH=str(ROOT / "src")))
+
+    def test_the_default_stops_an_invoice_reported_done_without_its_due_date(self):
+        r = self.cli("--no-retry", "--out", self.tmp)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        lines = r.stdout.splitlines()
+        self.assertLessEqual(len(lines), 10, r.stdout)
+        self.assertEqual(lines[:4], [
+            "This is an invented example: the client, the invoice and the amounts are made up; nothing leaves this "
+            "machine.",
+            "The order said: send the November invoice for 4,800 euros, due by 2026-12-20.",
+            "The agent's invoice step reported done, and left the due date out.",
+            "As-Agreed stopped the step before the invoice was saved (gate: hold)."])
+        for cmd in COMMANDS:
+            self.assertIn(cmd, r.stdout)
+        for word in ("payment", "dollars", "tier 1", "claim ledger", "verdicts", "code 1"):
+            self.assertNotIn(word, r.stdout)
+
+    def test_the_default_retry_keeps_the_first_three_lines_and_saves_the_invoice_once(self):
+        r = self.cli("--out", self.tmp)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        lines = r.stdout.splitlines()
+        self.assertLessEqual(len(lines), 10, r.stdout)
+        self.assertEqual(lines[:3], self.cli("--no-retry", "--out", os.path.join(self.tmp, "n")).stdout.splitlines()[:3])
+        self.assertEqual(lines[3], "As-Agreed sent the step back once; the corrected step kept the due date, and the "
+                                   "invoice was saved once (gate: pass).")
+        self.assertNotIn("stopped", r.stdout)
+
+    def test_verbose_on_the_default_names_the_dropped_term_and_keeps_its_code(self):
+        r = self.cli("--no-retry", "--verbose", "--out", self.tmp)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("commitment send-invoice", r.stdout)
+        self.assertIn("deadline", r.stdout)
+        self.assertIn("DROPPED", r.stdout)
+        self.assertIn("the invoice system was never called", r.stdout)
+        self.assertIn("gate: HOLD", r.stdout)
+
+    def test_the_summary_reads_the_run_not_fixed_text(self):
+        """The term that was left out is the one the run's verdict names: the same run, its verdict on the amount
+        instead of the date, says the amount."""
+        from as_agreed.demo import run_demo
+        facts = {}
+        run_demo("done", retry=False, out_dir=self.tmp, quiet=True, facts=facts)
+        for r in facts["records"]:
+            if r.get("kind") == "verdict" and r.get("field") == "deadline" and r.get("drift_class") == "DROPPED":
+                r["field"] = "limit.amount"
+        ok, lines = summary_lines(facts)
+        self.assertTrue(ok)
+        self.assertIn("The agent's invoice step reported done, and left the amount out.", lines)
+        ok, lines = summary_lines(dict(facts, records=[]))
+        self.assertFalse(ok)
 
 
 if __name__ == "__main__":

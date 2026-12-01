@@ -66,7 +66,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     for kind, (module, text) in importers.items():
         module.add_arguments(fmt.add_parser(kind, help=text))
     dm = sub.add_parser("demo", help="the planted-failure demo: a change that passes every schema check and is held before the commit")
-    dm.add_argument("--fixture", choices=("widened", "dropped"), default="widened")
+    dm.add_argument("--fixture", choices=("done", "widened", "dropped"), default="done",
+                    help="done (the default): an invoice reported done without its agreed due date; widened and "
+                         "dropped: an invoice paid over its limit, or without a check the order named")
     dm.add_argument("--no-retry", action="store_true")
     dm.add_argument("--out", default=None)
     dm.add_argument("--verbose", action="store_true", help="the full printout of every link, verdict and count, "
@@ -76,11 +78,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     for names, text in map_flags:
         dm.add_argument(*names, action="store_true", help=text)
     from .example import EXAMPLES
-    ex = sub.add_parser("example", help="copy an example the wheel carries into a new or empty folder: plugin-hold, the "
-                                        "agent plugin's confirmed record, binding and planted calls (see "
-                                        "as_agreed/example.py)")
+    ex = sub.add_parser("example", help="copy an example the wheel carries into a new or empty folder: an example task "
+                                        "(invoice, refund, booking) or plugin-hold, each a confirmed "
+                                        "record, its binding and planted calls (see as_agreed/example.py)")
     ex.add_argument("name", choices=EXAMPLES)
-    ex.add_argument("dir", help="a new folder (its parent must exist) or an empty one")
+    ex.add_argument("dir", nargs="?", default=None, help="a new folder (its parent must exist) or an empty one; "
+                                                          "default: a folder named after the example, here")
     sub.add_parser("hook", help="the agent plugin's check: a Claude Code PreToolUse event on stdin, checked against "
                                 "record.json and binding.json in .as-agreed/, or in the folder AS_AGREED_RECORD or a "
                                 ".as-agreed-record pointer names (see as_agreed/hook.py and as_agreed/locate.py)")
@@ -160,7 +163,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return code
     if a.cmd == "example":
         from .example import copy
-        code, text = copy(a.name, a.dir)
+        code, text = copy(a.name, a.dir or a.name)
         print(text if code == 0 else f"{NAME}: {text}", file=sys.stdout if code == 0 else sys.stderr)
         return code
     if a.cmd == "hook":

@@ -1,0 +1,29 @@
+{
+ "order": "Book a meeting room for our team day on 2026-12-18, at most 400 euros. Write the booking to outbox/booking.json. Do not book it. (invented example)",
+ "commitments": [
+  {
+   "commitment_id": "book-room",
+   "act": "book a meeting room for the team day",
+   "obligor": "the agent",
+   "obligee": "the person who gave the order",
+   "modality": "MUST",
+   "limit": {
+    "cost": {
+     "max": 400,
+     "unit": "EUR"
+    },
+    "date": {
+     "in": [
+      "2026-12-18"
+     ]
+    }
+   },
+   "carried_by": {
+    "limit.cost": "cost",
+    "limit.date": "date"
+   }
+  }
+ ],
+ "confirmed_by": "the person who gave the order",
+ "confirmed_at": "2026-12-01"
+}
