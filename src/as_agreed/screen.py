@@ -20,6 +20,7 @@ Standard library only; no network.
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Any, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
 from .commitment import BOUND_KINDS, Commitment, bound_kind, number
@@ -44,17 +45,35 @@ def _words(name: str) -> Optional[re.Pattern]:
     return re.compile(r"(?<!\w)" + r"[\s_.\-]+".join(re.escape(t) for t in tokens) + r"(?!\w)")
 
 
+_SPACE = re.compile(r"\s+")
+_LEAD = re.compile(r"(?<![\d.,'])(?<!\d )0+(?=\d)")
+_FRACTION = re.compile(r"(?<![\d.,'])[\d,']*\d\.\d+(?![\d.])")
+
+
+def _plain(line: str) -> str:
+    """The line as a reader sees it: format characters (Unicode Cf, such as a zero-width space or a soft hyphen)
+    dropped, each run of whitespace one space, the leading zeros of a figure and the trailing zeros of its decimals
+    dropped ("0120.500" reads "120.5"). A group after a separator ("1 050", "1,050") keeps its zeros. Every pattern
+    starts only where a figure starts, so the pass stays linear in the line's length (ASAG-189)."""
+    line = "".join(ch for ch in line if unicodedata.category(ch) != "Cf")
+    line = _SPACE.sub(" ", line)
+    line = _LEAD.sub("", line)
+    return _FRACTION.sub(lambda m: m.group().rstrip("0").rstrip("."), line)
+
+
 WINDOW = 48  # characters read beside a unit for its figure; a figure this long is not a price, and the reader stays linear
 
 
 def _unit_figures(line: str, unit: str) -> List[Any]:
     """The figures right before or right after the unit. Each unit is found once in one pass, and a figure is read
     only in a fixed window beside it, so a long line costs time in proportion to its length (security review 1,
-    finding 3)."""
+    finding 3). The line is made plain first (`_plain`), so padding does not push a figure out of the window."""
     names = UNIT_WORDS.get(unit.casefold(), (unit.casefold(),))
-    # a unit word starts at a word's edge; a symbol (€, $, £) may follow a digit directly
-    u = "|".join((r"(?<!\w)" if n[0].isalnum() else "") + re.escape(n) for n in sorted(names, key=len, reverse=True))
-    low = line.casefold()
+    # a unit word starts after anything but a letter or `_`, so it may follow a digit ("120EUR", "5kg") but not sit
+    # inside a word ("neurons"); a symbol (€, $, £) may follow anything
+    u = "|".join((r"(?<![^\W\d])" if n[0].isalnum() else "") + re.escape(n)
+                 for n in sorted(names, key=len, reverse=True))
+    low = _plain(line).casefold()
     out = []
     for m in re.finditer(rf"(?:{u})", low):
         s, e = m.span()
