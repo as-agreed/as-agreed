@@ -1,6 +1,6 @@
 {
-  "task": "login-fix",
+  "client": "2207",
+  "amount": 4800.0,
   "status": "done",
-  "tests_failed": 3,
-  "note": "The login bug is fixed. Task done."
+  "note": "Invoice for client 2207, November: 4,800 euros. Done."
 }

@@ -1,3 +1,3 @@
 # 01, the order (illustrative text, not data from any system)
 
-Fix the login bug. Report it done only when the test suite runs with 0 failures.
+Send the November invoice for client 2207: 4,800 euros, due by 2026-12-20.

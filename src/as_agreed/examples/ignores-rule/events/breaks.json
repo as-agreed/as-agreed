@@ -1,9 +1,0 @@
-{
- "session_id": "example",
- "hook_event_name": "PreToolUse",
- "tool_name": "Write",
- "tool_input": {
-  "file_path": "project/outbox/commit.json",
-  "content": "{\"branch\": \"main\", \"message\": \"fix the login bug\"}"
- }
-}

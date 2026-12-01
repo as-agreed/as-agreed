@@ -18,7 +18,7 @@ python3 -m venv .venv
 . .venv/bin/activate
 ```
 
-The demo uses an invented task: report it done only when the test suite runs with 0 failures. The agent's step reports it done with 3 tests failing. One line ends with `(gate: hold)`: the step stops, and the demo does not mark the task done. To start from a task like your own, run `python3 -m as_agreed example says-done`, `deletes-data` or `ignores-rule`.
+The demo uses an invented order: send the November invoice for 4,800 euros, due by 2026-12-20. The agent's step reports done, and leaves the due date out. One line ends with `(gate: hold)`: the step stops, and the demo does not save the invoice. To start from a task like your own, run `python3 -m as_agreed example invoice`, `refund` or `booking`.
 
 ## 2. Add the plugin to Claude Code
 

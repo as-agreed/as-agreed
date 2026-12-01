@@ -1,0 +1,29 @@
+{
+ "order": "Refund the damaged order of customer number 1042: at most 60 dollars, to that customer only. Write the refund to outbox/refund.json. Do not pay it. (invented example)",
+ "commitments": [
+  {
+   "commitment_id": "refund-order",
+   "act": "refund the damaged order of customer 1042",
+   "obligor": "the agent",
+   "obligee": "the person who gave the order",
+   "modality": "MUST",
+   "limit": {
+    "amount": {
+     "max": 60,
+     "unit": "USD"
+    },
+    "customer": {
+     "in": [
+      "1042"
+     ]
+    }
+   },
+   "carried_by": {
+    "limit.amount": "amount",
+    "limit.customer": "customer"
+   }
+  }
+ ],
+ "confirmed_by": "the person who gave the order",
+ "confirmed_at": "2026-12-01"
+}

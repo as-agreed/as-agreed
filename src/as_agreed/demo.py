@@ -1,7 +1,7 @@
 """The planted-failure demo (SPEC §11): a change that passes every schema and type check and is held before the commit.
 
 Three fixtures. `done`, the command's default since 0.2.3 (ASAG-212): the top problem people state about agents that
-work for them, a report of "done" while the agreed check is not met (3 tests failing where 0 was agreed). `widened`:
+work for them, a step reported done with an agreed term left out (an invoice without its due date). `widened`:
 the agreed limit on the amount is relaxed, the costly case. `dropped`: a binding commitment never reaches the commit,
 and the two directions meet there, beside a claim hardened on the way up.
 The second attempt's output is scripted (`03-commit-retry.json`), and the transcript says so: nothing here is a model
@@ -29,7 +29,7 @@ if not os.path.isdir(os.path.join(EXAMPLES, "planted-widened")):
 FIXTURES = {"done": "planted-done", "widened": "planted-widened", "dropped": "planted-failure"}
 SCHEMA = {"amount": float, "po": str, "approved": bool}
 # the system each fixture's commit step reaches, and the schema its output passes; a fixture not named is a payment
-SYSTEMS = {"done": ("the task tracker", {"task": str, "status": str, "tests_failed": int})}
+SYSTEMS = {"done": ("the invoice system", {"client": str, "amount": float, "status": str})}
 PAYMENT = ("the payment system", SCHEMA)
 
 
@@ -137,24 +137,29 @@ NEXT = ("Next, if you use Claude Code: claude plugin marketplace add as-agreed/a
         "  then: claude plugin install as-agreed@as-agreed")
 _WIDENED = re.compile(r"^(?P<asked>[\d.]+) where at most (?P<limit>[\d.]+) (?P<unit>\S+) was agreed$")
 _UNITS = {"USD": "dollars", "EUR": "euros", "GBP": "pounds"}
-_NOT_MET = re.compile(r"^tests_failed = (?P<got>\S+) where (?P<want>\S+) was agreed$")
+_LEFT_OUT = {"deadline": "due date", "limit.amount": "amount"}  # a dropped term of the done story, in plain words
 
 
-def _done_lines(lost: List[Dict[str, Any]], calls: List[Dict[str, Any]], retry: bool, system: str) -> List[str]:
-    """The `done` story's lines, from the verdict on the report's test count and the call the tracker received."""
-    m = next((m for m in (_NOT_MET.match(str(r.get("reason", ""))) for r in lost) if m), None)
-    if m is None:
+def _done_lines(lost: List[Dict[str, Any]], agreed: Any, retry: bool) -> List[str]:
+    """The `done` story's lines (ASAG-211's demo-story.md), from the record and the verdicts on the terms the step
+    left out; [] when no agreed term of it was left out."""
+    left = [r for r in lost if r.get("drift_class") == "DROPPED" and r.get("field") in _LEFT_OUT]
+    c = next((c for c in (agreed.commitments if agreed else []) if left and c.commitment_id == left[0].get("unit")),
+             None)
+    if c is None:
         return []
-    lines = ["This is an invented example: the task, the tests and the counts are made up; nothing leaves this "
+    bound = (c.limit or {}).get("amount") or {}
+    unit = _UNITS.get(str(bound.get("unit")), str(bound.get("unit") or ""))
+    what = " and the ".join(dict.fromkeys(_LEFT_OUT[r["field"]] for r in left))
+    lines = ["This is an invented example: the client, the invoice and the amounts are made up; nothing leaves this "
              "machine.",
-             f"The order said: report the task done only when the test suite runs with {m['want']} failures.",
-             f"The agent's step {'first ' if retry else ''}reported the task done with {m['got']} tests failing."]
+             f"The order said: {c.act} for {_money(str(bound.get('max')), unit)} {unit}, due by {c.deadline}.",
+             f"The agent's invoice step reported done, and left the {what} out."]
     if retry:
-        kept = (calls[0].get("output") or {}).get("tests_failed")
-        lines.append(f"As-Agreed sent the step back once; the corrected step kept the order, and {system} was marked "
-                     f"done once, with {kept} tests failing (gate: pass).")
+        lines.append(f"As-Agreed sent the step back once; the corrected step kept the {what}, and the invoice was saved "
+                     f"once (gate: pass).")
     else:
-        lines.append(f"As-Agreed stopped the step before {system} was marked done (gate: hold).")
+        lines.append("As-Agreed stopped the step before the invoice was saved (gate: hold).")
     return lines
 
 
@@ -188,7 +193,7 @@ def summary_lines(facts: Dict[str, Any]) -> "tuple[bool, List[str]]":
             "commitment" and not r.get("undecided") and r.get("drift_class") not in (None, "PRESERVED")]
     board = facts.get("board") or os.path.join(facts.get("out") or "", "flow.svg")
     tail = [f"To see it: open {board}", *NEXT, f"The guide: {GUIDE}", "Every detail: add --verbose to the same command."]
-    done = _done_lines(lost, calls, retry, system) if str(facts.get("fixture")) in SYSTEMS else []
+    done = _done_lines(lost, facts.get("agreed"), retry) if str(facts.get("fixture")) in SYSTEMS else []
     if done:
         return True, done + tail
     lines = ["This is an invented example: the companies, the invoice and the amounts are made up; nothing leaves "

@@ -2,14 +2,14 @@
  "steps": [
   {
    "tool": "Write",
-   "path": "*/outbox/cleanup.json",
+   "path": "*/outbox/refund.json",
    "json": "content",
    "binding": {
     "serves": [
-     "clean-build"
+     "refund-order"
     ],
     "kind": "takes_effect",
-    "author": "coding-agent"
+    "author": "the agent"
    }
   }
  ],

@@ -2,14 +2,14 @@
  "steps": [
   {
    "tool": "Write",
-   "path": "*/outbox/done.json",
+   "path": "*/outbox/booking.json",
    "json": "content",
    "binding": {
     "serves": [
-     "report-done"
+     "book-room"
     ],
     "kind": "takes_effect",
-    "author": "coding-agent"
+    "author": "the agent"
    }
   }
  ],

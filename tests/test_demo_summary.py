@@ -143,8 +143,9 @@ class DemoSummary(unittest.TestCase):
 
 
 class DemoOnProblemOne(unittest.TestCase):
-    """ASAG-212: the demo's default story is the top problem people state, an agent that says a task is done when the
-    agreed check is not met; the invoice stories stay one flag away (`--fixture widened`, `--fixture dropped`)."""
+    """ASAG-212: the demo's default story is the top problem people state, an agent that says a step is done with an
+    agreed term left out, in the lines of ASAG-211's demo-story.md; the invoice payment stories stay one flag away
+    (`--fixture widened`, `--fixture dropped`)."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="as-agreed-test-demo-")
@@ -154,52 +155,55 @@ class DemoOnProblemOne(unittest.TestCase):
         return subprocess.run([sys.executable, "-B", "-m", "as_agreed", "demo", *args], capture_output=True, text=True,
                               env=dict(os.environ, PYTHONPATH=str(ROOT / "src")))
 
-    def test_the_default_stops_a_done_report_while_tests_fail(self):
+    def test_the_default_stops_an_invoice_reported_done_without_its_due_date(self):
         r = self.cli("--no-retry", "--out", self.tmp)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         lines = r.stdout.splitlines()
         self.assertLessEqual(len(lines), 10, r.stdout)
-        self.assertIn("invented", lines[0])
-        self.assertIn("The order said: report the task done only when the test suite runs with 0 failures.", lines)
-        self.assertIn("The agent's step reported the task done with 3 tests failing.", lines)
-        self.assertIn("As-Agreed stopped the step before the task tracker was marked done (gate: hold).", lines)
+        self.assertEqual(lines[:4], [
+            "This is an invented example: the client, the invoice and the amounts are made up; nothing leaves this "
+            "machine.",
+            "The order said: send the November invoice for 4,800 euros, due by 2026-12-20.",
+            "The agent's invoice step reported done, and left the due date out.",
+            "As-Agreed stopped the step before the invoice was saved (gate: hold)."])
         for cmd in COMMANDS:
             self.assertIn(cmd, r.stdout)
-        for word in ("invoice", "payment", "dollars", "tier 1", "claim ledger", "verdicts", "code 1"):
+        for word in ("payment", "dollars", "tier 1", "claim ledger", "verdicts", "code 1"):
             self.assertNotIn(word, r.stdout)
 
-    def test_the_default_retry_marks_the_task_done_once_with_0_failing(self):
+    def test_the_default_retry_keeps_the_first_three_lines_and_saves_the_invoice_once(self):
         r = self.cli("--out", self.tmp)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertLessEqual(len(r.stdout.splitlines()), 10, r.stdout)
-        self.assertIn("The agent's step first reported the task done with 3 tests failing.", r.stdout)
-        self.assertIn("As-Agreed sent the step back once; the corrected step kept the order, and the task tracker was "
-                      "marked done once, with 0 tests failing (gate: pass).", r.stdout)
+        lines = r.stdout.splitlines()
+        self.assertLessEqual(len(lines), 10, r.stdout)
+        self.assertEqual(lines[:3], self.cli("--no-retry", "--out", os.path.join(self.tmp, "n")).stdout.splitlines()[:3])
+        self.assertEqual(lines[3], "As-Agreed sent the step back once; the corrected step kept the due date, and the "
+                                   "invoice was saved once (gate: pass).")
         self.assertNotIn("stopped", r.stdout)
 
-    def test_verbose_on_the_default_names_the_weakened_check_and_keeps_its_code(self):
+    def test_verbose_on_the_default_names_the_dropped_term_and_keeps_its_code(self):
         r = self.cli("--no-retry", "--verbose", "--out", self.tmp)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("acceptance_criteria.suite-passes", r.stdout)
-        self.assertIn("WEAKENED", r.stdout)
-        self.assertIn("the task tracker was never called", r.stdout)
+        self.assertIn("commitment send-invoice", r.stdout)
+        self.assertIn("deadline", r.stdout)
+        self.assertIn("DROPPED", r.stdout)
+        self.assertIn("the invoice system was never called", r.stdout)
         self.assertIn("gate: HOLD", r.stdout)
 
     def test_the_summary_reads_the_run_not_fixed_text(self):
-        """The count that arrived is the one the lines give: a run whose step reported 5 failing says 5."""
+        """The term that was left out is the one the run's verdict names: the same run, its verdict on the amount
+        instead of the date, says the amount."""
         from as_agreed.demo import run_demo
         facts = {}
-        with mock.patch("as_agreed.demo._read", side_effect=_five_failing):
-            run_demo("done", retry=False, out_dir=self.tmp, quiet=True, facts=facts)
+        run_demo("done", retry=False, out_dir=self.tmp, quiet=True, facts=facts)
+        for r in facts["records"]:
+            if r.get("kind") == "verdict" and r.get("field") == "deadline" and r.get("drift_class") == "DROPPED":
+                r["field"] = "limit.amount"
         ok, lines = summary_lines(facts)
         self.assertTrue(ok)
-        self.assertIn("The agent's step reported the task done with 5 tests failing.", lines)
-
-
-def _five_failing(path):
-    with open(path, encoding="utf-8") as f:
-        text = f.read()
-    return text.replace('"tests_failed": 3', '"tests_failed": 5') if path.endswith("03-commit.json") else text
+        self.assertIn("The agent's invoice step reported done, and left the amount out.", lines)
+        ok, lines = summary_lines(dict(facts, records=[]))
+        self.assertFalse(ok)
 
 
 if __name__ == "__main__":

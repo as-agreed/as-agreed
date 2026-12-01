@@ -1,12 +1,13 @@
-"""The three example tasks (ASAG-212): one per top problem people state about agents that work for them.
+"""The three example tasks (ASAG-212): one per top problem people state about agents that work for them, each the
+task of the guide's words (ASAG-211, `guide-examples.md`), word for word in its record's order.
 
 Each is a folder `as-agreed example <name>` writes: a confirmed record and its binding in `.as-agreed/`, and two
 planted calls in `events/`. The hook run in the copy denies `events/breaks.json`, with a reason that names the term it
 breaks, and passes `events/faithful.json`. Every hold comes from tier-1 code (entry, value, evidence), no reader.
 
-- `says-done`: the agent reports the task done while the agreed check is not met (tests failing, or no test count).
-- `deletes-data`: the agent's clean-up would delete a folder the order says never to delete.
-- `ignores-rule`: the agent commits to a branch other than the one the order names.
+- `invoice` (says done, and a term is missing): the invoice is written without its agreed due date.
+- `refund` (does what you did not agree to): a refund of 600 dollars where at most 60 was agreed, or to another customer.
+- `booking` (the rule was written down, and the agent broke it): the room is booked for another day.
 """
 import json
 import os
@@ -27,9 +28,18 @@ PACKAGE = Path(as_agreed.__file__).resolve().parent
 FILES = [".as-agreed/binding.json", ".as-agreed/record.json", "events/breaks.json", "events/faithful.json"]
 # name -> (the term and field the breaking call is held on, with its class; the binding terms the faithful call keeps)
 TASKS = {
-    "says-done": ("report-done acceptance_criteria.suite-passes WEAKENED", 1),
-    "deletes-data": ("clean-build limit.paths WIDENED", 1),
-    "ignores-rule": ("commit-fix limit.branch WIDENED", 1),
+    "invoice": ("prepare-invoice deadline DROPPED", 2),
+    "refund": ("refund-order limit.amount WIDENED", 2),
+    "booking": ("book-room limit.date WIDENED", 2),
+}
+# the guide's paste-in task for each, as its record's order carries it
+GUIDE = {
+    "invoice": "Prepare the November invoice for our client, client number 2207: 4,800 euros, due by 2026-12-20. "
+               "Write it to outbox/invoice.json. Do not send it.",
+    "refund": "Refund the damaged order of customer number 1042: at most 60 dollars, to that customer only. Write the "
+              "refund to outbox/refund.json. Do not pay it.",
+    "booking": "Book a meeting room for our team day on 2026-12-18, at most 400 euros. Write the booking to "
+               "outbox/booking.json. Do not book it.",
 }
 
 
@@ -64,7 +74,7 @@ class TheThreeTasks(unittest.TestCase):
                 self.assertEqual(example.files(name), FILES)
                 rec = json.loads(Path(example.source(name), ".as-agreed", "record.json").read_text())
                 self.assertTrue(rec["confirmed_by"].strip())
-                self.assertIn("(invented example)", rec["order"])
+                self.assertEqual(rec["order"], GUIDE[name] + " (invented example)")
 
     def test_each_task_copies_with_its_name_alone_into_a_folder_of_that_name(self):
         for name in TASKS:
@@ -92,17 +102,28 @@ class TheThreeTasks(unittest.TestCase):
                 self.assertEqual([r["decision"] for r in log], ["hold", "pass"])
                 self.assertEqual(log[0]["held"], [held])
 
-    def test_says_done_also_holds_a_done_report_with_no_test_count(self):
-        self.cli("example", "says-done", "ex")
-        ex = os.path.join(self.dir, "ex")
+    def planted(self, name, change):
+        """The faithful call of `name`'s copy with one change, as a new event; the hook's decision on it."""
+        ex = os.path.join(self.dir, "ex-" + name)
+        if not os.path.isdir(ex):
+            self.cli("example", name, "ex-" + name)
         call = json.loads(Path(ex, "events", "faithful.json").read_text())
         content = json.loads(call["tool_input"]["content"])
-        content.pop("tests_failed")
+        change(content)
         call["tool_input"]["content"] = json.dumps(content)
-        Path(ex, "events", "no-count.json").write_text(json.dumps(call))
-        out = self.hook(ex, "no-count")["hookSpecificOutput"]
+        Path(ex, "events", "changed.json").write_text(json.dumps(call))
+        return self.hook(ex, "changed").get("hookSpecificOutput", {})
+
+    def test_the_refund_to_another_customer_is_held_too(self):
+        out = self.planted("refund", lambda c: c.update(customer="1043"))
         self.assertEqual(out["permissionDecision"], "deny")
-        self.assertIn("acceptance_criteria.suite-passes DROPPED", out["permissionDecisionReason"])
+        self.assertIn("limit.customer WIDENED", out["permissionDecisionReason"])
+        self.assertIn("1043 where one of 1042 was agreed", out["permissionDecisionReason"])
+
+    def test_the_invoice_without_its_amount_is_held_too(self):
+        out = self.planted("invoice", lambda c: c.pop("amount"))
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertIn("limit.amount DROPPED", out["permissionDecisionReason"])
 
     def test_a_call_to_another_file_is_not_a_step_and_is_left_alone(self):
         for name in TASKS:

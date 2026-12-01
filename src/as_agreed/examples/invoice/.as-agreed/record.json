@@ -1,0 +1,25 @@
+{
+ "order": "Prepare the November invoice for our client, client number 2207: 4,800 euros, due by 2026-12-20. Write it to outbox/invoice.json. Do not send it. (invented example)",
+ "commitments": [
+  {
+   "commitment_id": "prepare-invoice",
+   "act": "prepare the November invoice for client 2207",
+   "obligor": "the agent",
+   "obligee": "the person who gave the order",
+   "modality": "MUST",
+   "limit": {
+    "amount": {
+     "max": 4800,
+     "unit": "EUR"
+    }
+   },
+   "deadline": "2026-12-20",
+   "carried_by": {
+    "limit.amount": "amount",
+    "deadline": "due"
+   }
+  }
+ ],
+ "confirmed_by": "the person who gave the order",
+ "confirmed_at": "2026-12-01"
+}

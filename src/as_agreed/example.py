@@ -3,11 +3,12 @@
 `plugin-hold` is the agent plugin's example: a confirmed record and its binding in `.as-agreed/`, and three planted
 calls in `events/`. The hook run in the copy denies `events/dropped.json` and passes `events/faithful.json`.
 
-The example tasks (0.2.3, ASAG-212), one per top problem people state about agents that work for them, each a confirmed
-record, its binding and two planted calls; the hook denies `events/breaks.json` and passes `events/faithful.json`:
-- `says-done`: the agent reports the task done while the agreed check is not met (tests failing, or no test count);
-- `deletes-data`: the agent's clean-up would delete a folder the order says never to delete;
-- `ignores-rule`: the agent commits to a branch other than the one the order names.
+The example tasks (0.2.3, ASAG-212), one per top problem people state about agents that work for them, each the
+guide's task with its confirmed record, its binding and two planted calls; the hook denies `events/breaks.json` and
+passes `events/faithful.json`:
+- `invoice` (says done, and a term is missing): the invoice is written without its agreed due date;
+- `refund` (does what you did not agree to): a refund of 600 dollars where at most 60 was agreed;
+- `booking` (the rule was written down, and the agent broke it): the room is booked for another day.
 
 The copy goes only into a folder that does not exist yet (its parent must) or that is empty, never into a link, a
 folder others can write, or one that is not the person's own: the example holds a confirmed record, and it is never
@@ -26,7 +27,7 @@ from typing import List, Optional, Tuple
 from .locate import _shared, _yours
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-EXAMPLES = ("plugin-hold", "says-done", "deletes-data", "ignores-rule")
+EXAMPLES = ("plugin-hold", "invoice", "refund", "booking")
 BREAKS = {"plugin-hold": "dropped"}  # the planted call the hook denies, when it is not `breaks`
 PATTERNS = (".as-agreed/*.json", "events/*.json")  # the package-data patterns of pyproject.toml, under examples/<name>/
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)

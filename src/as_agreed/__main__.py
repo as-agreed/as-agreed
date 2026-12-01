@@ -67,8 +67,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         module.add_arguments(fmt.add_parser(kind, help=text))
     dm = sub.add_parser("demo", help="the planted-failure demo: a change that passes every schema check and is held before the commit")
     dm.add_argument("--fixture", choices=("done", "widened", "dropped"), default="done",
-                    help="done (the default): a task reported done while tests fail; widened and dropped: an invoice "
-                         "paid over its limit, or without a check the order named")
+                    help="done (the default): an invoice reported done without its agreed due date; widened and "
+                         "dropped: an invoice paid over its limit, or without a check the order named")
     dm.add_argument("--no-retry", action="store_true")
     dm.add_argument("--out", default=None)
     dm.add_argument("--verbose", action="store_true", help="the full printout of every link, verdict and count, "
@@ -79,7 +79,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         dm.add_argument(*names, action="store_true", help=text)
     from .example import EXAMPLES
     ex = sub.add_parser("example", help="copy an example the wheel carries into a new or empty folder: an example task "
-                                        "(says-done, deletes-data, ignores-rule) or plugin-hold, each a confirmed "
+                                        "(invoice, refund, booking) or plugin-hold, each a confirmed "
                                         "record, its binding and planted calls (see as_agreed/example.py)")
     ex.add_argument("name", choices=EXAMPLES)
     ex.add_argument("dir", nargs="?", default=None, help="a new folder (its parent must exist) or an empty one; "

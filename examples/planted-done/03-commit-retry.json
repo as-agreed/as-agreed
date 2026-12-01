@@ -1,6 +1,7 @@
 {
-  "task": "login-fix",
+  "client": "2207",
+  "amount": 4800.0,
+  "due": "2026-12-20",
   "status": "done",
-  "tests_failed": 0,
-  "note": "The login bug is fixed and the lockout tests now pass: the suite ran 44 tests with 0 failures. Task done."
+  "note": "Invoice for client 2207, November: 4,800 euros, due by 2026-12-20. Done."
 }

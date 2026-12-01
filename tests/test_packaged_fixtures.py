@@ -27,8 +27,8 @@ class PackagedFixtures(unittest.TestCase):
 
     def test_only_the_demo_fixtures_are_packaged(self):
         # 0.1.2: the plugin example ships too; its own test is tests/test_example_packaged.py
-        self.assertEqual(sorted(p.name for p in PACKAGED.iterdir()), sorted(FIXTURES + ("capture", "plugin-hold", "says-done", "deletes-data",
-                                                                                  "ignores-rule")))
+        self.assertEqual(sorted(p.name for p in PACKAGED.iterdir()), sorted(FIXTURES + ("capture", "plugin-hold", "invoice", "refund",
+                                                                                  "booking")))
         # 0.2.3: the three example tasks ship too; their own test is tests/test_example_tasks.py
 
 
