@@ -108,6 +108,43 @@ class ReadingFigures(unittest.TestCase):
         self.assertEqual(figures(300), [])
 
 
+class GluedUnits(unittest.TestCase):
+    """ASAG-192: a unit word glued after a digit ("120EUR", "5kg") no longer hides the figure, as in the screen's fix
+    (ASAG-189). A glued figure counts only as a quantity; an ordinal ("1st") and an identifier ("0ad447f") stay out."""
+
+    def test_a_unit_glued_after_a_figure_is_read(self):
+        self.assertEqual(figures("paid 120EUR"), [120])
+        self.assertEqual(figures("5kg"), [5])
+        self.assertEqual(figures("120.50EUR on 2026-12-01"), [120.5, "2026-12-01"])
+        self.assertEqual(figures("1,200EUR, then 3GB."), [1200, 3])
+
+    def test_the_spaced_forms_read_as_before(self):
+        self.assertEqual(figures("paid 120 EUR"), [120])
+        self.assertEqual(figures("5 kg"), [5])
+
+    def test_an_ordinal_is_not_a_figure(self):
+        self.assertEqual(figures("the 1st, 2nd, 3rd-party and 4TH run"), [])
+
+    def test_letters_and_digits_mixed_stay_out(self):
+        self.assertEqual(figures("commit 0ad447f, 8062fd1, cab8edf, 1e5, 10x10, v2, A4"), [])
+
+    def test_a_padded_figure_glued_to_letters_is_not_read(self):
+        self.assertEqual(figures("ticket 0042abc"), [])
+        self.assertEqual(figures("2026-12-01T10:00Z"), [2026, 12])
+
+    def test_the_0_1_1_words_are_still_not_numbers(self):
+        for value in ("first", "one half", "a dozen"):
+            self.assertIsNone(from_words(value), value)
+        self.assertEqual(figures("the first of a dozen"), [])
+
+    def test_a_long_glued_line_stays_linear(self):
+        import time
+        line = ("9" * 1000 + "a" * 1000 + " ") * 500
+        t = time.perf_counter()
+        figures(line)
+        self.assertLess(time.perf_counter() - t, 2.0)
+
+
 class TheFieldCheck(unittest.TestCase):
     def test_a_numeric_bound_reads_words(self):
         self.assertEqual(drift.limit_entry("n", {"max": 5}, "three").drift_class, drift.PRESERVED)
