@@ -6,6 +6,7 @@ record, writes it on the receipt, and never holds alone. The reading part (a new
 All data is invented.
 """
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -140,6 +141,28 @@ class WhatItReads(unittest.TestCase):
     def test_text_that_is_not_text_is_refused(self):
         with self.assertRaises(ValueError):
             screen(record(), {"a.md": 120})
+
+
+class LongLines(unittest.TestCase):
+    """Security review 1, finding 3 (probe P2): the unit reader stays linear on a long line."""
+
+    def test_a_megabyte_line_returns_within_a_second(self):
+        for tail in ("", " EUR"):
+            line = "price " + "111 " * 262144 + tail
+            with self.subTest(unit_at_end=bool(tail)):
+                t = time.perf_counter()
+                screen(record(), {"a.md": line})
+                self.assertLess(time.perf_counter() - t, 1.0)
+
+    def test_a_figure_longer_than_the_window_is_not_read_in_part(self):
+        self.assertEqual(screen(record(), {"a.md": "price " + "9" * 80 + " EUR"}), ())
+        self.assertEqual(screen(record(), {"a.md": "price EUR " + "9" * 80}), ())
+
+    def test_a_sentence_end_after_the_figure(self):
+        self.assertEqual([x.stated for x in screen(record(), {"a.md": "The price was EUR 120."})], [120])
+
+    def test_thousands_groups_next_to_the_unit(self):
+        self.assertEqual([x.stated for x in screen(record(), {"a.md": "price 1,200 EUR"})], [1200])
 
 
 class TheReceipt(unittest.TestCase):

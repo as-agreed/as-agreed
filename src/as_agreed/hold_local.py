@@ -16,9 +16,12 @@ It fails closed, and it narrows three things the parts below it leave to the cal
 - Before an irreversible effect, a criterion whose agreed grade is a tool result and which reached it only through a
   file under the root reads short: the agent may have written that file. A check in the record, re-measured by code,
   or a follower the caller registers for the evidence's grade still reaches it (ASAG-150 security review 4, limit 2).
-- A command runner is passed on only for a record whose confirmation verifies: `confirmed_by` is set and
-  `confirmed_sha256` is the hash of the record (`capture.record_sha256`). Otherwise no command runs, and a
-  `command_exit` check reads short (limit 3). A list of terms has no confirmation, so it never runs a command.
+- A command runner is passed on only when the record is unchanged since a confirmation the caller holds: the caller
+  gives the hash it kept at confirm time (`confirmed_sha256=`, kept where the agent cannot write), `confirmed_by` is
+  set, and both the record's own `confirmed_sha256` and its hash now (`capture.record_sha256`) equal it. An agent
+  that can write the record can also re-hash it, so a hash read from the record alone never wires a runner. With no
+  pin, no command runs, and a `command_exit` check reads short (limit 3; security review 1, finding 1). A list of
+  terms has no confirmation, so it never runs a command.
 The 0.1.x Hold (`hold.py`) is unchanged. Standard library only; no network.
 """
 from __future__ import annotations
@@ -33,21 +36,22 @@ from .receipt import Receipt, load_terms, read_hop
 from .screen import on_receipt, screen
 from .setting import ASK, HOLD, RECORD, Decision, decide, outcome
 
-__all__ = ["HoldResult", "hold_local", "confirmation_verifies", "SCREEN"]
+__all__ = ["HoldResult", "hold_local", "held", "confirmation_verifies", "SCREEN"]
 
 SCREEN = "screen:"  # a screened line's decision field starts with this; it is never an owed line
 STOPS = (HOLD, ASK)
 
 
-def confirmation_verifies(record: Any) -> bool:
-    """Whether the record carries a person's confirmation that still matches its content."""
-    if not isinstance(record, Mapping):
+def confirmation_verifies(record: Any, pinned: Optional[str]) -> bool:
+    """Whether the record is unchanged since the confirmation whose hash the caller holds (`pinned`). It shows that
+    the content is the content confirmed, not who confirmed it: the caller's pin carries that."""
+    if not isinstance(record, Mapping) or not isinstance(pinned, str) or not pinned:
         return False
     by, sha = record.get("confirmed_by"), record.get("confirmed_sha256")
-    if not isinstance(by, str) or not by.strip() or not isinstance(sha, str):
+    if not isinstance(by, str) or not by.strip() or sha != pinned:
         return False
     try:
-        return record_sha256(dict(record)) == sha
+        return record_sha256(dict(record)) == pinned
     except (TypeError, ValueError):
         return False
 
@@ -127,27 +131,36 @@ def _file_route(record: Any, receipt: Receipt, grades: Sequence[GradeLine],
     return tuple(out)
 
 
+def held(error: Exception, *, hop: str, irreversible: bool, record_ref: Optional[str] = None,
+         notes: Sequence[str] = (), runner_wired: bool = False, owed_terms: int = 0) -> HoldResult:
+    """The Hold's result for what could not be read: it holds, with the error as the reason, never a pass."""
+    why = f"{type(error).__name__}: {' '.join(str(error).split())}"
+    return HoldResult(record_ref, hop, irreversible, HOLD, True, None, (), (), why, runner_wired,
+                      tuple(notes) + ("the delivery could not be read, so the Hold holds; it never passes what it "
+                                      "cannot read",), owed_terms)
+
+
 def hold_local(record: Any, delivery: Any, *, hop: str, irreversible: bool, owed: Optional[Sequence[str]] = None,
                record_ref: Optional[str] = None, at: Optional[str] = None, root: Optional[str] = None,
                followers: Optional[Mapping[str, Any]] = None, run_command: Any = None,
-               texts: Optional[Mapping[str, Any]] = None) -> HoldResult:
+               texts: Optional[Mapping[str, Any]] = None, confirmed_sha256: Optional[str] = None) -> HoldResult:
     """The Hold for one hand-off. `irreversible` has no default: whether the effect this hand-off leads to cannot be
-    undone. `texts`: name -> the hop's own text, for the screen's code part. The rest is as `read_hop` and
-    `check_grades` take it."""
+    undone. `texts`: name -> the hop's own text, for the screen's code part. `confirmed_sha256`: the record's hash the
+    caller kept when the record was confirmed; a `run_command` is used only when the record still matches it. The rest
+    is as `read_hop` and `check_grades` take it."""
     if not isinstance(irreversible, bool):
         raise TypeError("irreversible is True or False: whether the effect can be undone")
     routes = dict(followers or {})
-    wired = run_command is not None and confirmation_verifies(record)
+    wired = run_command is not None and confirmation_verifies(record, confirmed_sha256)
     notes: List[str] = []
     if run_command is not None and not wired:
-        notes.append("the record's confirmation does not verify (confirmed_by and confirmed_sha256), so no command "
-                     "was run, and a command check reads short")
+        why = ("no confirmed hash was given by the caller" if not confirmed_sha256 else
+               "the record does not match the confirmed hash the caller gave")
+        notes.append(f"{why}, so no command was run, and a command check reads short")
 
     def failed(e: Exception) -> HoldResult:
-        why = f"{type(e).__name__}: {' '.join(str(e).split())}"
-        return HoldResult(record_ref, hop, irreversible, HOLD, True, None, (), (), why, wired,
-                          tuple(notes) + ("the delivery could not be read, so the Hold holds; it never passes what it "
-                                          "cannot read",), _binding_count(record, owed))
+        return held(e, hop=hop, irreversible=irreversible, record_ref=record_ref, notes=notes, runner_wired=wired,
+                    owed_terms=_binding_count(record, owed))
 
     try:
         terms = load_terms(record)

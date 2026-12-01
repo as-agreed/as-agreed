@@ -197,6 +197,65 @@ class FolderRun(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("the Hold: record", out)
 
+    def test_a_stage_that_cannot_be_read_holds_with_its_page(self):
+        """Security review 1, finding 4 (probe P6): a broken commit-stage JSON stops the effect (exit 1)."""
+        with open(os.path.join(self.dir, "02-commit.json"), "w", encoding="utf-8") as f:
+            f.write("{not json")
+        page = os.path.join(self.dir, "s.html")
+        code, out, _ = self.run_cli("--irreversible", "--out", page)
+        self.assertEqual(code, 1)
+        self.assertIn("the Hold: hold", out)
+        with open(page, encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("Held before the effect", text)
+        self.assertIn("could not be read", text)
+
+    def test_a_record_that_cannot_be_read_holds(self):
+        with open(os.path.join(self.dir, "commitments.json"), "w", encoding="utf-8") as f:
+            f.write("[1, 2")
+        code, out, _ = self.run_cli("--reversible", "--out", os.path.join(self.dir, "s.html"))
+        self.assertEqual(code, 1)
+        self.assertIn("commitments 0 read", out)
+
+    @unittest.skipUnless(hasattr(os, "symlink"), "needs links")
+    def test_a_linked_output_folder_is_refused(self):
+        """Probe P3: `as-agreed` as a link to another folder; nothing is written there."""
+        with tempfile.TemporaryDirectory() as other:
+            os.symlink(other, os.path.join(self.dir, "as-agreed"))
+            code, _, err = self.run_cli("--reversible")
+            self.assertEqual(code, 2)
+            self.assertEqual(os.listdir(other), [])
+
+    @unittest.skipUnless(hasattr(os, "link"), "needs hard links")
+    def test_a_hard_linked_page_leaves_the_other_file_as_it_was(self):
+        """Probe P4: `as-agreed/statement.html` is a hard link to another file; that file keeps its content."""
+        with tempfile.TemporaryDirectory() as other:
+            target = os.path.join(other, "keep.txt")
+            with open(target, "w", encoding="utf-8") as f:
+                f.write("mine")
+            os.mkdir(os.path.join(self.dir, "as-agreed"), 0o700)
+            os.link(target, os.path.join(self.dir, "as-agreed", "statement.html"))
+            code, _, _ = self.run_cli("--reversible")
+            self.assertEqual(code, 0)
+            with open(target, encoding="utf-8") as f:
+                self.assertEqual(f.read(), "mine")
+            with open(os.path.join(self.dir, "as-agreed", "statement.html"), encoding="utf-8") as f:
+                self.assertTrue(f.read().startswith("<!DOCTYPE html>"))
+
+    @unittest.skipUnless(hasattr(os, "symlink"), "needs links")
+    def test_an_out_path_that_is_a_link_replaces_the_link_only(self):
+        with tempfile.TemporaryDirectory() as other:
+            target = os.path.join(other, "keep.txt")
+            with open(target, "w", encoding="utf-8") as f:
+                f.write("mine")
+            out = os.path.join(self.dir, "s.html")
+            os.symlink(target, out)
+            self.run_cli("--reversible", "--out", out)
+            with open(target, encoding="utf-8") as f:
+                self.assertEqual(f.read(), "mine")
+            self.assertFalse(os.path.islink(out))
+            self.assertEqual([n for n in os.listdir(self.dir) if n.endswith(".tmp")], [])
+
     def test_the_effect_must_be_named(self):
         with contextlib.redirect_stderr(io.StringIO()):
             with self.assertRaises(SystemExit) as e:

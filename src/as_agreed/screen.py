@@ -31,6 +31,8 @@ __all__ = ["screen", "on_receipt", "ScreenLine"]
 
 ISO = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 NUM = r"[-+]?\d{1,3}(?:[ ,']\d{3})+(?:\.\d+)?|[-+]?\d+(?:\.\d+)?"
+_BEFORE = re.compile(rf"(?<![\w.])({NUM})\s*$")
+_AFTER = re.compile(rf"\s*({NUM})(?!\w)(?!\.\d)")
 UNIT_WORDS = {"eur": ("eur", "euros", "euro", "€"), "usd": ("usd", "us$", "dollars", "dollar", "$"),
               "gbp": ("gbp", "pounds", "pound", "£")}
 
@@ -42,16 +44,29 @@ def _words(name: str) -> Optional[re.Pattern]:
     return re.compile(r"(?<!\w)" + r"[\s_.\-]+".join(re.escape(t) for t in tokens) + r"(?!\w)")
 
 
+WINDOW = 48  # characters read beside a unit for its figure; a figure this long is not a price, and the reader stays linear
+
+
 def _unit_figures(line: str, unit: str) -> List[Any]:
+    """The figures right before or right after the unit. Each unit is found once in one pass, and a figure is read
+    only in a fixed window beside it, so a long line costs time in proportion to its length (security review 1,
+    finding 3)."""
     names = UNIT_WORDS.get(unit.casefold(), (unit.casefold(),))
-    u = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
-    pat = re.compile(rf"(?<![\w.])({NUM})\s*(?:{u})(?!\w)|(?<!\w)(?:{u})\s*({NUM})(?![\w.])")
+    # a unit word starts at a word's edge; a symbol (€, $, £) may follow a digit directly
+    u = "|".join((r"(?<!\w)" if n[0].isalnum() else "") + re.escape(n) for n in sorted(names, key=len, reverse=True))
+    low = line.casefold()
     out = []
-    for m in pat.finditer(line.casefold()):
-        n = number((m.group(1) or m.group(2)).strip())
-        if n is not None:
-            out.append(n)
-    return out
+    for m in re.finditer(rf"(?:{u})", low):
+        s, e = m.span()
+        if e >= len(low) or not (low[e].isalnum() or low[e] == "_"):  # a unit word ends here: read the figure before
+            start = max(0, s - WINDOW)
+            b = _BEFORE.search(low[start:s])
+            if b and not (b.start(1) == 0 and start > 0 and (low[start - 1].isalnum() or low[start - 1] in "._")):
+                out.append(b.group(1))
+        a = _AFTER.match(low[e:e + WINDOW + 1])
+        if a and a.end(1) <= WINDOW:
+            out.append(a.group(1))
+    return [n for n in (number(t.strip()) for t in out) if n is not None]
 
 
 def _numbers(line: str) -> List[Any]:

@@ -164,7 +164,8 @@ class FileUnderRoot(unittest.TestCase):
 
 
 class Runner(unittest.TestCase):
-    """ASAG-150 security review 4, limit 3: `command_exit` runs only for a record whose confirmation verifies."""
+    """ASAG-150 security review 4, limit 3, and ASAG-151 security review 1, finding 1: `command_exit` runs only when
+    the record still matches the confirmed hash the caller holds; a hash read from the record alone wires nothing."""
 
     def setUp(self):
         self.calls = []
@@ -188,32 +189,60 @@ class Runner(unittest.TestCase):
             rec["commitments"][0]["acceptance_criteria"][0]["check"]["argv"] = ["make", "deploy"]
         return rec
 
-    def go(self, rec):
+    def go(self, rec, pin):
         return hold_local(rec, {"values": {"tests_exit": 0}, "ran_by": "payer"}, hop="h", irreversible=True, at=AT,
-                          root=self.tmp.name, run_command=self.run_command)
+                          root=self.tmp.name, run_command=self.run_command, confirmed_sha256=pin)
 
-    def test_a_confirmed_record_runs_its_check(self):
-        self.assertTrue(confirmation_verifies(self.rec()))
-        res = self.go(self.rec())
+    def test_a_confirmed_record_runs_its_check_with_the_callers_pin(self):
+        rec = self.rec()
+        pin = rec["confirmed_sha256"]  # the caller kept it at confirm time
+        self.assertTrue(confirmation_verifies(rec, pin))
+        res = self.go(rec, pin)
         self.assertEqual(self.calls, [["make", "test"]])
         self.assertEqual(res.action, PASS)
         self.assertTrue(res.runner_wired)
 
-    def test_an_unconfirmed_record_runs_nothing(self):
-        res = self.go(self.rec(confirm=False))
+    def test_without_a_pin_nothing_runs(self):
+        res = self.go(self.rec(), None)
         self.assertEqual(self.calls, [])
         self.assertFalse(res.runner_wired)
         self.assertEqual(res.action, ASK)
-        self.assertTrue(any("confirmation" in n for n in res.notes))
+        self.assertTrue(any("no confirmed hash" in n for n in res.notes))
+
+    def test_an_unconfirmed_record_runs_nothing(self):
+        rec = self.rec(confirm=False)
+        res = self.go(rec, record_sha256(rec))
+        self.assertEqual(self.calls, [])
+        self.assertEqual(res.action, ASK)
 
     def test_a_changed_record_runs_nothing(self):
+        pin = self.rec()["confirmed_sha256"]
         rec = self.rec(tamper=True)
-        self.assertFalse(confirmation_verifies(rec))
-        self.go(rec)
+        self.assertFalse(confirmation_verifies(rec, pin))
+        res = self.go(rec, pin)
         self.assertEqual(self.calls, [])
+        self.assertTrue(any("does not match" in n for n in res.notes))
+
+    def test_a_record_re_hashed_by_its_writer_runs_nothing(self):
+        """Probe P1: the argv changed, then confirmed_by and the hash written again by whoever wrote the file."""
+        pin = self.rec()["confirmed_sha256"]
+        rec = self.rec(confirm=False)
+        rec["commitments"][0]["acceptance_criteria"][0]["check"]["argv"] = ["sh", "-c", "echo planted"]
+        rec["confirmed_by"] = "Lead"
+        rec["confirmed_at"] = AT
+        rec["confirmed_sha256"] = record_sha256(rec)
+        for given in (None, pin):
+            with self.subTest(pin=given):
+                res = self.go(rec, given)
+                self.assertEqual(self.calls, [])
+                self.assertFalse(res.runner_wired)
+                self.assertNotEqual(res.action, PASS)
+        res = self.go(rec, rec["confirmed_sha256"])  # only a caller who pinned this very content runs it
+        self.assertEqual(self.calls, [["sh", "-c", "echo planted"]])
 
     def test_a_list_of_terms_is_never_confirmed(self):
-        self.assertFalse(confirmation_verifies(self.rec()["commitments"]))
+        rec = self.rec()
+        self.assertFalse(confirmation_verifies(rec["commitments"], rec["confirmed_sha256"]))
 
 
 class TheResult(unittest.TestCase):

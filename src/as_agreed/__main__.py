@@ -48,7 +48,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     for names, text in map_flags:
         rc.add_argument(*names, action="store_true", help=text)
     st = sub.add_parser("statement", help="the local Hold and the Statement page for a folder's commit stage, read "
-                                          "against commitments.json; the prose is never cut into claims")
+                                          "against commitments.json; the prose is never cut into claims. Exit 0 "
+                                          "lets the effect go ahead; any other exit stops it (1: the Hold stops it, "
+                                          "or the record or stage could not be read; 2: a usage error)")
     st.add_argument("folder")
     effect = st.add_mutually_exclusive_group(required=True)
     effect.add_argument("--irreversible", action="store_true", help="the effect after this hand-off cannot be undone")

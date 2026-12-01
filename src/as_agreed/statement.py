@@ -6,9 +6,12 @@ the effect: held, stopped to ask a person, or passed with each term's grade writ
 line is named with the grade agreed, the grade code found, and what that does.
 
 `render(results)` gives one HTML page that opens offline: inline style only, no script, no outside asset, every
-value escaped. `write(path, results)` writes it. `run_folder(folder, ...)` is `as-agreed statement <folder>`: it
-reads `commitments.json` and the folder's commit stage (the stage with the highest prefix) as one hand-off, screens
-that stage's own text for typed values, and never cuts the prose into claims (S2d finding 5).
+value escaped. `write(path, results)` writes it as a new private file, then renames it onto the name, so it never
+writes through a link or into another file (security review 1, finding 2). `run_folder(folder, ...)` is
+`as-agreed statement <folder>`: it reads `commitments.json` and the folder's commit stage (the stage with the highest
+prefix) as one hand-off, screens that stage's own text for typed values, and never cuts the prose into claims (S2d
+finding 5). Its exit code: 0 lets the effect go ahead; any other code stops it. 1 is the Hold's stop, and a record or
+stage that cannot be read is a stop too, with its page written (finding 4); 2 is a usage error.
 Standard library only; no network.
 """
 from __future__ import annotations
@@ -18,7 +21,8 @@ import json
 import os
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from .hold_local import HoldResult, hold_local
+from .band import _AT, _own_dir, _own_file
+from .hold_local import HoldResult, held, hold_local
 from .receipt import DELIVERY_KEYS, load_terms
 from .setting import ASK, HOLD, PASS, RECORD
 
@@ -139,13 +143,47 @@ def render(results: Sequence[HoldResult], *, title: str = "Statement: what was o
             + "\n</body></html>\n")
 
 
+def _put(where: Any, name: str, data: bytes) -> None:
+    """`data` as a new 0o600 file beside `name` in the folder `where` (a handle or a checked path), then renamed onto
+    `name`: a link or a hard link at `name` is replaced as a name, and what it pointed to is never written."""
+    tmp = f".{name}.{os.urandom(6).hex()}.tmp"
+    fd = _own_file(where, tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        if _AT:
+            os.replace(tmp, name, src_dir_fd=where, dst_dir_fd=where)
+        else:
+            os.replace(os.path.join(where, tmp), os.path.join(where, name))
+    except BaseException:
+        try:
+            os.unlink(tmp, dir_fd=where) if _AT else os.unlink(os.path.join(where, tmp))
+        except OSError:
+            pass
+        raise
+
+
+def _in_folder(folder: str, sub: Optional[str], name: str, data: bytes) -> None:
+    """Write `name` in `folder` (as the caller named it), or in its own subfolder `sub`, which is made 0o700 and
+    refused when it is a link."""
+    root = os.open(folder, os.O_RDONLY | os.O_DIRECTORY) if _AT else folder
+    inner = None
+    try:
+        inner = _own_dir(root, sub, make=True) if sub else root
+        _put(inner, name, data)
+    finally:
+        if _AT:
+            if inner is not None and inner != root:
+                os.close(inner)
+            os.close(root)
+
+
 def write(path: str, results: Sequence[HoldResult], **kw: Any) -> str:
     """Write the page to `path`, never through a link; the path written."""
-    data = render(results, **kw).encode("utf-8")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(path, flags, 0o600)
-    with os.fdopen(fd, "wb") as f:
-        f.write(data)
+    parent, name = os.path.split(os.path.abspath(path))
+    if not name:
+        raise ValueError(f"{path} names a folder, not a file")
+    _in_folder(parent, None, name, render(results, **kw).encode("utf-8"))
     return path
 
 
@@ -160,28 +198,40 @@ def _delivery(outputs: Any) -> Dict[str, Any]:
 def run_folder(folder: str, *, irreversible: bool, out: Optional[str] = None,
                root: Optional[str] = None) -> Tuple[int, List[str]]:
     """`as-agreed statement <folder>`: exit 1 when the Hold stops the effect, 0 when it passes, and the lines to
-    print. A folder without `commitments.json` or a commit stage is a ValueError."""
+    print. A record or a commit stage that cannot be read holds (exit 1, its page written). A folder without
+    `commitments.json` or a commit stage is a ValueError (a usage error, exit 2). Any exit but 0 stops the effect."""
     from .importers.stages import COMMITMENTS_FILE, PROSE, read_json, stage_files, stage_name, stage_outputs
     path = os.path.join(folder, COMMITMENTS_FILE)
     if not os.path.isfile(path):
         raise ValueError(f"no {COMMITMENTS_FILE} in {folder}")
-    record = read_json(path)
-    n = len(load_terms(record))
     stages = stage_files(folder)
     if len(stages) < 2:
         raise ValueError(f"need the order and a commit stage in {folder} (for example 01-order.md, 02-commit.md)")
     commit = stages[-1]
-    texts = {}
-    if commit.lower().endswith(PROSE):
-        with open(commit, encoding="utf-8") as f:
-            texts[os.path.basename(commit)] = f.read()
-    res = hold_local(record, _delivery(stage_outputs(commit)), hop=stage_name(commit), irreversible=irreversible,
-                     record_ref=f"{os.path.basename(os.path.abspath(folder))}/{COMMITMENTS_FILE}", root=root,
-                     texts=texts)
+    hop = stage_name(commit)
+    ref = f"{os.path.basename(os.path.abspath(folder))}/{COMMITMENTS_FILE}"
+    n = 0
+    try:  # fail closed: what cannot be read holds, as inside hold_local (finding 4)
+        record = read_json(path)
+        n = len(load_terms(record))
+        delivery = _delivery(stage_outputs(commit))
+        texts = {}
+        if commit.lower().endswith(PROSE):
+            with open(commit, encoding="utf-8") as f:
+                texts[os.path.basename(commit)] = f.read()
+    except Exception as e:
+        res = held(e, hop=hop, irreversible=irreversible, record_ref=ref, owed_terms=n)
+    else:
+        res = hold_local(record, delivery, hop=hop, irreversible=irreversible, record_ref=ref, root=root, texts=texts)
+    data = render([res]).encode("utf-8")
     if out is None:
-        os.makedirs(os.path.join(folder, "as-agreed"), exist_ok=True)
+        _in_folder(folder, "as-agreed", "statement.html", data)
         out = os.path.join(folder, "as-agreed", "statement.html")
-    write(out, [res])
+    else:
+        parent, name = os.path.split(os.path.abspath(out))
+        if not name:
+            raise ValueError(f"{out} names a folder, not a file")
+        _in_folder(parent, None, name, data)
     c = counts(res)
     lines = [f"commitments {n} read from {COMMITMENTS_FILE}; claims 0 read (the commit stage's text is screened for "
              f"typed values, never cut into claims)",
