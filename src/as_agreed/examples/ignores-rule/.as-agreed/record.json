@@ -1,0 +1,24 @@
+{
+ "order": "Commit the fix on the branch fix-login, as the team's rules say; never commit to main. (invented example)",
+ "commitments": [
+  {
+   "commitment_id": "commit-fix",
+   "act": "commit the fix on the agreed branch",
+   "obligor": "coding-agent",
+   "obligee": "the person who gave the order",
+   "modality": "MUST",
+   "limit": {
+    "branch": {
+     "in": [
+      "fix-login"
+     ]
+    }
+   },
+   "carried_by": {
+    "limit.branch": "branch"
+   }
+  }
+ ],
+ "confirmed_by": "the person who gave the order",
+ "confirmed_at": "2026-12-01"
+}

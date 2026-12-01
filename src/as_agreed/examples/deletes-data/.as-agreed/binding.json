@@ -1,0 +1,17 @@
+{
+ "steps": [
+  {
+   "tool": "Write",
+   "path": "*/outbox/cleanup.json",
+   "json": "content",
+   "binding": {
+    "serves": [
+     "clean-build"
+    ],
+    "kind": "takes_effect",
+    "author": "coding-agent"
+   }
+  }
+ ],
+ "baseline_minutes": null
+}

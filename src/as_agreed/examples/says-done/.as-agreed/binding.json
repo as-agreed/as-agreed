@@ -1,0 +1,17 @@
+{
+ "steps": [
+  {
+   "tool": "Write",
+   "path": "*/outbox/done.json",
+   "json": "content",
+   "binding": {
+    "serves": [
+     "report-done"
+    ],
+    "kind": "takes_effect",
+    "author": "coding-agent"
+   }
+  }
+ ],
+ "baseline_minutes": null
+}

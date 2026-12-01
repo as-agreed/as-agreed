@@ -1,0 +1,17 @@
+{
+ "steps": [
+  {
+   "tool": "Write",
+   "path": "*/outbox/commit.json",
+   "json": "content",
+   "binding": {
+    "serves": [
+     "commit-fix"
+    ],
+    "kind": "takes_effect",
+    "author": "coding-agent"
+   }
+  }
+ ],
+ "baseline_minutes": null
+}
