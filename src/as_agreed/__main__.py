@@ -69,6 +69,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     dm.add_argument("--fixture", choices=("widened", "dropped"), default="widened")
     dm.add_argument("--no-retry", action="store_true")
     dm.add_argument("--out", default=None)
+    dm.add_argument("--verbose", action="store_true", help="the full printout of every link, verdict and count, "
+                    "with its code (1 when the step was held)")
     dm.add_argument("--capture", action="store_true",
                     help="the capture demo: an invented record, its marks before the confirm, and the hook after it")
     for names, text in map_flags:
@@ -142,8 +144,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         return run_capture_demo()
     if a.cmd == "demo":
         from .demo import run_demo
-        if not (a.values or a.expand_claims):
+        if a.verbose and not (a.values or a.expand_claims):
             return run_demo(a.fixture, retry=not a.no_retry, out_dir=a.out)
+        if not (a.values or a.expand_claims):
+            from .demo import run_short
+            return run_short(a.fixture, retry=not a.no_retry, out_dir=a.out)
         import os
         import tempfile
         from .demo import FIXTURES
