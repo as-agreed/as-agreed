@@ -1,5 +1,14 @@
 # Changes
 
+## 0.2.3, 2026-12-01
+
+- `as-agreed example invoice`, `refund` and `booking` each write a folder with an invented task. Each folder has a confirmed record, its binding and two planted calls. In the folder, the hook stops the call in `events/breaks.json` with its reason. It lets the call in `events/faithful.json` go ahead.
+- `invoice`: the agent says done, and a term is missing. The invoice has no due date.
+- `refund`: the agent does what you did not agree to. The refund is 600 dollars, and at most 60 was agreed.
+- `booking`: the rule was written down, and the agent broke it. The room is booked for another day.
+- `as-agreed example <name>` with no folder writes the folder `./<name>`.
+- `as-agreed demo` now tells of an invoice that the agent says is done, with no due date. As-Agreed stops the step before the invoice is saved. `--fixture widened` gives the story of 0.2.2, a payment over its limit. Its lines are the same as in 0.2.2.
+
 ## 0.2.2, 2026-12-01
 
 - `as-agreed demo` gives a short text of at most 10 lines. The text tells you that the order in the demo is an example. We made up its companies and its payment. It gives the limit of the order and the value that the step gives. It tells you if As-Agreed stops the step, or if the step runs one more time. It gives the file to open and the next step for `Claude Code`.
