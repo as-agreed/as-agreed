@@ -1,5 +1,12 @@
 # Changes
 
+## 0.2.2, 2026-12-01
+
+- `as-agreed demo` gives a short text of at most 10 lines. The text tells you that the order in the demo is an example. We made up its companies and its payment. It gives the limit of the order and the value that the step gives. It tells you if As-Agreed stops the step, or if the step runs one more time. It gives the file to open and the next step for `Claude Code`.
+- `as-agreed demo --verbose` gives all the lines of 0.2.1, with the exit code of 0.2.1.
+- `as-agreed demo` gives exit 0 when it shows the result that it is for. With `--no-retry`, that result is the stop. Without `--no-retry`, it is the correct step after one more run. If not, it gives exit 1. `run_demo()` gives the codes of 0.2.1.
+- `as_agreed.demo` has 2 new names. `run_short()` runs the demo and gives the short text. `summary_lines()` makes the short text from the result of a run.
+
 ## 0.2.1, 2026-12-01
 
 - The screen reads a figure with its unit glued to it, as in "120EUR" or "5kg". A changed value in this form is now written on the receipt.
