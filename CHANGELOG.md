@@ -3,7 +3,7 @@
 ## 0.2.1, 2026-12-01
 
 - The screen reads a figure with its unit glued to it, as in "120EUR" or "5kg". A changed value in this form is now written on the receipt.
-- The screen also reads a figure padded past 48 characters. It collapses the spaces and drops format characters before it reads the line.
+- The screen also reads a figure padded past 48 characters. Before it reads a line, it makes each run of spaces one space. It drops format characters, such as a zero-width space. It drops a figure's leading zeros, so "0120" reads 120.
 - The known limit of 0.2.0 on these two forms is gone. The screen still does not stop a step on its own.
 
 ## 0.2.0, 2026-12-01
