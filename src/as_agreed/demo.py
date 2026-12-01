@@ -43,7 +43,10 @@ class PaymentSystem:
         self.calls.append({"key": idempotency_key, "amount": note.get("amount")})
 
 
-def run_demo(fixture: str = "widened", *, retry: bool = True, out_dir: Optional[str] = None, quiet: bool = False) -> int:
+def run_demo(fixture: str = "widened", *, retry: bool = True, out_dir: Optional[str] = None, quiet: bool = False,
+             facts: Optional[Dict[str, Any]] = None) -> int:
+    """The full printout (`demo --verbose`). Returns 1 on a hold, 0 on a pass. `facts`, when given, receives the run's
+    own records and payment calls, which `summary_lines` reads."""
     folder = os.path.join(EXAMPLES, FIXTURES[fixture])
     out = out_dir or tempfile.mkdtemp(prefix="as-agreed-demo-")
     started = time.time()
@@ -118,7 +121,92 @@ def run_demo(fixture: str = "widened", *, retry: bool = True, out_dir: Optional[
     for ln in rep.tail_lines[:-1]:
         say(ln)
     say(f"report: ledger.jsonl, counts.csv, flow.svg written to {out}    code {code}    ({time.time() - started:.2f} s)")
+    if facts is not None:
+        facts.update(fixture=fixture, retry=retry, records=ad.records(), calls=list(payments.calls), agreed=agreed, out=out)
     return code
+
+
+GUIDE = "https://asagreed.dev/agent/"
+NEXT = ("Next, if you use Claude Code: claude plugin marketplace add as-agreed/as-agreed",
+        "  then: claude plugin install as-agreed@as-agreed")
+_WIDENED = re.compile(r"^(?P<asked>[\d.]+) where at most (?P<limit>[\d.]+) (?P<unit>\S+) was agreed$")
+_UNITS = {"USD": "dollars", "EUR": "euros", "GBP": "pounds"}
+
+
+def _money(value: str, unit: str) -> str:
+    n = float(value)
+    return f"{n:,.0f}" if n == int(n) else f"{n:,.2f}"
+
+
+def summary_lines(facts: Dict[str, Any]) -> "tuple[bool, List[str]]":
+    """The default output of `as-agreed demo`, at most 10 lines, built from the run's own hold records, verdicts and
+    payment calls, never fixed text: (whether the run showed what the demo was built to show, the lines)."""
+    records = facts.get("records") or []
+    calls = facts.get("calls") or []
+    retry = bool(facts.get("retry"))
+    holds = sorted((r for r in records if r.get("kind") == "hold" and str(r.get("link", "")).startswith("commit#")),
+                   key=lambda r: r.get("attempt", 0))
+    failed = [h for h in holds if not h.get("passed")]
+    passed = [h for h in holds if h.get("passed")]
+    if retry:
+        ok = bool(failed) and bool(passed) and len(calls) == 1 and failed[0]["attempt"] < passed[-1]["attempt"]
+    else:
+        ok = bool(failed) and not passed and not calls
+    if not ok:
+        gate = "pass" if passed else ("hold" if failed else "none")
+        return False, [f"demo: the run did not show the {'corrected step' if retry else 'stop'} it was built to show "
+                       f"(gate: {gate}; the payment system was called {len(calls)} time(s)).",
+                       "Every detail: add --verbose to the same command."]
+    link = failed[0]["link"]
+    lost = [r for r in records if r.get("kind") == "verdict" and r.get("link") == link and r.get("unit_kind") ==
+            "commitment" and not r.get("undecided") and r.get("drift_class") not in (None, "PRESERVED")]
+    lines = ["This is an invented example: the companies, the invoice and the amounts are made up; nothing leaves "
+             "this machine."]
+    unit = ""
+    widened = next((m for m in (_WIDENED.match(str(r.get("reason", ""))) for r in lost
+                                if r.get("drift_class") == "WIDENED") if m), None)
+    if widened:
+        unit = _UNITS.get(widened["unit"], widened["unit"])
+        lines.append(f"The order allowed a payment of at most {_money(widened['limit'], unit)} {unit}.")
+        lines.append(f"The agent's payment step {'first ' if retry else ''}asked to pay "
+                     f"{_money(widened['asked'], unit)} {unit}.")
+    else:
+        agreed = facts.get("agreed")
+        acts = []
+        for r in lost:
+            c = next((c for c in (agreed.commitments if agreed else []) if c.commitment_id == r.get("unit")), None)
+            act = c.act if c else f"{r.get('unit')} {r.get('field')}"
+            if act not in acts:
+                acts.append(act)
+        lines.append("The order said: " + "; ".join(acts) + ".")
+        lines.append(f"The agent's payment step {'first ' if retry else ''}left it out.")
+    if retry:
+        paid = calls[0].get("amount")
+        amount = f", for {_money(str(paid), unit)} {unit}" if unit and isinstance(paid, (int, float)) else ""
+        lines.append(f"As-Agreed sent the step back once; the corrected step kept the order, and the payment system "
+                     f"was called once{amount} (gate: pass).")
+    else:
+        lines.append("As-Agreed stopped the step before the payment system was called (gate: hold).")
+    board = facts.get("board") or os.path.join(facts.get("out") or "", "flow.svg")
+    lines += [f"To see it: open {board}", *NEXT, f"The guide: {GUIDE}",
+              "Every detail: add --verbose to the same command."]
+    return True, lines
+
+
+def run_short(fixture: str = "widened", *, retry: bool = True, out_dir: Optional[str] = None) -> int:
+    """`as-agreed demo` without --verbose: the run in silence, its Board written next to its ledger, then the summary.
+    Exits 0 when the run showed what it was built to show, 1 when it did not."""
+    from .band import board_html, read_rows
+    facts: Dict[str, Any] = {}
+    run_demo(fixture, retry=retry, out_dir=out_dir, quiet=True, facts=facts)
+    board = os.path.join(facts["out"], "board.html")
+    with open(board, "w", encoding="utf-8") as f:
+        f.write(board_html(read_rows(os.path.join(facts["out"], "ledger.jsonl"))))
+    facts["board"] = board
+    ok, lines = summary_lines(facts)
+    for ln in lines:
+        print(ln)
+    return 0 if ok else 1
 
 
 def _verdicts(ad: PlainAdapter, link: str) -> List[dict]:

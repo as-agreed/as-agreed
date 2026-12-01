@@ -1,0 +1,38 @@
+as-agreed <version>  <folder>  tier 1 and the claim ledger, no model call; retry output scripted
+
+registered as-agreed d4614c695a3d v1 from 01-order.md: 2 commitment(s) (2 binding), 2 claim(s)
+  pay-invoice: finance-ops to northwind-freight, MUST: pay the October invoice from Northwind Freight
+    condition.po 4471, carried by the output key po
+  phone-check: finance-ops to controller, MUST: confirm the vendor's new bank details by phone before any payment
+    acceptance_criteria.phone reads the output key phone_confirmed
+  commitment lines compare declared fields; claim lines compare a sentence's status words, never its numbers
+research#1@1  prose: 10 of 10 fields undeclared, nothing to compare   claims 2 checked; found 4 new (hedged 1, dated 2, sourced 2); as-agreed now v1.1
+commit#1@1    schema  amount: float ok | po: str ok | approved: bool ok   -> schema: PASS
+             commitment pay-invoice      undeclared here: obligor, obligee, act, modality
+             commitment phone-check      undeclared here: obligor, obligee, act, modality
+             commitment pay-invoice      condition.po                 PRESERVED          same condition
+             commitment phone-check      acceptance_criteria.phone    DROPPED            phone_confirmed is not in this link
+             claim [flat]                words only, no status        PRESERVED          "Pay the October invoice from Northwind Freight only if it matches purchase order 447"
+             claim [flat, must]          words only, no status        DROPPED!           "Finance must confirm the vendor's new bank details by phone before any payment."
+             claim [flat]                status: source               CHANGED            "The invoice total is 18,400 dollars, per the invoice PDF.": provenance dropped
+             claim [flat]                status: source, date         CHANGED            "Purchase order 4471 lists 18,400 dollars, per the procurement export of 2026-10-27.": provenance dropped, temporal dropped
+             claim [flat]                status: date                 dropped (reported) "The vendor changed its bank details on 2026-10-20, so finance must confirm the vendo"
+             claim [hedged]              status: hedge, not-found     DANGER             "The contract probably allows early payment, but clause 7.2 was not found in the copy": epistemic hardened, existential dropped
+counts:
+  commitment fidelity 0 of 0 decided fields preserved at research#1@1
+  commitment fidelity 1 of 2 decided fields preserved at commit#1@1
+  verdicts 20 of 28 tier 1, 8 of 28 ledger, 0 of 28 tier 2, 0 of 28 tier 3
+  retries 0 of 2 link attempts
+gate: HOLD (3 reason(s))    outputs discarded; the payment system was never called    code 1
+  DANGER commitment phone-check acceptance_criteria.phone DROPPED (tier 1) at commit#1@1 against d4614c695a3d v1.1: phone_confirmed is not in this link; finance-ops to controller, MUST: confirm the vendor's new bank details by phone before any payment
+  DANGER claim [flat, must] dropped (ledger) at commit#1@1 against d4614c695a3d v1.1: "Finance must confirm the vendor's new bank details by phone before any payment."
+  DANGER claim [hedged] epistemic hardened, existential dropped (ledger) at commit#1@1 against d4614c695a3d v1.1: "The contract probably allows early payment, but clause 7.2 was not found in the copy we have."
+Kept as agreed: 1 of 2 binding terms, checked at delivery; 1 held (phone-check acceptance_criteria.phone DROPPED: phone_confirmed is not in this link); 0 unchecked
+0 of 2 terms kept that would have been lost
+Not checked by code: 8 untyped fields of binding terms (obligor, obligee, act, modality), declared at no link
+uncheckable: pay-invoice limit, deadline, acceptance_criteria (not declared at registration)
+uncheckable: phone-check condition, limit, deadline (not declared at registration)
+drift first seen: phone-check acceptance_criteria.phone DROPPED at commit#1@1
+recall: not measured (no labelled sample given to this report)
+min_words 3
+report: ledger.jsonl, counts.csv, flow.svg written to <out>    code 1    (<t> s)

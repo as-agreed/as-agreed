@@ -33,7 +33,7 @@ cd as-agreed
 PYTHONPATH=src python3 -m as_agreed demo --no-retry
 ```
 
-You must have Python 3.9 or higher. You do not use an account. The last line of the demo shows how much time it used.
+You must have Python 3.9 or higher. You do not use an account. With `--verbose`, the demo prints every link, and its last line shows how much time it used.
 
 `as-agreed demo --capture` shows the confirm in one step. The record has a wrong date, and `show` marks it before the confirm.
 
@@ -42,6 +42,20 @@ To use As-Agreed with your coding agent, read [docs/AGENT-SETUP.md](https://gith
 ## What you see
 
 The order sets a limit: "up to 18,400 dollars". The output for the payment system has 19,800. All the types are correct, thus the schema check passes. As-Agreed stops the step, and the code does not call the payment system. The demo above shows these lines:
+
+```
+This is an invented example: the companies, the invoice and the amounts are made up; nothing leaves this machine.
+The order allowed a payment of at most 18,400 dollars.
+The agent's payment step asked to pay 19,800 dollars.
+As-Agreed stopped the step before the payment system was called (gate: hold).
+To see it: open <folder>/board.html
+Next, if you use Claude Code: claude plugin marketplace add as-agreed/as-agreed
+  then: claude plugin install as-agreed@as-agreed
+The guide: https://asagreed.dev/agent/
+Every detail: add --verbose to the same command.
+```
+
+The demo exits with code 0 when it shows the stop. `as-agreed demo --no-retry --verbose` prints each link, and exits with code 1 because the step is held. These are some of its lines:
 
 ```
 commit#1@1    schema  amount: float ok | po: str ok | approved: bool ok   -> schema: PASS
@@ -97,7 +111,7 @@ A `takes_effect` step must have `obligor` only if the `author` or the `recipient
 
 ## The flag after each run
 
-After the gate, the report and the demo show the flag. The demo with `--no-retry` shows these lines:
+After the gate, the report and the demo with `--verbose` show the flag. The demo with `--no-retry --verbose` shows these lines:
 
 ```
 Kept as agreed: 0 of 1 binding terms, checked at delivery; 1 held (pay-invoice limit.amount WIDENED: 19800 where at most 18400 USD was agreed); 0 unchecked
