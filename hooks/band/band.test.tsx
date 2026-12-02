@@ -143,7 +143,7 @@ test('on Windows, a page path that cmd would read opens nothing and shows the pa
   expect(toasts).toEqual([`as-agreed: open the Board page yourself: ${page}`])
 })
 
-test('a task with no checked step shows no band', async ($, on) => {
+test('a folder with no record shows no Board button', async ($, on) => {
   engine(on, {})
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
 
@@ -211,4 +211,73 @@ test('/as-agreed run by anything but the person changes nothing', async ($, on) 
     expect(answer.text).toBe('as-agreed: only the person changes the mode, with /as-agreed <mode> or the band.')
   }
   expect(ran.length).toBe(0)
+})
+
+// ASAG-303 (slice B1 of ASAG-257): a folder with no record shows that As-Agreed is on, its mode and the next step.
+const IDLE = ['As-Agreed ·', '· no record in this folder yet · say your task with its limit or date'] as const
+
+test('an empty project folder shows the idle line and the mode button, Watch, and no Board', async ($, on) => {
+  engine(on, {})
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...BAND, surface })
+    for (const text of IDLE) expect((await ui.find({ type: 'Text', text }))?.text).toBe(text)
+    expect((await ui.find({ type: 'Button', key: 'mode' }))?.text).toBe('Watch')
+    expect(await ui.find({ type: 'Button', key: 'board' })).toBeUndefined()
+    await ui.unmount()
+  }
+})
+
+test('a click on the idle mode button asks the library, which answers that there is no record yet', async ($, on) => {
+  const ran: string[][] = []
+  const toasts: string[] = []
+  on('session.root', () => ({ value: ROOT }))
+  on('session.id', () => ({ value: SESSION }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('fs.read', () => ({ deny: 'no such file' }))
+  on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_ROOT: PLUGIN } }))
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  on('process.run', (_, e) => {
+    ran.push([...e.argv])
+    const stderr = `as-agreed: no record found from ${ROOT}`
+    return { value: { exitCode: 2, stdout: '', stderr, isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await ui.press({ key: 'mode' })
+  await ui.unmount()
+
+  expect(ran).toEqual([['python3', '-m', 'as_agreed', 'mode', '--next', '--project', ROOT]])
+  expect(toasts).toEqual([`as-agreed: no record found from ${ROOT}`])
+  const after = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await after.find({ type: 'Button', key: 'mode' }))?.text).toBe('Watch')
+  await after.unmount()
+})
+
+test('a record in the folder draws the 0.3.2 band, not the idle line', async ($, on) => {
+  engine(on, { ...BINDING })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: IDLE[1] })).toBeUndefined()
+  expect((await ui.find({ type: 'Button', key: 'mode' }))?.text).toBe('Watch · nothing stopped')
+  await ui.unmount()
+})
+
+test("the idle line is drawn above another plugin's band in the same slot, not instead of it", async ($, on) => {
+  engine(on, {})
+  on('ui.render', { component: 'AbovePrompt' }, (_$, e) => {
+    const { Text } = _$.ui.resolve(e)
+    return <Text>other band</Text>
+  })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...BAND, surface })
+    expect((await ui.find({ type: 'Text', text: IDLE[0] }))?.text).toBe(IDLE[0])
+    expect((await ui.find({ type: 'Text', text: 'other band' }))?.text).toBe('other band')
+    await ui.unmount()
+  }
 })

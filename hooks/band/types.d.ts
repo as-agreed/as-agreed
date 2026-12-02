@@ -11,6 +11,8 @@ export type Band = {
   mode?: string
   labels_mode?: string[]
   redone?: number
+  // 0.3.3 (ASAG-303): no record in the project folder; the band draws only that As-Agreed is on, its mode and the next step
+  idle?: boolean
 }
 
 declare module 'claude-code' {

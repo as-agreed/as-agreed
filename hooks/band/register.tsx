@@ -22,6 +22,8 @@ const MODES = {
   watch: 'Watch · nothing stopped',
 } as const
 type Mode = keyof typeof MODES
+// The mode's name alone, for the idle line.
+const MODE_WORD: Record<Mode, string> = { proactive: 'Proactive', ask: 'Ask me', watch: 'Watch' }
 const ONLY_THE_PERSON = 'as-agreed: only the person changes the mode, with /as-agreed <mode> or the band.'
 
 // The record's mode (.as-agreed/mode.json); none, or one that cannot be read, is Watch, as the hook reads it (D-402).
@@ -36,7 +38,8 @@ async function readMode($: EngineInterface): Promise<Mode> {
 }
 
 // A project with a record shows the band from the start, with its mode; a task with no checked step shows the mode
-// alone. A project with no record, or a band file that cannot be read, shows no band.
+// alone. A project with no record shows the idle line, so the person sees As-Agreed is on (ASAG-303). A band file that
+// cannot be read shows no band.
 async function refresh($: EngineInterface) {
   const text = await $.fs.read(`${await folder($)}/band.json`).catch(() => '')
   let next: Band | null = null
@@ -51,7 +54,8 @@ async function refresh($: EngineInterface) {
       () => true,
       () => false,
     )
-    if (bound) next = { labels: [], terms: 0, kept: 0, held: 0, changed_not_held: 0, unchecked: 0, why: '', redone: 0 }
+    next = { labels: [], terms: 0, kept: 0, held: 0, changed_not_held: 0, unchecked: 0, why: '', redone: 0 }
+    if (!bound) next.idle = true
   }
   if (next !== null) {
     const mode = await readMode($)
@@ -161,7 +165,17 @@ export const register: Register = on => {
         .then(text => $.ui.toast(text))
         .catch(() => $.ui.toast('as-agreed: the mode did not change; use /as-agreed <mode>'))
 
-    const mine = (
+    // No record here yet: one line that says As-Agreed is on, the mode (a click asks the library, which names what is
+    // missing) and the next step. No Board: there is no ledger to build it from.
+    const mine = b.idle ? (
+      <Box flexDirection="row" alignItems="center" gap={1} width={width}>
+        <Text bold>As-Agreed ·</Text>
+        <Button key="mode" plain label={MODE_WORD[(b.mode as Mode) ?? 'watch'] ?? 'Watch'} onPress={cycle} />
+        <Text dimColor wrap="truncate-end">
+          · no record in this folder yet · say your task with its limit or date
+        </Text>
+      </Box>
+    ) : (
       <Box flexDirection="column" width={width}>
         <Box flexDirection="row" alignItems="center" gap={2}>
           <Button key="mode" plain label={modeLabel} onPress={cycle} />

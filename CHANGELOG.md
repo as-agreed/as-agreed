@@ -1,5 +1,9 @@
 # Changes
 
+## Next patch (not released)
+
+- The band shows from the first screen. In a folder with no record yet, it reads "As-Agreed · Watch · no record in this folder yet" and names the next step: say your task with its limit or date. A click on the mode says that there is no record yet. With a record, the band is as in 0.3.2.
+
 ## 0.3.2, 2026-12-02
 
 - You confirm the terms with one Allow click in Claude Code. While the record is not confirmed, Claude Code asks you at the agent's first checked call. It also asks when the agent runs `as-agreed show`. The question shows what `as-agreed show` prints.
