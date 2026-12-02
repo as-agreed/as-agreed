@@ -196,15 +196,25 @@ def _with_arrived(rows: List[Dict[str, Any]], outputs: Dict[str, Any]) -> List[D
     return out
 
 
+# the tool-input keys whose value can take another form: a command, a file path (review of 7fdcb22, finding 1)
+FREE_FORM_KEYS = ("command", "file_path", "path", "notebook_path")
+
+
 def _not_compared(rows: List[Dict[str, Any]], commitments: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], List[str]]:
-    """A text value that is not on a term's `not_in` list was not compared: the list is matched whole, so a longer form
-    of a listed command, a listed file by another path, and an unrelated call all read as off the list. Each such kept
-    verdict becomes undecided (counted unchecked, never kept), with the term named (ASAG-234 K4, for ASAG-196)."""
+    """A command or a file path that is not on a term's `not_in` list was not compared: the list is matched whole, so
+    a longer form of a listed command, a listed file by another path, and an unrelated call all read as off the list.
+    Each such kept verdict becomes undecided (counted unchecked, never kept), with the term named (ASAG-234 K4, for
+    ASAG-196). A list on any other key (a currency, a status) is a closed set compared exactly, and stays kept."""
     from .drift import ESCALATED, FAITHFUL
-    lists = {(c.get("commitment_id"), f"limit.{name}") for c in commitments if isinstance(c, dict)
-             for name, bound in ((c.get("limit") or {}).items() if isinstance(c.get("limit"), dict) else ())
-             if isinstance(bound, dict) and isinstance(bound.get("not_in"), list) and bound["not_in"]
-             and all(isinstance(x, str) for x in bound["not_in"])}
+    lists = set()
+    for c in commitments:
+        limit, carried = (c.get("limit"), c.get("carried_by")) if isinstance(c, dict) else (None, None)
+        for name, bound in (limit.items() if isinstance(limit, dict) else ()):
+            key = carried.get(f"limit.{name}") if isinstance(carried, dict) else None
+            if (isinstance(bound, dict) and isinstance(bound.get("not_in"), list) and bound["not_in"]
+                    and all(isinstance(x, str) for x in bound["not_in"])
+                    and isinstance(key, str) and key.rsplit(".", 1)[-1] in FREE_FORM_KEYS):
+                lists.add((c.get("commitment_id"), f"limit.{name}"))
     out, names = [], []
     for r in rows:
         if r.get("kind") == "verdict" and (r.get("unit"), r.get("field")) in lists and r.get("drift_class") in FAITHFUL:
@@ -290,6 +300,8 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
         if uncompared and not tally(rows).kept:
             lines = ["Not compared: " + "; ".join(uncompared) + ". A list of values that must not be used is compared "
                      "whole, so a call whose value is not on it is neither kept nor held; read it yourself"]
+        elif uncompared:  # the hook prints the first line only, so the term it did not compare is named there
+            lines = [lines[0] + ". Not compared: " + "; ".join(uncompared)] + lines[1:]
         return "pass", lines, []
     from .hold import holds
     held = [f"{v.unit} {v.field} {v.drift_class}" for v in verdicts if holds(v)]

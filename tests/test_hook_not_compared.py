@@ -85,5 +85,38 @@ class NotCompared(unittest.TestCase):
         self.assertTrue(all(r.get("drift_class") is None and r.get("undecided") == "ESCALATED" for r in verdicts))
 
 
+class ExactListsStayKept(NotCompared):
+    """Review of 7fdcb22, finding 1: a closed list on a structured field (a currency) is a true comparison, so a value
+    off it stays kept; only a command or a path, which can take another form, is not compared."""
+
+    def setUp(self):
+        super().setUp()
+        folder = os.path.join(self.dir, ".as-agreed")
+        cap = {"commitment_id": "t3-cap", "act": "at most 100", "obligor": "agent", "obligee": "me", "modality": "MUST",
+               "limit": {"amount": {"max": 100}}, "carried_by": {"limit.amount": "amount"},
+               "source": {"artifact": "order", "words": "at most 100"}}
+        record = json.loads(Path(folder, "record.json").read_text())
+        record["commitments"] += [term("t4-no-rub", "never in RUB", "currency", "RUB", "currency"), cap]
+        binding = json.loads(Path(folder, "binding.json").read_text())
+        binding["steps"] += [
+            {"tool": "Pay", "binding": {"serves": ["t4-no-rub", "t3-cap"], "kind": "takes_effect", "author": "agent"}},
+            {"tool": "Run", "binding": {"serves": ["t1-no-rm", "t3-cap"], "kind": "takes_effect", "author": "agent"}}]
+        Path(folder, "record.json").write_text(json.dumps(record))
+        Path(folder, "binding.json").write_text(json.dumps(binding))
+
+    def test_a_currency_off_a_must_not_list_stays_kept(self):
+        message = self.call("Pay", currency="USD", amount=50)["systemMessage"]
+        self.assertIn("Kept as agreed: 2 of 2 binding terms", message)
+        self.assertIn("0 unchecked", message)
+        self.assertNotIn("Not compared", message)
+        self.assertTrue(self.denied(self.call("Pay", currency="RUB", amount=50)))
+
+    def test_a_mixed_call_names_the_term_it_did_not_compare(self):
+        message = self.call("Run", command="ls", amount=50)["systemMessage"]
+        self.assertIn("Kept as agreed: 1 of 2 binding terms", message)
+        self.assertIn("1 unchecked", message)
+        self.assertIn("Not compared: t1-no-rm limit.command", message)
+
+
 if __name__ == "__main__":
     unittest.main()
