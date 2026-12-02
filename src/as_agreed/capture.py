@@ -521,6 +521,19 @@ def _write(folder: str, rec: Dict[str, Any]) -> None:
         raise
 
 
+def _refusal(rec: Dict[str, Any], binding: Any) -> Optional[str]:
+    """Why this record cannot be confirmed now, or None. The one check `confirm` and `write_confirm` both pass:
+    each must or must-not term secured (D-395), and a record confirmed once whose fingerprints still match is never
+    confirmed over (spec 1.3); a record changed since its confirm may be confirmed again."""
+    if secure.unsecured(rec, binding):
+        return secure.refusal_text(rec, binding, esc=_safe)
+    if rec.get("confirmed_sha256") and rec.get("binding_sha256") \
+            and rec["confirmed_sha256"] == record_sha256(rec) and rec["binding_sha256"] == binding_sha256(binding):
+        return (f"confirm: already confirmed by {_safe(rec.get('confirmed_by'))} at {_safe(rec.get('confirmed_at'))}, and "
+                f"nothing changed since; nothing was written. To confirm again, change the terms first")
+    return None
+
+
 def write_confirm(folder: str, name: str, expect: Optional[Tuple[bytes, bytes]] = None) -> Dict[str, Any]:
     """Write the four fields for `name`. With `expect`, the two files' bytes as the person read them: a change since
     is refused (ValueError). Used by `confirm` after the terminal gave the name, and by the demo."""
@@ -531,6 +544,9 @@ def write_confirm(folder: str, name: str, expect: Optional[Tuple[bytes, bytes]] 
     rec, binding = json.loads(raw[0].decode("utf-8")), json.loads(raw[1].decode("utf-8"))
     if not isinstance(rec, dict):
         raise ValueError("record.json is not a JSON object")
+    refused = _refusal(rec, binding)
+    if refused:
+        raise ValueError(refused)
     out = _confirmed(rec, binding, name)
     _write(folder, out)
     return out
@@ -571,8 +587,9 @@ def confirm(folder: Optional[str] = None, tty: str = TTY) -> Tuple[int, str]:
     if not isinstance(rec, dict):
         return 2, "confirm: record.json is not a JSON object; nothing was written"
     binding_now = json.loads(raw[1].decode("utf-8"))
-    if secure.unsecured(rec, binding_now):  # 0.3.0: each must or must-not term secured before the confirm (D-395)
-        return 2, secure.refusal_text(rec, binding_now, esc=_safe)
+    refused = _refusal(rec, binding_now)  # before the terminal opens: unsecured (D-395) or confirmed once (ASAG-284)
+    if refused:
+        return 2, refused
     try:
         fd = os.open(tty, os.O_RDWR | getattr(os, "O_NOCTTY", 0))
     except OSError as e:

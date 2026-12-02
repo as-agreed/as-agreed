@@ -147,6 +147,46 @@ class SecureAndConfirm(Base):
         self.assertNotIn("due", capture.engine_view(self.rec()["commitments"][0]))
 
 
+class ConfirmedOnce(Base):
+    """ASAG-284: every path refuses an unsecured record, and an unchanged confirmed record keeps its first confirm."""
+
+    def unsecure(self):
+        rec = self.rec()
+        del rec["commitments"][1]["due"]
+        self.put(rec)
+        b = self.binding()
+        b["steps"][1]["binding"]["serves"] = []
+        b["steps"][0]["binding"]["serves"] = ["note-due-date"]
+        Path(self.folder, "binding.json").write_text(json.dumps(b))
+
+    def test_write_confirm_refuses_an_unsecured_record_and_writes_nothing(self):
+        self.unsecure()
+        before = Path(self.folder, "record.json").read_bytes()
+        with self.assertRaises(ValueError) as e:
+            capture.write_confirm(self.folder, "someone")
+        self.assertIn("not secured", str(e.exception))
+        self.assertEqual(Path(self.folder, "record.json").read_bytes(), before)
+
+    def test_a_second_confirm_of_an_unchanged_record_is_refused_and_writes_nothing(self):
+        first = capture.write_confirm(self.folder, "first person")
+        before = Path(self.folder, "record.json").read_bytes()
+        with self.assertRaises(ValueError) as e:
+            capture.write_confirm(self.folder, "second person")
+        self.assertIn(f"already confirmed by first person at {first['confirmed_at']}", str(e.exception))
+        code, text = capture.confirm(self.folder, tty=os.devnull)
+        self.assertEqual(code, 2)
+        self.assertIn(f"already confirmed by first person at {first['confirmed_at']}", text)
+        self.assertIn("change the terms first", text)
+        self.assertEqual(Path(self.folder, "record.json").read_bytes(), before)
+
+    def test_a_record_changed_since_its_confirm_may_be_confirmed_again(self):
+        capture.write_confirm(self.folder, "first person")
+        rec = self.rec()
+        rec["commitments"][0]["act"] = rec["commitments"][0].get("act", "") + " (changed)"
+        self.put(rec)
+        self.assertEqual(capture.write_confirm(self.folder, "second person")["confirmed_by"], "second person")
+
+
 class OwedAtItsStep(Base):
     """A term is owed only at its due step; a term due at the end is never owed at a hand-off."""
 
@@ -167,8 +207,8 @@ class OwedAtItsStep(Base):
         rec = self.rec()  # the same call against 0.2's reading (every served term owed) holds
         for c in rec["commitments"]:
             c.pop("due", None)
-        self.put(rec)
-        self.confirm()
+        # a 0.2 record, confirmed before the secure rule: written directly, since every confirm path now refuses it
+        capture._write(self.folder, capture._confirmed(rec, self.binding(), "the person"))
         self.assertTrue(self.denied(self.call("draft-faithful")))
 
 
