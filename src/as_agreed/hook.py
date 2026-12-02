@@ -39,9 +39,9 @@ import os
 import sys
 import time
 import unicodedata
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from . import secure
+from . import mode, secure
 from .capture import CONFIRM_FIELDS, engine_view, runs_confirm, stale
 from .locate import ENV, FOLDER, POINTER, Located, locate, parents
 
@@ -199,8 +199,13 @@ def _with_arrived(rows: List[Dict[str, Any]], outputs: Dict[str, Any]) -> List[D
 
 
 def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[List[Dict[str, Any]]] = None,
-           found: Optional[Located] = None, info: Optional[Dict[str, Any]] = None) -> Tuple[str, List[str], List[str]]:
-    """('unbound' | 'pass' | 'hold' | 'refused', lines, held) for one PreToolUse event in project `root`.
+           found: Optional[Located] = None, info: Optional[Dict[str, Any]] = None,
+           prior: Sequence[Mapping[str, Any]] = ()) -> Tuple[str, List[str], List[str]]:
+    """('unbound' | 'pass' | 'hold' | 'ask' | 'watch' | 'refused', lines, held) for one PreToolUse event in `root`.
+
+    0.3.1: after code finds a break, the record's mode (`mode.py`) and each held term's own setting decide what
+    happens: 'hold' denies, 'ask' asks the person, 'watch' lets the call through; `prior` is the run's ledger so far,
+    where Proactive counts its denied tries of this step.
 
     `call` numbers the checked calls of one session, so each is its own link of the task's run; `rows_out`, when
     given, receives the check's rows, each commitment verdict with the value that arrived at its carried key; `found`
@@ -215,6 +220,8 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
     aimed = _aims_at_folder(tool, path, folder)
     if runs_confirm(tool_input):
         return "refused", [CONFIRM_IS_THE_PERSONS], []
+    if _switches_mode(tool, tool_input, path, folder):
+        return "refused", [mode.ONLY_THE_PERSON], []
     try:
         rec = _load(folder, "record.json")
         confirmed = isinstance(rec, dict) and bool(str(rec.get("confirmed_by") or "").strip())
@@ -270,24 +277,99 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
     # a change or a loss decided by code holds; what code cannot decide is recorded, not held (context.md)
     h = ab.hold(verdicts, agreed, policy=Policy("commit", "hold", on_undecided="record"), link=link)
     rows = agreed.adapter.records(agreed.adapter.run_id) + [v.record() for v in verdicts] + [h.record()]
-    lines = flag(rows, conf.get("baseline_minutes"))
-    if rows_out is not None:
-        rows_out.extend(_with_arrived(rows, outputs))
+    step_name = secure.step_name(step, index)
+    current = mode.read(folder)
     if h.passed:
+        lines = flag(rows, conf.get("baseline_minutes"))
+        if rows_out is not None:
+            rows_out.extend(_with_arrived(rows, outputs))
+            rows_out.append(_mode_row(current, "pass", step_name, link))
         return "pass", lines, []
     from .hold import holds
-    held = [f"{v.unit} {v.field} {v.drift_class}" for v in verdicts if holds(v)]
-    # shortcut: each call is checked alone, so "kept because of the check" is 0 here; counting it across calls needs
-    # the session's hook.jsonl, when a user asks for it
-    return "hold", list(h.lines) + lines[:1] + lines[2:], held
+    broke = [v for v in verdicts if holds(v)]
+    held = [f"{v.unit} {v.field} {v.drift_class}" for v in broke]
+    action, first, tries = _action(broke, rec, current, step_name, prior)
+    if action not in ("hold", "redo"):  # asked or watched: the check did not stop the call, so the ledger says so
+        rows[-1] = dict(rows[-1], passed=True, mode=current, would_hold=True)
+    lines = flag(rows, conf.get("baseline_minutes"))
+    shown = _with_arrived(rows, outputs)
+    if rows_out is not None:
+        rows_out.extend(shown)
+        rows_out.append(_mode_row(current, action, step_name, link, tries))
+    term, agreed_, arrived = _words(first, shown)
+    detail = list(h.lines) + lines[:1] + lines[2:]
+    if action == "hold":  # the term's own setting is hold: today's deny, no cap
+        return "hold", detail, held
+    if action == "redo":
+        return "hold", [f'as-agreed (Proactive): this call breaks "{term}": agreed {agreed_}, this call has '
+                        f'{arrived}. Redo the step so it keeps {agreed_}. Try {tries} of {mode.CAP}; after '
+                        f'{mode.CAP} the person decides.'] + detail, held
+    if action == "ask" and current == "proactive" and tries > mode.CAP:
+        return "ask", [f'as-agreed: the agent tried {mode.CAP} times and still breaks "{term}" (agreed {agreed_}, '
+                       f'now {arrived}). Allow this change, or deny and tell the agent what to do.'] + detail, held
+    if action == "ask":
+        return "ask", [f'as-agreed: this call changes "{term}": agreed {agreed_}, now {arrived}. Allow keeps going '
+                       f'with the change; deny keeps the term.'] + detail, held
+    return "watch", lines, held
+
+
+RANK = {"record": 0, "ask": 1, "redo": 2, "hold": 3}
+BY_MODE = {"proactive": "redo", "ask": "ask", "watch": "record"}
+
+
+def _action(broke: List[Any], rec: Dict[str, Any], current: str, step_name: str,
+            prior: Sequence[Mapping[str, Any]]) -> Tuple[str, Any, int]:
+    """What the break does: each held term's own setting, or the mode for a term without one; the strongest wins.
+    Proactive's redo becomes `ask` once this step was denied CAP times in a row; `tries` counts this call among them."""
+    settings = {c.get("commitment_id"): c.get("setting") for c in rec.get("commitments") or [] if isinstance(c, dict)}
+    picks = [({"hold": "hold", "ask": "ask", "record": "record"}.get(settings.get(v.unit)) or BY_MODE[current], v)
+             for v in broke]
+    action, first = max(picks, key=lambda p: RANK[p[0]])
+    tries = 1
+    for r in reversed([r for r in prior if r.get("kind") == "mode" and r.get("step") == step_name]):
+        if r.get("action") != "redo":
+            break
+        tries += 1
+    if action == "redo" and tries > mode.CAP:
+        action = "ask"
+    return action, first, tries
+
+
+def _mode_row(current: str, action: str, step_name: str, link: str, tries: int = 0) -> Dict[str, Any]:
+    """One ledger row per checked call: the mode, what the break did (pass when none), and Proactive's try count."""
+    row = {"kind": "mode", "mode": current, "action": action, "step": step_name, "link": link}
+    if action == "redo":
+        row["try"] = tries
+    return row
+
+
+def _words(v: Any, rows: List[Dict[str, Any]]) -> Tuple[str, str, str]:
+    """The term, what was agreed and what this call has, as the person reads them (the Board's own words)."""
+    from .band import _agreed
+    from .drift import get_path
+    commitments = {r.get("commitment_id"): r for r in rows if r.get("kind") == "commitment"}
+    agreed_ = _agreed(get_path(commitments.get(v.unit) or {}, str(v.field)))
+    arrived = "nothing"
+    for r in rows:
+        if r.get("kind") == "verdict" and r.get("unit") == v.unit and r.get("field") == v.field and "arrived" in r:
+            arrived = r["arrived"] if isinstance(r["arrived"], str) else json.dumps(r["arrived"], ensure_ascii=False)
+    return f"{v.unit} {v.field}", agreed_, arrived
+
+
+def _switches_mode(tool: str, tool_input: Dict[str, Any], path: str, folder: str) -> bool:
+    """An agent's call that would change the mode: a file tool aimed at the record's `mode.json`, or a shell call
+    whose text runs the switch or names that file (`mode.agent_switches`)."""
+    if tool in WRITE_TOOLS and path and _same(path, os.path.join(folder, mode.FILE)):
+        return True
+    return mode.agent_switches(tool_input, folder)
 
 
 CONFIRM_IS_THE_PERSONS = ("as-agreed: only the person runs as-agreed confirm, in their own terminal; an agent's call "
                           "may not run it. Show them the record with `as-agreed show` and ask them to confirm it")
 
 
-def _deny(lines: List[str]) -> None:
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+def _deny(lines: List[str], decision: str = "deny") -> None:
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": decision,
                                              "permissionDecisionReason": "\n".join(lines)}}))
 
 
@@ -322,14 +404,17 @@ def main(stdin: str) -> int:
         event = json.loads(stdin or "{}")
         from . import band
         rows: List[Dict[str, Any]] = []
-        call = band.calls(root, event.get("session_id"), record=record) + 1
-        decision, lines, held = decide(event, root, call, rows, found=found, info=info)
+        prior = band.run_rows(root, event.get("session_id"), record=record)
+        call = sum(1 for r in prior if r.get("kind") == "hold") + 1
+        decision, lines, held = decide(event, root, call, rows, found=found, info=info, prior=prior)
     except Exception as e:  # a call in a project that declared steps, and that cannot be checked, does not run
         print(f"as-agreed could not check this call: {type(e).__name__}: {' '.join(str(e).split())}", file=sys.stderr)
         return 2
     if decision in ("hold", "refused"):
         _deny(lines)
-    elif decision == "pass":
+    elif decision == "ask":
+        _deny(lines, "ask")
+    elif decision in ("pass", "watch"):
         print(json.dumps({"systemMessage": "as-agreed: " + lines[0]}))
     sys.stdout.flush()
     verdict_ms = round((time.monotonic() - started) * 1000, 1)
@@ -348,7 +433,7 @@ def main(stdin: str) -> int:
             band.write_run(root, event.get("session_id"), rows, record=record)
         except Exception:  # noqa: BLE001 (any failure here must leave the exit code 0, or the deny above is dropped)
             pass
-    if info.get("step") is not None and decision in ("pass", "hold"):
+    if info.get("step") is not None and decision in ("pass", "hold", "ask", "watch"):
         try:
             _write_receipt(root, event.get("session_id"), record, info, call, decision, verdict_ms, folder)
         except Exception:  # noqa: BLE001 (the decision is given; a receipt that cannot be written changes nothing)

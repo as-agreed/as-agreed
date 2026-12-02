@@ -108,7 +108,7 @@ class TheBand(unittest.TestCase):
                    {"kind": "verdict", "unit_kind": "commitment", "must": True, "unit": "pay", "field": "limit.amount",
                     "link": "brief#1@1", "drift_class": "WIDENED", "state": "as_briefed", "reason": "r"}]
         self.assertEqual(band.labels(through), ["Kept as agreed 0 of 1", "held 0", "unchecked 0",
-                                                "changed and not held 1"])
+                                                "changed and not held 1, first at call 1"])
         self.assertEqual(band.state(through)["why"], "pay limit.amount WIDENED: r")
 
     def test_no_checked_term_reads_as_such(self):

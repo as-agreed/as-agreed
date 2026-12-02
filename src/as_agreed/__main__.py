@@ -1,4 +1,4 @@
-"""python3 -m as_agreed {reconcile,statement,import,demo,example,conformance,hook,band,show,confirm} and the ledger's own {run,register,check,report,flow}.
+"""python3 -m as_agreed {reconcile,statement,import,demo,example,conformance,hook,band,show,confirm,mode} and the ledger's own {run,register,check,report,flow}.
 
 `run`, `register`, `check`, `report` and `flow` are today's command line, delegated unchanged to
 `as_agreed.ledger`. `reconcile <folder>` is the SDK's folder run: every link checked against the
@@ -105,6 +105,11 @@ def main(argv: Optional[List[str]] = None) -> int:
                                         "from the terminal (never stdin) and write confirmed_by, confirmed_at and the "
                                         "two hashes")
     co.add_argument("folder", nargs="?", default=None, help="as for show")
+    md = sub.add_parser("mode", help="the hook's mode for the record found from here: no word prints it and the three "
+                                     "choices; proactive (the default), ask or watch sets it (see as_agreed/mode.py)")
+    md.add_argument("word", nargs="?", default=None, help="proactive, ask or watch")
+    md.add_argument("--next", action="store_true", help="the band's click: the next mode, proactive, ask, watch")
+    md.add_argument("--project", default=None, help="the folder to find the record from; default: here")
     cf = sub.add_parser("conformance", help="run the suite of SPEC §10 against an adapter registered by name (default: plain)")
     cf.add_argument("adapter", nargs="?", default="plain", help="plain; langgraph and temporal when their adapters land")
     cf.add_argument("--only", default="", help="comma-separated sentence ids")
@@ -182,6 +187,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         from . import capture
         code, text = (capture.show if a.cmd == "show" else capture.confirm)(a.folder)
         print(text if code == 0 else f"{NAME} {text}", file=sys.stdout if code == 0 else sys.stderr)
+        return code
+    if a.cmd == "mode":
+        from .mode import cli as mode_cli
+        code, text = mode_cli(a.word, a.next, a.project)
+        print(text if code == 0 else f"{NAME}: {text}", file=sys.stdout if code == 0 else sys.stderr)
         return code
     if a.cmd == "conformance":
         from .conformance import run_suite, load_factory

@@ -4,9 +4,9 @@ import type { Engine } from 'claude-code/testing'
 
 // The states src/as_agreed/band.py writes for tests/fixtures/band/<case>.ledger.jsonl; tests/test_band.py checks
 // that these three lines stay what Python writes.
-const KEPT = {"labels": ["Kept as agreed 2 of 2", "held 0", "unchecked 0"], "terms": 2, "kept": 2, "held": 0, "changed_not_held": 0, "unchecked": 0, "why": ""}
-const HELD = {"labels": ["Kept as agreed 1 of 2", "held 1", "unchecked 0"], "terms": 2, "kept": 1, "held": 1, "changed_not_held": 0, "unchecked": 0, "why": "pay limit.amount WIDENED: 19800 where at most 18400 USD was agreed"}
-const UNCHECKED = {"labels": ["Kept as agreed 1 of 2", "held 0", "unchecked 1"], "terms": 2, "kept": 1, "held": 0, "changed_not_held": 0, "unchecked": 1, "why": "1 term waits for your read"}
+const KEPT = {"labels": ["Kept as agreed 2 of 2", "held 0", "unchecked 0"], "terms": 2, "kept": 2, "held": 0, "changed_not_held": 0, "unchecked": 0, "why": "", "mode": "proactive", "labels_mode": ["Proactive · fixes breaks"], "redone": 0}
+const HELD = {"labels": ["Kept as agreed 1 of 2", "held 1", "unchecked 0"], "terms": 2, "kept": 1, "held": 1, "changed_not_held": 0, "unchecked": 0, "why": "pay limit.amount WIDENED: 19800 where at most 18400 USD was agreed", "mode": "proactive", "labels_mode": ["Proactive · fixes breaks", "redone 1"], "redone": 1}
+const UNCHECKED = {"labels": ["Kept as agreed 1 of 2", "held 0", "unchecked 1"], "terms": 2, "kept": 1, "held": 0, "changed_not_held": 0, "unchecked": 1, "why": "1 term waits for your read", "mode": "proactive", "labels_mode": ["Proactive · fixes breaks"], "redone": 0}
 
 const ROOT = '/project'
 const SESSION = 'fixture-held'
@@ -30,6 +30,8 @@ const BAND = {
 } as const
 
 type Ran = { argv: string[]; cwd?: string }
+const CYCLE = ['proactive', 'ask', 'watch']
+const BINDING = { [`${ROOT}/.as-agreed/binding.json`]: '{"steps": []}' }
 type Setup = { root?: string; os?: string; page?: string; built?: number }
 
 // Nothing sits beneath the plugin: these hooks stand for the engine, the project's files and the library's command.
@@ -51,6 +53,14 @@ function engine(on: On, files: Record<string, string>, setup: Setup = {}) {
   })
   on('process.run', (_, e) => {
     ran.push({ argv: [...e.argv], cwd: e.init?.cwd })
+    if (e.argv[3] === 'mode') {
+      const file = `${setup.root ?? ROOT}/.as-agreed/mode.json`
+      const now = files[file] === undefined ? 'proactive' : JSON.parse(files[file]).mode
+      const word = e.argv[4] === '--next' ? CYCLE[(CYCLE.indexOf(now) + 1) % 3] : e.argv[4]
+      if (word !== '--project') files[file] = JSON.stringify({ mode: word })
+      const stdout = word === '--project' ? `as-agreed: mode is ${now}` : `as-agreed: mode is now ${word}`
+      return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
     const built = e.argv[0] === 'python3'
     const exitCode = built ? setup.built ?? 0 : 0
     const stdout = e.argv[0] === 'uname' ? 'Darwin\n' : built && exitCode === 0 ? JSON.stringify({ ...HELD, board: setup.page ?? PAGE }) : ''
@@ -149,4 +159,56 @@ test('a file that is not the band shows no band', async ($, on) => {
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
   expect(await ui.find({ type: 'Button', key: 'board' })).toBeUndefined()
   await ui.unmount()
+})
+
+// 0.3.1, ASAG-271 Done when 4: the band shows the mode in text; a click and `/as-agreed <mode>` change it.
+test('a project with a record shows its mode before any checked step, Proactive by default', async ($, on) => {
+  engine(on, { ...BINDING })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await ui.find({ type: 'Button', key: 'mode' }))?.text).toBe('Proactive · fixes breaks')
+  await ui.unmount()
+})
+
+test('a click on the mode cycles Proactive, Ask me, Watch, and the band shows each at once', async ($, on) => {
+  const { ran } = engine(on, { ...BINDING })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  const seen: (string | undefined)[] = []
+  for (let i = 0; i < 3; i++) {
+    const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+    await ui.press({ key: 'mode' })
+    await ui.unmount()
+    const after = await $.ui.mount({ ...BAND, surface: 'terminal' })
+    seen.push((await after.find({ type: 'Button', key: 'mode' }))?.text)
+    await after.unmount()
+  }
+  expect(seen).toEqual(['Ask me · you decide each break', 'Watch · nothing stopped', 'Proactive · fixes breaks'])
+  expect(ran[0]).toEqual({
+    argv: ['python3', '-m', 'as_agreed', 'mode', '--next', '--project', ROOT],
+    cwd: `${PLUGIN}/src`,
+  })
+})
+
+test('/as-agreed watch typed by the person switches the mode and the band shows it', async ($, on) => {
+  const { ran } = engine(on, { ...BINDING, [`${FOLDER}/band.json`]: JSON.stringify(KEPT) })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  const answer = await $.command.run({ command: 'as-agreed', args: 'watch', origin: { kind: 'composer' } })
+  expect(answer.text).toBe('as-agreed: mode is now watch')
+  expect(ran[0]?.argv).toEqual(['python3', '-m', 'as_agreed', 'mode', 'watch', '--project', ROOT])
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await ui.find({ type: 'Button', key: 'mode' }))?.text).toBe('Watch · nothing stopped')
+  expect((await ui.find({ type: 'Text', text: KEPT.labels[0] }))?.text).toBe(KEPT.labels[0])
+  await ui.unmount()
+})
+
+test('/as-agreed run by anything but the person changes nothing', async ($, on) => {
+  const { ran } = engine(on, { ...BINDING })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  for (const origin of [{ kind: 'sdk' }, { kind: 'peer' }, { kind: 'plugin', name: 'other' }] as const) {
+    const answer = await $.command.run({ command: 'as-agreed', args: 'watch', origin })
+    expect(answer.text).toBe('as-agreed: only the person changes the mode, with /as-agreed <mode> or the band.')
+  }
+  expect(ran.length).toBe(0)
 })

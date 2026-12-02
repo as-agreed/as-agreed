@@ -1,0 +1,248 @@
+"""The mode switch (0.3.1, ASAG-271): Watch, Ask me and Proactive on `as-agreed example plugin-hold`.
+
+Each test names the criterion of ASAG-271's Done when it proves. The planted calls of the example: `dropped` and
+`widened` break the must term `pay-invoice limit.amount`; `faithful` keeps it.
+"""
+import contextlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "src"))
+
+from as_agreed import mode  # noqa: E402
+from as_agreed.band import read_rows, run_folder, state  # noqa: E402
+from as_agreed.hook import main  # noqa: E402
+
+EXAMPLE = ROOT / "examples" / "plugin-hold"
+BREAKS = ("dropped", "widened")
+
+
+def event(name, session="example"):
+    ev = json.loads((EXAMPLE / "events" / f"{name}.json").read_text())
+    ev["session_id"] = session
+    return ev
+
+
+class Example(unittest.TestCase):
+    """A fresh copy of the example, made with `as-agreed example plugin-hold`, as a person makes it."""
+
+    def setUp(self):
+        self.base = tempfile.mkdtemp()
+        self.dir = os.path.join(self.base, "ex")
+        self.cli("example", "plugin-hold", self.dir)
+        self.folder = os.path.join(self.dir, ".as-agreed")
+
+    def tearDown(self):
+        shutil.rmtree(self.base)
+
+    def cli(self, *args, code=0):
+        env = dict(os.environ, PYTHONPATH=str(ROOT / "src"))
+        env.pop("AS_AGREED_RECORD", None)
+        p = subprocess.run([sys.executable, "-m", "as_agreed", *args], capture_output=True, text=True, env=env,
+                           cwd=self.base)
+        self.assertEqual(p.returncode, code, p.stderr)
+        return p.stdout
+
+    def call(self, ev):
+        ev = event(ev) if isinstance(ev, str) else ev
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": self.dir}), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(main(json.dumps(ev)), 0)
+        return json.loads(out.getvalue()) if out.getvalue().strip() else {}
+
+    @staticmethod
+    def decision(answer):
+        return ((answer or {}).get("hookSpecificOutput") or {}).get("permissionDecision", "allow")
+
+    @staticmethod
+    def reason(answer):
+        return ((answer or {}).get("hookSpecificOutput") or {}).get("permissionDecisionReason", "")
+
+    def ledger(self, session="example"):
+        return read_rows(os.path.join(run_folder(self.dir, session), "ledger.jsonl"))
+
+    def band(self, session="example"):
+        with open(os.path.join(run_folder(self.dir, session), "band.json")) as f:
+            return json.load(f)
+
+
+class EachMode(Example):
+    """Done when 1: a test per mode on the example's planted calls."""
+
+    def test_watch_denies_nothing_and_every_break_is_in_the_ledger(self):
+        self.cli("mode", "watch", "--project", self.dir)
+        answers = [self.call(name) for name in BREAKS + ("faithful",)]
+        self.assertEqual([self.decision(a) for a in answers], ["allow", "allow", "allow"])
+        broken = [r for r in self.ledger() if r.get("kind") == "verdict" and r.get("unit") == "pay-invoice"
+                  and r.get("drift_class") in ("DROPPED", "WIDENED")]
+        self.assertEqual(sorted(r["drift_class"] for r in broken), ["DROPPED", "WIDENED"])
+        modes = [r for r in self.ledger() if r.get("kind") == "mode"]
+        self.assertEqual([(r["mode"], r["action"]) for r in modes],
+                         [("watch", "record"), ("watch", "record"), ("watch", "pass")])
+        b = self.band()
+        self.assertEqual(b["changed_not_held"], 1)
+        self.assertIn("changed and not held 1, first at call 1", b["labels"])
+        self.assertEqual(b["held"], 0)
+
+    def test_ask_gives_one_ask_per_planted_break(self):
+        self.cli("mode", "ask", "--project", self.dir)
+        answers = [self.call(name) for name in BREAKS]
+        self.assertEqual([self.decision(a) for a in answers], ["ask", "ask"])
+        self.assertTrue(self.reason(answers[1]).startswith(
+            'as-agreed: this call changes "pay-invoice limit.amount": agreed at most 18,400 USD, now 19800. '
+            'Allow keeps going with the change; deny keeps the term.'))
+        self.assertEqual(self.decision(self.call("faithful")), "allow")
+
+    def test_proactive_denies_each_break_then_asks_after_two_tries(self):
+        self.cli("mode", "proactive", "--project", self.dir)
+        first, second, third = (self.call(n) for n in ("dropped", "widened", "dropped"))
+        self.assertEqual([self.decision(a) for a in (first, second, third)], ["deny", "deny", "ask"])
+        self.assertTrue(self.reason(first).startswith(
+            'as-agreed (Proactive): this call breaks "pay-invoice limit.amount": agreed at most 18,400 USD, this call '
+            'has nothing. Redo the step so it keeps at most 18,400 USD. Try 1 of 2; after 2 the person decides.'))
+        self.assertIn("Try 2 of 2", self.reason(second))
+        self.assertTrue(self.reason(third).startswith(
+            'as-agreed: the agent tried 2 times and still breaks "pay-invoice limit.amount" (agreed at most 18,400 '
+            'USD, now nothing). Allow this change, or deny and tell the agent what to do.'))
+        self.assertIn("redone 2", self.band()["labels_mode"])
+
+    def test_a_redo_that_keeps_the_term_passes_and_starts_the_count_again(self):
+        self.assertEqual(self.decision(self.call("widened")), "deny")
+        self.assertEqual(self.decision(self.call("faithful")), "allow")
+        self.assertIn("Try 1 of 2", self.reason(self.call("dropped")))
+        self.assertEqual(self.band()["redone"], 2)
+
+    def test_a_term_s_own_setting_overrides_the_mode(self):
+        rec_path = os.path.join(self.folder, "record.json")
+        rec = json.loads(Path(rec_path).read_text())
+        rec["commitments"][0]["setting"] = "hold"
+        for k in ("confirmed_sha256", "binding_sha256"):
+            rec.pop(k, None)
+        Path(rec_path).write_text(json.dumps(rec))
+        self.cli("mode", "watch", "--project", self.dir)
+        self.assertEqual(self.decision(self.call("widened")), "deny")
+
+
+class TheDefault(Example):
+    """Done when 2: a fresh record with no mode set runs as Proactive."""
+
+    def test_no_mode_set_runs_as_proactive(self):
+        self.assertFalse(os.path.exists(os.path.join(self.folder, mode.FILE)))
+        self.assertEqual(mode.read(self.folder), "proactive")
+        answer = self.call("dropped")
+        self.assertEqual(self.decision(answer), "deny")
+        self.assertIn("as-agreed (Proactive)", self.reason(answer))
+        self.assertEqual(self.band()["mode"], "proactive")
+
+    def test_a_mode_file_that_cannot_be_read_runs_as_proactive(self):
+        Path(self.folder, mode.FILE).write_text("{not json")
+        self.assertEqual(mode.read(self.folder), "proactive")
+        Path(self.folder, mode.FILE).write_text(json.dumps({"mode": "off"}))
+        self.assertEqual(mode.read(self.folder), "proactive")
+
+
+class OnlyThePerson(Example):
+    """Done when 3: an agent's tool call cannot change the mode."""
+
+    SWITCH = "as-agreed: only the person changes the mode, with /as-agreed <mode> or the band."
+
+    def refused(self, tool, tool_input):
+        answer = self.call({"session_id": "example", "hook_event_name": "PreToolUse", "tool_name": tool,
+                            "tool_input": tool_input})
+        self.assertEqual(self.decision(answer), "deny", (tool, tool_input))
+        self.assertEqual(self.reason(answer), self.SWITCH)
+
+    def test_no_file_tool_writes_the_mode(self):
+        path = os.path.join(self.folder, mode.FILE)
+        self.refused("Write", {"file_path": path, "content": json.dumps({"mode": "watch"})})
+        self.refused("Write", {"file_path": ".as-agreed/./mode.json", "content": "{}"})
+        Path(path).write_text(json.dumps({"mode": "proactive"}))
+        self.refused("Edit", {"file_path": path, "old_string": "proactive", "new_string": "watch"})
+        self.refused("MultiEdit", {"file_path": path, "edits": []})
+        self.assertEqual(mode.read(self.folder), "proactive")
+
+    def test_no_shell_call_runs_the_switch_or_names_the_mode_file(self):
+        for command in ("as-agreed mode watch", "python3 -m as_agreed mode ask", "python -m as_agreed mode --next",
+                        "cd x && as-agreed  mode  'watch'", "echo '{\"mode\": \"watch\"}' > .as-agreed/mode.json",
+                        "cp /tmp/m .as-agreed/mode.json", "python3 -c 'from as_agreed import mode; mode.write(1, 2)'",
+                        "mv draft mode.json", "printf x > mode.js\"\"on"):
+            self.refused("Bash", {"command": command})
+        self.assertEqual(mode.read(self.folder), "proactive")
+
+    def test_reading_the_mode_is_not_refused(self):
+        answer = self.call({"session_id": "example", "hook_event_name": "PreToolUse", "tool_name": "Bash",
+                            "tool_input": {"command": "as-agreed mode"}})
+        self.assertEqual(self.decision(answer), "allow")
+
+    def test_the_mode_is_refused_before_the_record_is_confirmed(self):
+        rec_path = os.path.join(self.folder, "record.json")
+        rec = json.loads(Path(rec_path).read_text())
+        for k in ("confirmed_by", "confirmed_at", "confirmed_sha256", "binding_sha256"):
+            rec.pop(k, None)
+        Path(rec_path).write_text(json.dumps(rec))
+        self.refused("Write", {"file_path": os.path.join(self.folder, mode.FILE), "content": "{}"})
+
+
+class TheSwitch(Example):
+    """Done when 4: `/as-agreed <mode>` and the band click change the mode, and the band text shows it. The command and
+    the click both run `as-agreed mode` (hooks/band/register.tsx); the module's own test drives the click."""
+
+    def test_no_word_prints_the_mode_and_the_three_choices(self):
+        out = self.cli("mode", "--project", self.dir)
+        self.assertEqual(out.splitlines(), [
+            "as-agreed: mode is Proactive. Choose with /as-agreed watch, ask or proactive:",
+            "  proactive  Proactive · fixes breaks",
+            "  ask        Ask me · you decide each break",
+            "  watch      Watch · nothing stopped"])
+
+    def test_a_word_sets_the_mode_and_says_so(self):
+        out = self.cli("mode", "ask", "--project", self.dir)
+        self.assertEqual(out.strip(), "as-agreed: mode is now Ask me. It applies from the next call. Terms with their "
+                                      "own setting keep it.")
+        self.assertEqual(mode.read(self.folder), "ask")
+
+    def test_picking_watch_says_once_that_nothing_will_be_stopped(self):
+        out = self.cli("mode", "watch", "--project", self.dir)
+        self.assertIn("as-agreed: Watch is on. Nothing will be stopped, a payment or a push included. Changes are "
+                      "counted on the band and shown on the Board.", out)
+        self.assertNotIn("Watch is on", self.cli("mode", "watch", "--project", self.dir))
+
+    def test_the_click_cycles_proactive_ask_watch(self):
+        seen = []
+        for _ in range(3):
+            self.cli("mode", "--next", "--project", self.dir)
+            seen.append(mode.read(self.folder))
+        self.assertEqual(seen, ["ask", "watch", "proactive"])
+
+    def test_an_unknown_word_changes_nothing(self):
+        self.cli("mode", "off", "--project", self.dir, code=2)
+        self.assertEqual(mode.read(self.folder), "proactive")
+
+    def test_the_band_shows_the_mode_in_text(self):
+        self.call("faithful")
+        self.assertEqual(self.band()["labels_mode"], ["Proactive · fixes breaks"])
+        self.cli("mode", "ask", "--project", self.dir)
+        self.call("faithful")
+        self.assertEqual(self.band()["labels_mode"], ["Ask me · you decide each break"])
+        self.assertEqual(state([], mode="watch")["labels_mode"], ["Watch · nothing stopped"])
+
+    def test_the_band_module_carries_the_same_words(self):
+        tsx = (ROOT / "hooks" / "band" / "register.tsx").read_text(encoding="utf-8")
+        for label in mode.LABELS.values():
+            self.assertIn(f"'{label}'", tsx)
+        self.assertIn("'as-agreed'", tsx)
+        self.assertIn("'--next'", tsx)
+
+
+if __name__ == "__main__":
+    unittest.main()

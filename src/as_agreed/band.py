@@ -35,21 +35,34 @@ def read_rows(path: str, own: bool = False) -> List[Dict[str, Any]]:
         return [json.loads(line) for line in f if line.strip()]
 
 
-def state(rows: Iterable[Mapping[str, Any]]) -> Dict[str, Any]:
-    """What the band shows: its labels, the counts behind them, and one line under them."""
+def state(rows: Iterable[Mapping[str, Any]], mode: Optional[str] = None) -> Dict[str, Any]:
+    """What the band shows: its labels, the counts behind them, one line under them, and the mode with Proactive's
+    redo count (0.3.1); `mode`, when not given, is the one the run's last checked call ran in."""
+    from . import mode as modes
+    rows = list(rows)
+    ran = [r for r in rows if r.get("kind") == "mode"]
+    current = mode or (ran[-1].get("mode") if ran else None) or modes.DEFAULT
+    shown = modes.labels(current, sum(1 for r in ran if r.get("action") == "redo"))
     t = tally(rows)
     n, kept, held, through, open_ = len(t.last), len(t.kept), len(t.held), len(t.through), len(t.open_)
     if not n:
         labels = ["No binding term checked yet"]
     else:
         labels = [f"Kept as agreed {kept} of {n}", f"held {held}", f"unchecked {open_}"]
-        if through:  # a term lost that no hold stopped: shown only when there is one
-            labels.append(f"changed and not held {through}")
+        if through:  # a term lost that no hold stopped: shown only when there is one, with the call it first came at
+            at = sorted(_call_of(r.get("link")) for r in t.through if _call_of(r.get("link")) is not None)
+            labels.append(f"changed and not held {through}" + (f", first at call {at[0]}" if at else ""))
     lost = t.held + t.through
     why = term_name(lost[0]) if lost else (f"{open_} term{'s' if open_ != 1 else ''} "
                                            f"wait{'' if open_ != 1 else 's'} for your read" if open_ else "")
     return {"labels": labels, "terms": n, "kept": kept, "held": held, "changed_not_held": through,
-            "unchecked": open_, "why": why}
+            "unchecked": open_, "why": why, **shown}
+
+
+def _call_of(link: Any) -> Optional[int]:
+    """The call number of a hook link `<tool>#<call>@<attempt>`; None for a link of another shape."""
+    m = re.match(r"^[^#]*#(\d+)@\d+$", str(link or ""))
+    return int(m.group(1)) if m else None
 
 
 def labels(rows: Iterable[Mapping[str, Any]]) -> List[str]:
@@ -274,6 +287,16 @@ class _Run:
             return
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write("*\n")
+
+
+def run_rows(root: str, session: Any, record: Optional[str] = None) -> List[Dict[str, Any]]:
+    """The task's ledger so far, never through a link; none when it cannot be read (the count starts over)."""
+    try:
+        with _Run(root, session, make=False, record=record) as run, \
+                os.fdopen(_own_file(run, "ledger.jsonl", os.O_RDONLY), encoding="utf-8") as f:
+            return [json.loads(line) for line in f if line.strip()]
+    except Exception:  # noqa: BLE001 (a ledger that cannot be read must not stop the check)
+        return []
 
 
 def calls(root: str, session: Any, record: Optional[str] = None) -> int:

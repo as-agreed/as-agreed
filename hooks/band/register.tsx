@@ -15,7 +15,28 @@ export const runFolder = (root: string, session: string) =>
 
 const folder = async ($: EngineInterface) => runFolder(await $.session.root(), await $.session.id())
 
-// A task with no checked step, or a file that cannot be read, shows no band.
+// The mode's words, as src/as_agreed/mode.py writes them (tests/test_mode.py holds the two to the same text).
+const MODES = {
+  proactive: 'Proactive · fixes breaks',
+  ask: 'Ask me · you decide each break',
+  watch: 'Watch · nothing stopped',
+} as const
+type Mode = keyof typeof MODES
+const ONLY_THE_PERSON = 'as-agreed: only the person changes the mode, with /as-agreed <mode> or the band.'
+
+// The record's mode (.as-agreed/mode.json); none, or one that cannot be read, is Proactive, as the hook reads it.
+async function readMode($: EngineInterface): Promise<Mode> {
+  const text = await $.fs.read(`${await $.session.root()}/.as-agreed/mode.json`).catch(() => '')
+  try {
+    const m: unknown = text === '' ? undefined : JSON.parse(text).mode
+    return typeof m === 'string' && m in MODES ? (m as Mode) : 'proactive'
+  } catch {
+    return 'proactive'
+  }
+}
+
+// A project with a record shows the band from the start, with its mode; a task with no checked step shows the mode
+// alone. A project with no record, or a band file that cannot be read, shows no band.
 async function refresh($: EngineInterface) {
   const text = await $.fs.read(`${await folder($)}/band.json`).catch(() => '')
   let next: Band | null = null
@@ -25,7 +46,32 @@ async function refresh($: EngineInterface) {
   } catch {
     next = null
   }
+  if (next === null && text === '') {
+    const bound = await $.fs.read(`${await $.session.root()}/.as-agreed/binding.json`).then(
+      () => true,
+      () => false,
+    )
+    if (bound) next = { labels: [], terms: 0, kept: 0, held: 0, changed_not_held: 0, unchecked: 0, why: '', redone: 0 }
+  }
+  if (next !== null) {
+    const mode = await readMode($)
+    const redone = typeof next.redone === 'number' ? next.redone : 0
+    next = { ...next, mode, labels_mode: [MODES[mode], ...(redone > 0 ? [`redone ${redone}`] : [])] }
+  }
   await update($, band, () => next)
+}
+
+// The switch, run by the library as the person: `as-agreed mode [word | --next]` for the record found from the
+// project. The agent's own calls cannot run it: the hook refuses them (src/as_agreed/mode.py).
+async function switchMode($: EngineInterface, args: string[]): Promise<string> {
+  const plugin = (await $.process.hookEnv()).CLAUDE_PLUGIN_ROOT
+  if (plugin === undefined || plugin === '') return 'as-agreed: no plugin folder; run `as-agreed mode` in your terminal'
+  const ran = await $.process.run(
+    ['python3', '-m', 'as_agreed', 'mode', ...args, '--project', await $.session.root()],
+    { cwd: `${plugin}/src`, timeoutMs: 30000 },
+  )
+  await refresh($).catch(() => undefined)
+  return (ran.exitCode === 0 ? ran.stdout : ran.stderr).trim()
 }
 
 // The page is built at the click, by the library, from the task's ledger into a new private temporary file. The run
@@ -65,8 +111,23 @@ async function openBoard($: EngineInterface) {
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
+    await $.command
+      .register({
+        name: 'as-agreed',
+        description: 'How strict As-Agreed is: proactive (default), ask or watch; no word shows the mode',
+        argumentHint: '[proactive|ask|watch]',
+      })
+      .catch(() => undefined)
     await refresh($).catch(() => undefined)
     return started
+  }).catch(($, e, next) => next(e))
+
+  // `/as-agreed <mode>`: only the person's own line (typed, or from their phone) changes the mode; a command that a
+  // plugin, the SDK or another session runs gets the refusal.
+  on('command.run', { command: 'as-agreed' }, async ($, e) => {
+    if (e.origin.kind !== 'composer' && e.origin.kind !== 'bridge') return { text: ONLY_THE_PERSON }
+    const word = e.args.trim().toLowerCase()
+    return { text: await switchMode($, word === '' ? [] : [word]), isTextDisplayOnly: true }
   }).catch(($, e, next) => next(e))
 
   // /clear, /resume and /branch go on under another session id: another task, another band.
@@ -92,14 +153,24 @@ export const register: Register = on => {
     const { Box, Text, Button } = $.ui.resolve(e)
     const width = e.surface === 'terminal' ? e.props.bodyColumns : undefined
     const [kept, held, unchecked, through] = b.labels
+    const [modeLabel, redone] = b.labels_mode ?? [MODES.proactive]
     const board = () => openBoard($).catch(() => $.ui.toast('as-agreed: could not open the Board page'))
+    // a click on the mode moves it on: Proactive, Ask me, Watch, Proactive; the band shows the new mode at once
+    const cycle = () =>
+      switchMode($, ['--next'])
+        .then(text => $.ui.toast(text))
+        .catch(() => $.ui.toast('as-agreed: the mode did not change; use /as-agreed <mode>'))
 
     const mine = (
       <Box flexDirection="column" width={width}>
         <Box flexDirection="row" alignItems="center" gap={2}>
-          <Text bold color={b.terms > 0 ? 'success' : undefined}>
-            {kept}
-          </Text>
+          <Button key="mode" plain label={modeLabel} onPress={cycle} />
+          {redone !== undefined && <Text bold>{redone}</Text>}
+          {kept !== undefined && (
+            <Text bold color={b.terms > 0 ? 'success' : undefined}>
+              {kept}
+            </Text>
+          )}
           {held !== undefined && (
             <Text bold={b.held > 0} color={b.held > 0 ? 'warning' : undefined} dimColor={b.held === 0}>
               {held}
