@@ -315,7 +315,14 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
     # 0.3.0: the step owes the terms whose due step it is (or, with no `due`, its serves list); a term due at the end
     # with a carried key is compared by value where its key arrives, and at the last step when it never arrived
     # (secure.py; D-398, ASAG-262)
-    delivery = _outputs(step, tool_input)
+    try:
+        delivery = _outputs(step, tool_input)
+    except Exception as e:  # refused by `main` (exit 2), with its one receipt line first (ASAG-295)
+        if info is not None:
+            owed, view = secure.hop_view(rec, step, index)
+            name = secure.step_name(step, index)
+            info.update(step=name, owed=owed, record=view, receipt=_unreadable(view, name, owed, e))
+        raise
     outputs = delivery["values"]  # the decision reads the values only, so a plain output reads as before (ASAG-290)
     steps = conf.get("steps") or []
     owed, rec = secure.hop_view(rec, step, index, outputs=outputs, last=index == len(steps) - 1, binding=conf,
@@ -541,6 +548,12 @@ def main(stdin: str) -> int:
         decision, lines, held = decide(event, root, call, rows, found=found, info=info, prior=prior)
     except Exception as e:  # a call in a project that declared steps, and that cannot be checked, does not run
         print(f"as-agreed could not check this call: {type(e).__name__}: {' '.join(str(e).split())}", file=sys.stderr)
+        if info.get("receipt") is not None:  # a bound hand-off whose output could not be read: its line (ASAG-295)
+            try:
+                _write_receipt(root, event.get("session_id"), record, info, call, "refused",
+                               round((time.monotonic() - started) * 1000, 1), folder)
+            except Exception:  # noqa: BLE001 (the call is refused either way)
+                pass
         return 2
     if decision in ("hold", "refused"):
         _deny(lines)
@@ -597,7 +610,7 @@ def _write_receipt(root: str, session: Any, record: Optional[str], info: Dict[st
     time since the person confirmed (0.3.0). The decision never reads this file."""
     from .band import _Run, _own_file
     rec, receipt = info["record"], info.get("receipt")
-    if receipt is None:  # the delivery could not be read as a receipt: none is written, as before
+    if receipt is None:  # no receipt was built: none is written
         return
     line = {"ts": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"), "call": call,
             "step": info["step"], "decision": decision, "verdict_ms": verdict_ms,
@@ -612,7 +625,7 @@ def _receipt(root: str, hop: Dict[str, Any]) -> Tuple[Any, Optional[Tuple[Any, .
     """The receipt over the terms this step owes, with the screen's lines and one grade per owed criterion
     (CORNERSTONE.md Mechanism lines 1 and 3; ASAG-290), and the grades, built once (ASAG-292). No follower and no
     command: the hook reaches no system, so a pointer is read as a file under the root and reaches at most a tool
-    result. A delivery that cannot be read as a receipt gives (None, None); a grading that fails gives the receipt
+    result. A delivery that cannot be read as a receipt gives its unreadable receipt and None (ASAG-295); a grading that fails gives the receipt
     without grades and None, which asks on a step that takes effect (`_short`)."""
     from . import grade
     from .receipt import read_hop, with_grades
@@ -622,14 +635,24 @@ def _receipt(root: str, hop: Dict[str, Any]) -> Tuple[Any, Optional[Tuple[Any, .
     try:
         receipt = read_hop(engine, hop.get("delivery") or {"values": hop["outputs"]}, hop=hop["step"],
                            owed=hop["owed"], record_ref="record.json")
-    except Exception:  # noqa: BLE001 (no receipt; the proof could not be established)
-        return None, None
+    except Exception as e:  # noqa: BLE001 (the proof could not be established: the line says so, with no grade)
+        return _unreadable(rec, hop["step"], hop["owed"], e), None
     receipt = on_receipt(receipt, _screened(root, engine, hop))
     try:
         grades = tuple(grade.check_grades(engine, receipt, root=root))
         return with_grades(receipt, [g.to_dict() for g in grades]), grades
     except Exception:  # noqa: BLE001 (the receipt is written without the grades rather than not at all)
         return receipt, None
+
+
+def _unreadable(rec: Dict[str, Any], step: str, owed: List[str], e: BaseException) -> Any:
+    """The one receipt of a bound hand-off whose delivery could not be read (ASAG-295; CORNERSTONE.md Mechanism line
+    3): each owed term unchecked, the reason in the hook's own words (the error's class and message), never the
+    delivery's text."""
+    from .receipt import unreadable
+    engine = {"commitments": [engine_view(c) for c in rec.get("commitments") or []]}
+    why = f"the delivery could not be read, so nothing could be proven: {type(e).__name__}: {' '.join(str(e).split())}"
+    return unreadable(engine, hop=step, owed=owed, why=why, record_ref="record.json")
 
 
 def _screened(root: str, engine: Dict[str, Any], info: Dict[str, Any]) -> tuple:

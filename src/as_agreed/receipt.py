@@ -405,6 +405,32 @@ def read_hop(record: Any, delivery: Mapping[str, Any], *, hop: str, owed: Option
                  fields, from_record)
 
 
+def unreadable(record: Any, *, hop: str, owed: Sequence[str], why: str, record_ref: Optional[str] = None,
+               at: Optional[str] = None) -> Receipt:
+    """The receipt of a hop whose delivery could not be read (ASAG-295): the same owed fields `read_hop` would line up,
+    each `unchecked` with `why` (the reader's own words, never the delivery's text), nothing delivered, no grade."""
+    by_id = {c.commitment_id: c for c in load_terms(record)}
+    due = [by_id[i] for i in owed if i in by_id]
+    lines, fields, from_record = [], 0, 0
+    for c in due:
+        paths = c.field_paths()
+        fields += len(paths)
+        from_record += sum(1 for p in paths if p in FROM_RECORD)
+        lines.extend(TermLine(c.commitment_id, p, _owed(c, p), None, UNCHECKED, why) for p in paths
+                     if p not in FROM_RECORD)
+    return _make(hop, record_ref, at or _now(), (), {c.commitment_id: c.obligor for c in due}, tuple(lines), fields,
+                 from_record)
+
+
+def _owed(c: Commitment, path: str) -> Any:
+    """What the record owes at `path`, as `_line` shows it."""
+    head, _, tail = path.partition(".")
+    crit = c.criterion(tail) if head == "acceptance_criteria" else None
+    if crit is not None:
+        return crit.text if crit.verification != "machine_checkable" else crit.equals
+    return c.value_at(path)
+
+
 def read_chain(record: Any, hops: Iterable[Tuple[str, Mapping[str, Any]]], **kw: Any) -> List[Receipt]:
     """Every hop read against the same parent record, in order: one receipt per hop."""
     return [read_hop(record, delivery, hop=hop, **kw) for hop, delivery in hops]
