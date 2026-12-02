@@ -40,7 +40,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from .band import _AT, _own_dir, _own_file
 from .commitment import Commitment
-from .drift import FAITHFUL, MISSING, decide_value
+from .drift import FAITHFUL, MISSING, decide_value, get_path
 
 GRADES = ("system of record", "system entry", "tool result", "the agent's own words", "a person's judgment")
 FROM_RECORD = ("obligor", "obligee", "act", "modality")
@@ -342,10 +342,11 @@ def _line(c: Commitment, path: str, values: Mapping[str, Any], evidence: Mapping
         return TermLine(c.commitment_id, path, owed, None, UNCHECKED,
                         "no key carries this field, so no code can check it at this hop", None, ran_by)
     ev = _evidence(evidence, key)
-    if key not in values:
+    # the key as the check reads it, a dotted path into nested values; a flat key that holds the dot too (ASAG-300)
+    value = values[key] if key in values else get_path(values, key)
+    if value is MISSING:
         return TermLine(c.commitment_id, path, owed, None, LOST, f"owed, and its key {key} is not in the delivery",
                         ev, ran_by)
-    value = values[key]
     f = decide_value(c, path, MISSING if value is None else value)
     if f.drift_class in FAITHFUL:
         return _party(c, TermLine(c.commitment_id, path, owed, value, KEPT, f.reason, ev, ran_by))

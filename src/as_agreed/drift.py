@@ -118,6 +118,12 @@ def _equal(a: Any, b: Any) -> bool:
         said = from_words(b)
         if said is not None:
             return _same_number(a, said)
+    # a list in order and a record by its keys, each value by this rule: a record's key order is not its content
+    # (ASAG-300: the same records with their keys in another order read as WEAKENED when compared as text)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_equal(x, y) for x, y in zip(a, b))
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(_equal(a[k], b[k]) for k in a)
     return _text_equal(a, b)
 
 
