@@ -3,7 +3,7 @@
 ## 0.3.0, 2026-12-02
 
 - Each term is secured before the work starts. A term of `record.json` may carry `due`: the name of the binding step that owes it, or `end`. A step of `binding.json` may carry `name`; a step with no name is `step 1`, `step 2` and so on.
-- `as-agreed show` gives three lines under each term: how it is proven, which step owes it, and what happens if it is lost. A term is proven in one of three ways. Code runs a check, or code compares the value at its key. Or an agreed judge gives a grade: a person, or the agent's own words. The last line says if all terms are secured.
+- `as-agreed show` gives three lines under each term. They say how it is proven, which step owes it, and what happens if it is lost. A term is proven in one of three ways. Code runs a check, or code compares the value at its key. Or an agreed judge gives a grade: a person, or the agent's own words. The last line says if all terms are secured.
 - `as-agreed confirm` refuses while a MUST or MUST_NOT term has no proof route or no due step. It names each such term and what it lacks. It writes nothing.
 - A step owes only the terms whose `due` names it. A term with no `due` keeps the step's `serves` list, as in 0.2.3. A term due at the end, or owed by no step, is not checked at a hand-off. So a faithful step is no longer held for a term that a later step owes.
 - The hook writes a receipt for each checked call to `runs/<session>/receipts.jsonl`. The receipt holds only the terms that the step owes. Each line also gives the time to the verdict, in milliseconds, and the time since the person confirmed. `hook.jsonl` gives the time to the verdict too.
