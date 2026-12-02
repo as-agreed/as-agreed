@@ -1,10 +1,16 @@
 # Changes
 
-## Not released
+## 0.3.3, 2026-12-02
 
 - In a folder without a record, Claude Code shows As-Agreed and its mode. It names the next step: give your task with its limit or date.
 - With a record, it shows the same as in 0.3.2.
-- Each prompt asks the agent for the record before the work. This holds when your own skills load first. The ask stops once you confirm the record. The hook does not read your prompt.
+- Each prompt asks the agent to draft the record before the work, if your order has must terms. This holds when other skills load first. The ask stops once you confirm the record. The hook does not read your prompt.
+- When a term is not clear, the agent asks you in Claude Code's question box. You click an answer or write your own. It asks at most 4 questions at a time, the most important first.
+
+Known limits:
+
+- A term due at the end is checked at the end. To have it checked at a step, name the step that owes it.
+- A step may not hand over the proof of a criterion. Then the criterion reads short. In Ask me or Proactive, a step that takes effect then asks you.
 
 ## 0.3.2, 2026-12-02
 
