@@ -20,7 +20,10 @@ or when the check cannot run; what code cannot decide passes. Proof below the ag
 the person where the step takes effect (it cannot be undone), in every mode, unless the term's own setting says
 otherwise (ASAG-292). A file tool may not set `confirmed_by`, `confirmed_at`,
 `confirmed_sha256` or `binding_sha256`: the person writes them, by running `as-agreed confirm` in their own terminal
-(`capture.py`), or, as in 0.1.0 to 0.1.2, `confirmed_by` by hand; a file tool is judged on the record it would leave.
+(`capture.py`), by Allow in Claude Code's dialog (0.3.2: while the record is not confirmed, a bound call that keeps
+the terms, or the agent's `as-agreed show`, gets an "ask" with the show text, and the PostToolUse event of that
+same call, by its tool_use_id, writes the confirm if the two files are still the bytes shown; a call that breaks a
+term is refused, not asked; the guard is that the agent cannot know a call's id before it is made), or, as in 0.1.0 to 0.1.2, `confirmed_by` by hand; a file tool is judged on the record it would leave.
 An agent's call whose text runs confirm is denied (not one that builds the command at run time). After a
 confirm that wrote the two hashes, every call is denied while `record.json` or `binding.json` no longer matches its
 hash, whoever changed it, until the person confirms again. Once confirmed, file tools may not change `record.json` or
@@ -44,7 +47,7 @@ import unicodedata
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from . import mode, secure
-from .capture import CONFIRM_FIELDS, engine_view, runs_confirm, stale
+from .capture import CONFIRM_FIELDS, engine_view, runs_confirm, runs_show, stale
 from .locate import ENV, FOLDER, POINTER, Located, locate, parents
 from .receipt import delivery_of
 
@@ -294,6 +297,9 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
                            f"show` and runs `as-agreed confirm` again, in their own terminal"], []
     if aimed:
         return "unbound", [], []  # drafting or repairing the two files before the person confirms them
+    # 0.3.2: the agent shows the record and the person confirms it here; when it cannot ask, show runs as before
+    if not confirmed and runs_show(tool_input) and _ask_route(event, folder, where, rec, None) is None:
+        return _asked(folder, where, rec, None, info)
     shadow = _shadows(tool, path, found) if confirmed else None
     if shadow:
         return "refused", [f"as-agreed: the confirmed record in {where} is frozen, and so is the way to it: a file "
@@ -307,9 +313,25 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
     if step is None:
         return "unbound", [], []
     if not confirmed:
-        return "refused", [f"as-agreed: the agreed record in {where}record.json is not confirmed by a person; show "
-                           f"them the record and the binding (`as-agreed show`), and let them run `as-agreed confirm` "
-                           f"in their own terminal"], []
+        refusal = _ask_route(event, folder, where, rec, conf)
+        if refusal:
+            return refusal
+        _, lines, held = _checked(event, root, call, None, found, None, prior, folder, where, tool, tool_input, path,
+                                  rec, conf, index, step)
+        if held:  # the call breaks a term: confirming would let it through, so it is refused, not asked
+            return "refused", [f"as-agreed: the agreed record in {where}record.json is not confirmed by a person, "
+                               f"and this call breaks it ({'; '.join(held)}). Redo the call as agreed; the person "
+                               f"confirms at the next call, or with `as-agreed confirm` in a terminal"] + lines, held
+        return _asked(folder, where, rec, conf, info)
+    return _checked(event, root, call, rows_out, found, info, prior, folder, where, tool, tool_input, path, rec, conf,
+                    index, step)
+
+
+def _checked(event: Dict[str, Any], root: str, call: int, rows_out: Optional[List[Dict[str, Any]]], found: Located,
+             info: Optional[Dict[str, Any]], prior: Sequence[Mapping[str, Any]], folder: str, where: str, tool: str,
+             tool_input: Dict[str, Any], path: str, rec: Dict[str, Any], conf: Dict[str, Any], index: int,
+             step: Dict[str, Any]) -> Tuple[str, List[str], List[str]]:
+    """The check of one bound call against the record (the part of `decide` after the record is found confirmed)."""
     import as_agreed.sdk as ab
     from .hold import Policy, flag
     # 0.3.0: the step owes the terms whose due step it is (or, with no `due`, its serves list); a term due at the end
@@ -503,6 +525,90 @@ def _arrived(root: str, session: Any, found: Located, rec: Optional[Dict[str, An
     return out
 
 
+ASK_FILE = "confirm-ask.json"
+
+
+def _ask_route(event: Dict[str, Any], folder: str, where: str, rec: Any, conf: Any) -> Optional[Tuple[str, List[str],
+                                                                                                    List[str]]]:
+    """0.3.2: why the person cannot be asked to confirm at this call (a refusal, as before 0.3.2), or None.
+    Claude Code names each call by its tool_use_id; the confirm is written only at that call's PostToolUse, so a call
+    with no id cannot carry the person's Allow."""
+    terminal = (f"as-agreed: the agreed record in {where}record.json is not confirmed by a person; show them the "
+                f"record and the binding (`as-agreed show`), and let them run `as-agreed confirm` in their own terminal")
+    if not isinstance(rec, dict) or not str(event.get("tool_use_id") or "").strip():
+        return "refused", [terminal], []
+    try:
+        binding = conf if conf is not None else _load(folder, "binding.json")
+    except (OSError, ValueError):
+        return "refused", [terminal], []
+    if secure.unsecured(rec, binding):
+        return "refused", [secure.refusal_text(rec, binding)], []
+    return None
+
+
+def _confirmer() -> str:
+    """The name the Allow writes: the account that runs Claude Code, as the person's own terminal would give it."""
+    import getpass
+    try:
+        who = " ".join(getpass.getuser().split())
+    except Exception:  # noqa: BLE001 (no account name: the dialog's answer still counts)
+        who = ""
+    return f"{who or 'the person'} (Allow in Claude Code)"
+
+
+def _asked(folder: str, where: str, rec: Dict[str, Any], conf: Any, info: Optional[Dict[str, Any]]
+           ) -> Tuple[str, List[str], List[str]]:
+    """The person's dialog: what `as-agreed show` prints, then what Allow and Deny do."""
+    from .capture import files_sha256, show
+    code, shown = show(folder)
+    if code != 0:
+        return "refused", [shown], []
+    if info is not None:
+        info["confirm_sha256"] = files_sha256(folder)
+    return "confirm", [shown, "", f"as-agreed: Allow confirms this record and its binding as {_confirmer()}, and "
+                                  f"lets this call run; the hook then checks every call against them. Deny leaves "
+                                  f"the record unconfirmed and the call does not run. You can also run `as-agreed "
+                                  f"confirm` in your own terminal."], []
+
+
+def _post(stdin: str, root: str, folder: str, record: Optional[str]) -> int:
+    """Claude Code's PostToolUse: the call ran, so the person allowed it. When the hook asked the person to confirm at
+    this very call (its tool_use_id) and the two files are still the bytes shown, write the confirm. Never a decision;
+    always exit 0."""
+    from .band import _Run, _own_file, _replace
+    from .capture import files_sha256, write_confirm
+    try:
+        event = json.loads(stdin or "{}")
+        tid = str(event.get("tool_use_id") or "")
+        if not tid:
+            return 0
+        with _Run(root, event.get("session_id"), make=False, record=record) as run:
+            with os.fdopen(_own_file(run, ASK_FILE, os.O_RDONLY), encoding="utf-8") as f:
+                asked = json.load(f)
+            if not isinstance(asked, dict) or asked.get("tool_use_id") != tid:
+                return 0
+            _replace(run, ASK_FILE, "{}\n")  # one Allow confirms once
+        rec = _load(folder, "record.json")
+        if isinstance(rec, dict) and str(rec.get("confirmed_by") or "").strip():
+            return 0
+        if files_sha256(folder) != asked.get("sha256"):
+            print(json.dumps({"systemMessage": "as-agreed: the record or the binding changed after you were asked; "
+                                               "it is not confirmed. The next checked call asks again"}))
+            return 0
+        out = write_confirm(folder, _confirmer())
+    except Exception:  # noqa: BLE001 (no ask of ours for this call, or it cannot be read: nothing is confirmed)
+        return 0
+    print(json.dumps({"systemMessage": f"as-agreed: confirmed by {out['confirmed_by']} at {out['confirmed_at']}: "
+                                       f"record {out['confirmed_sha256'][:12]}, binding {out['binding_sha256'][:12]}"}))
+    return 0
+
+
+def _write_ask(root: str, session: Any, record: Optional[str], tid: str, sha: str) -> None:
+    from .band import _Run, _replace
+    with _Run(root, session, make=True, record=record) as run:
+        _replace(run, ASK_FILE, json.dumps({"tool_use_id": tid, "sha256": sha}) + "\n")
+
+
 CONFIRM_IS_THE_PERSONS = ("as-agreed: only the person runs as-agreed confirm, in their own terminal; an agent's call "
                           "may not run it. Show them the record with `as-agreed show` and ask them to confirm it")
 
@@ -522,7 +628,7 @@ def main(stdin: str) -> int:
         return 2
     if found.how == "none":
         try:  # no record here: still, the agent never runs confirm (it could confirm a record elsewhere)
-            if runs_confirm((json.loads(stdin or "{}") or {}).get("tool_input")):
+            if _event_name(stdin) in (None, "PreToolUse") and runs_confirm((json.loads(stdin or "{}") or {}).get("tool_input")):
                 _deny([CONFIRM_IS_THE_PERSONS])
                 sys.stdout.flush()
         except (ValueError, AttributeError):
@@ -537,6 +643,8 @@ def main(stdin: str) -> int:
     record = None if found.how == "project" else folder  # the band's run folder: beside the record
     if _event_name(stdin) == "Stop":
         return _stop(stdin, root, folder, record)
+    if _event_name(stdin) == "PostToolUse":
+        return _post(stdin, root, folder, record)
     started = time.monotonic()
     info: Dict[str, Any] = {}
     try:
@@ -559,10 +667,17 @@ def main(stdin: str) -> int:
         _deny(lines)
     elif decision == "ask":
         _deny(lines, "ask")
+    elif decision == "confirm":  # 0.3.2: the person's dialog; the ask is noted after the answer is printed
+        _deny(lines, "ask")
     elif decision in ("pass", "watch"):
         print(json.dumps({"systemMessage": "as-agreed: " + lines[0]}))
     sys.stdout.flush()
     verdict_ms = round((time.monotonic() - started) * 1000, 1)
+    if decision == "confirm":
+        try:
+            _write_ask(root, event.get("session_id"), record, str(event.get("tool_use_id")), info["confirm_sha256"])
+        except Exception:  # noqa: BLE001 (no note of the ask: the Allow confirms nothing, the next call asks again)
+            pass
     if decision == "unbound":
         return 0
     try:  # never through a link or into a FIFO planted at the log's name (security review of ASAG-34, finding 3)

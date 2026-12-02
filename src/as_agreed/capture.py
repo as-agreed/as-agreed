@@ -161,6 +161,21 @@ def runs_confirm(tool_input: Any) -> bool:
     return False
 
 
+_RUNS_SHOW = re.compile(r"(?:^|[^\w.-])(?:as-agreed|as_agreed(?:\.__main__)?)(?:\s+-\S+)*\s+show\b")
+
+
+def runs_show(tool_input: Any) -> bool:
+    """A call whose text runs `as-agreed show`: in 0.3.2, while the record is not confirmed, the hook asks the person
+    to confirm what it prints (hook.py). A show the text does not reveal is not seen; it then shows without asking."""
+    command = tool_input.get("command") if isinstance(tool_input, dict) else None
+    return isinstance(command, str) and bool(_RUNS_SHOW.search(command))
+
+
+def files_sha256(folder: str) -> str:
+    """One hash over the bytes of record.json and binding.json as they are now: what the person was shown."""
+    return hashlib.sha256(_read_bytes(folder, "record.json") + b"\x00" + _read_bytes(folder, "binding.json")).hexdigest()
+
+
 # --- the person's words and the marks
 
 def _norm(text: str) -> str:

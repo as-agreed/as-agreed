@@ -56,7 +56,9 @@ Run `as-agreed show`. It prints each term with its value and the person's words,
 
 Tell the person each term and each mark. Tell the person which tool call the hook checks. Correct a mark only with the person's words.
 
-Then ask the person to run `as-agreed confirm` in their own terminal. If the shell does not find `as-agreed`, they run `python3 -m as_agreed confirm`. Do not run it yourself. The hook stops the plain forms of that call, not every form. The command reads the name from the terminal. It writes `confirmed_by`, `confirmed_at` and two hashes. After that, the hook stops each file tool that changes the record or the binding. While either file differs from its hash, the hook stops every call until the person confirms again.
+Then the person confirms. While the record is not confirmed, the hook asks the person in Claude Code when you run `as-agreed show`, or at your first checked call. The question shows the record and the binding. Allow confirms them and lets the call run. Deny leaves the record unconfirmed, and the call does not run. The person can also run `as-agreed confirm` in their own terminal. If the shell does not find `as-agreed`, they run `python3 -m as_agreed confirm`.
+
+Do not confirm yourself. Do not run `as-agreed confirm`, and do not write `confirmed_by`, `confirmed_at` or a hash. The hook stops the plain forms of these calls, not every form. After the confirm, the hook stops each file tool that changes the record or the binding. While either file differs from its hash, the hook stops every call until the person confirms again.
 
 ## 4. When the hook stops a call
 

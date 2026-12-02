@@ -143,7 +143,7 @@ See the band and the Board in four steps: [docs/FIRST-RUN.md](https://github.com
 /plugin install as-agreed@as-agreed
 ```
 
-The plugin adds a skill and a hook. The skill tells the agent to write the agreed record and the binding in `.as-agreed/`. The record has your words for each term (`said`). Run `as-agreed show` to read each term and its marks. Then run `as-agreed confirm` in your own terminal. It reads your name from the terminal and writes `confirmed_by`, `confirmed_at` and two hashes. The hook stops a file tool that writes one of these fields. The hook uses the record only after `confirmed_by` has a name.
+The plugin adds a skill and a hook. The skill tells the agent to write the agreed record and the binding in `.as-agreed/`. The record has your words for each term (`said`). Run `as-agreed show` to read each term and its marks. Then confirm it. Claude Code asks you when the agent runs `as-agreed show`, or at its first checked call, and the question shows the record. Allow writes `confirmed_by`, `confirmed_at` and two hashes, and lets the call run. Deny writes nothing. You can also run `as-agreed confirm` in your own terminal. It reads your name from the terminal and writes the same fields. The hook stops a file tool that writes one of these fields. The hook uses the record only after `confirmed_by` has a name.
 
 After the confirm, the hook stops every call while the record or the binding differs from its hash. Confirm again to go on. It does not stop a program that writes the hashes again, or removes both. A record confirmed by hand, as in 0.1.2, still works.
 
