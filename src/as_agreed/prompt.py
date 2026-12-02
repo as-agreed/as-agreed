@@ -1,0 +1,44 @@
+"""The plugin's UserPromptSubmit hook (ASAG-306): the record is drafted at the order, even when other skills load.
+
+In a folder with no confirmed record, it prints one line for the agent's context of this turn: if the order has must
+terms, draft the record with the `as-agreed` skill before the work. With a confirmed record it prints nothing. It never
+reads the prompt (the plugin's command gives it no stdin), opens no network connection, and always exits 0.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+
+from .locate import locate
+
+LINE = ("As-Agreed: this folder has no confirmed record. If this order has must terms (a limit, a date, an amount, "
+        "a must-not), draft the record with the as-agreed skill, naming the step that owes each must term, before the "
+        "first tool call that does the work. Other skills may run first; the record comes before the work.")
+
+
+def confirmed(start: str) -> bool:
+    """A record found from `start` whose record.json names who confirmed it."""
+    found = locate(start)
+    if found.folder is None or found.error:
+        return False
+    try:
+        with open(os.path.join(found.folder, "record.json"), encoding="utf-8") as f:
+            rec = json.load(f)
+    except (OSError, ValueError):
+        return False
+    return isinstance(rec, dict) and bool(str(rec.get("confirmed_by") or "").strip())
+
+
+def main() -> int:
+    try:
+        if confirmed(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()):
+            return 0
+    except Exception:  # noqa: BLE001: a prompt is never stopped by this hook
+        pass
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": LINE}}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

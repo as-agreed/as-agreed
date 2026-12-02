@@ -4,6 +4,7 @@
 
 - In a folder without a record, Claude Code shows As-Agreed and its mode. It names the next step: give your task with its limit or date.
 - With a record, it shows the same as in 0.3.2.
+- Each prompt asks the agent for the record before the work. This holds when your own skills load first. The ask stops once you confirm the record. The hook does not read your prompt.
 
 ## 0.3.2, 2026-12-02
 
