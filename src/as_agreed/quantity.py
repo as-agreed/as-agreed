@@ -115,10 +115,12 @@ _TOKEN = re.compile(
     r"(?P<date>(?<![\w.])\d{4}-\d{2}-\d{2}(?![\w]))"
     r"|(?P<version>(?<![\w.])[vV]\d+(?:\.\d+)+(?!\w)(?!\.\d)|(?<![\w.])\d+(?:\.\d+){2,}(?!\w)(?!\.\d))"
     r"|(?P<percent>(?<![\w.])\d+(?:\.\d+)?%)"
-    r"|(?P<num>(?<![\w.])(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:(?!\w)|(?=(?P<glued>[A-Za-z]+)(?!\w)))"
+    r"|(?P<num>(?<![\w.])(?:(?<!\d,)\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:(?!\w)|(?=(?P<glued>[A-Za-z]+)(?!\w)))"
     r"(?!\.\d)(?!,\d{3}))"
     r"|(?P<words>\b[A-Za-z]+(?:(?:\s+|\s*-\s*)[A-Za-z]+)*\b)", re.ASCII)
 ORDINALS = {"st", "nd", "rd", "th"}  # suffixes that make a figure an ordinal ("1st", "3rd"), never a quantity
+# glued scale suffixes: "5k" is 5000, never 5, so a figure glued to one is not read (security review 1 of ASAG-192, 1)
+SCALE_SUFFIXES = {"k", "m", "b", "bn", "mn", "mm", "mln", "mil", "thousand", "million", "billion", "trillion"}
 _RATIO_GAP = re.compile(r"^\s*(?:of|out\s+of|/)\s*$", re.IGNORECASE)
 
 
@@ -160,7 +162,8 @@ def figures(text: Any) -> List[Figure]:
 
     A unit word glued after a figure does not hide it: "paid 120EUR" and "5kg" state 120 and 5, as the screen reads
     them (ASAG-189, ASAG-192). The letters must end the word, so a mix of letters and digits ("0ad447f", "1e5") is not
-    read; a glued ordinal suffix ("1st", "3rd") and a figure with a leading zero ("0042abc") are not read either."""
+    read; a glued ordinal suffix ("1st", "3rd"), a glued scale ("5k", "1.2M", "3bn") and a figure with a leading zero
+    ("0042abc") are not read either."""
     if not isinstance(text, str):
         return []
     bare = URL.sub(lambda m: " " * len(m.group()), text)
@@ -174,8 +177,8 @@ def figures(text: Any) -> List[Figure]:
         elif kind == "num":
             value = _digits(m.group())
             glued = m.group("glued")
-            if glued is not None and (glued.casefold() in ORDINALS or not _is_quantity(value)):
-                continue  # "1st" is an ordinal; "0042abc" an identifier (ASAG-192)
+            if glued is not None and (glued.casefold() in ORDINALS | SCALE_SUFFIXES or not _is_quantity(value)):
+                continue  # "1st" is an ordinal, "5k" a scaled figure, "0042abc" an identifier (ASAG-192)
             found.append((m.start(), m.end(), value))
         else:
             found.append((m.start(), m.end(), m.group()))

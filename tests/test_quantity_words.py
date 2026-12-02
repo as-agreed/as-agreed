@@ -145,6 +145,32 @@ class GluedUnits(unittest.TestCase):
         self.assertLess(time.perf_counter() - t, 2.0)
 
 
+class GluedScales(unittest.TestCase):
+    """ASAG-192 security review 1: a glued scale suffix ("5k", "1.2M") is not read as the bare figure (finding 1), and
+    a comma-grouped run that fails at its end stays linear (finding 2)."""
+    SCALED = [("spent 5k", 5), ("budget 1.2M", 1.2), ("raised 3bn", 3), ("10K users", 10), ("5million", 5),
+              ("2.5mn", 2.5), ("up to 120k", 120)]
+
+    def test_a_glued_scale_is_not_the_bare_figure(self):
+        for text, bare in self.SCALED:
+            self.assertNotIn(bare, figures(text), text)
+
+    def test_capture_still_marks_a_max_against_a_glued_scale(self):
+        from as_agreed import capture
+        for text, bare in self.SCALED:
+            self.assertTrue(capture._term_marks("c1", "limit.budget", {"max": bare}, text), text)
+
+    def test_a_comma_grouped_run_that_fails_at_its_end_stays_linear(self):
+        import time
+        line = "amount: 1" + ",000" * 50000 + "a1"  # 200K characters; 27 s at 64K before the fix
+        t = time.perf_counter()
+        figures(line)
+        self.assertLess(time.perf_counter() - t, 2.0)
+
+    def test_comma_groups_read_as_before(self):
+        self.assertEqual(figures("45% of 1,200 runs, then 1,000,000 and 12,345.5"), ["45%", 1200, 1000000, 12345.5])
+
+
 class TheFieldCheck(unittest.TestCase):
     def test_a_numeric_bound_reads_words(self):
         self.assertEqual(drift.limit_entry("n", {"max": 5}, "three").drift_class, drift.PRESERVED)
