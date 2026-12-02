@@ -647,6 +647,8 @@ def _post(stdin: str, root: str, folder: str, record: Optional[str]) -> int:
                                                "it is not confirmed. The next checked call asks again"}))
             return 0
         out = write_confirm(folder, _confirmer())
+        from .approved import clear
+        clear(root)  # the dialog showed what was approved (ASAG-316); words kept after it show at the next confirm
     except Exception:  # noqa: BLE001 (no ask of ours for this call, or it cannot be read: nothing is confirmed)
         return 0
     print(json.dumps({"systemMessage": f"as-agreed: confirmed by {out['confirmed_by']} at {out['confirmed_at']}: "

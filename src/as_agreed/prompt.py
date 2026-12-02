@@ -2,7 +2,7 @@
 
 In a folder with no confirmed record, it prints one line for the agent's context of this turn: if the order has must
 terms, draft the record with the `as-agreed` skill before the work. With a confirmed record it prints nothing. Since
-ASAG-316 it keeps the prompt in the project's `.as-agreed/approved.jsonl` (as_agreed/approved.py), so the confirm can
+ASAG-316 it keeps the prompt in the project's ledger, outside the project (as_agreed/approved.py), so the confirm can
 show what was approved and is not in the record. It opens no network connection and always exits 0.
 """
 from __future__ import annotations

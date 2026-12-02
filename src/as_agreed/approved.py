@@ -1,33 +1,39 @@
 """What the person approved, kept by code (ASAG-316), and shown beside the record at confirm.
 
 The plugin's UserPromptSubmit command keeps each prompt of the person, and its PostToolUse command on AskUserQuestion
-keeps each question with the answer the person chose or typed, as one JSON line each in the project's
-`.as-agreed/approved.jsonl` (the file is the person's own, 0600, and `.as-agreed/.gitignore` names it). Prompts are
-always kept, a prompt after a confirm too (it is shown at the next confirm); answers are not kept once the record is
-confirmed. Nothing is sent anywhere.
+keeps each question with the answer the person chose or typed, as one JSON line each in the project's ledger. The
+ledger is outside the project, in the person's own `~/.as-agreed/approved/` (folder 0700, file 0600, never written
+through a link), named by a hash of the project's path (`ledger_path`), so no copy of the project carries it. Prompts
+are always kept, a prompt after a confirm too (it is shown at the next confirm); answers are not kept once the record
+is confirmed; a confirm empties the ledger it showed. Nothing is sent anywhere.
 
 At confirm, `as-agreed show` and the confirm question cut each kept prompt into items (by line, sentence and
 semicolon or comma) and list each item that carries a must cue (a number, a date, a limit or must word, in English or
 Russian) beside the term whose `said` quotes it. A term whose words stand in a kept prompt or answer is not marked
-"not in the order". A question card the person dismisses with typed words keeps those words as an answer. An item no term quotes, or whose number no quote holds, reads
-"approved, not in the record", at the top. Code only shows: nothing here decides a call or holds one, and the check
+"not in the order". A question card the person dismisses with typed words keeps those words as an answer. An item
+no term quotes, or whose number no quote holds, reads "approved, not in the record", at the top. The confirm is built
+inside the hook's time: only the ledger's newest MAX_READ bytes are read, each quote is found once per entry, and each
+list shows at most SHOWN_ITEMS items and a count of the rest. Code only shows: nothing here decides a call or holds one, and the check
 never reads this file. Stdlib only.
 """
 from __future__ import annotations
 
+import bisect
 import datetime
+import hashlib
 import json
 import os
 import re
+import stat
 import sys
 import unicodedata
 from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Tuple
 
-LEDGER = "approved.jsonl"
-FOLDER = ".as-agreed"
+HOME_FOLDER = ".as-agreed"  # in the person's home folder, never in the project
 MAX_TEXT = 20000  # characters kept of one prompt or answer
-MAX_READ = 2_000_000  # bytes of the ledger read at confirm
+MAX_READ = 256 * 1024  # bytes of the ledger read at confirm: its newest part
 SHOWN = 160  # characters of one item the confirm shows
+SHOWN_ITEMS = 20  # items each list of the confirm shows; the rest are counted
 
 _EN = (r"must|mustn't|shall|never|only|required?|exactly|every|each|within|before|until|till|deadline|limit|"
        r"maximum|minimum|max|min|at\s+most|at\s+least|no\s+more\s+than|no\s+less\s+than|no\s+later\s+than|"
@@ -47,7 +53,8 @@ _CUT = re.compile(r"\n+|(?<=[.!?;])\s+|;\s*|,\s+")
 
 class Item(NamedTuple):
     """One approved item: `text` as the person wrote it (spaces made one), `kind` prompt or answer, `question` for an
-    answer, `time` when it was kept, `must` when it carries a must cue; `source` and `start` place it in its entry."""
+    answer, `time` when it was kept, `must` when it carries a must cue; `source`, `start` and `end` place it in its
+    entry, `entry` the entry's place in the ledger."""
     text: str
     kind: str
     question: str
@@ -55,6 +62,8 @@ class Item(NamedTuple):
     must: bool
     source: str
     start: int
+    end: int
+    entry: int
 
 
 def _norm(text: Any) -> str:
@@ -70,24 +79,54 @@ def _now() -> str:
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def ledger_path(project: str) -> str:
+    """The project's ledger, outside the project (security review of 714446a, finding 2): in the person's own
+    `~/.as-agreed/approved/`, named by the first 16 hex of the SHA-256 of the project's real path, as Claude Code keys
+    its transcripts. A copy of the project (an image, a zip, a synced folder) never carries it."""
+    key = hashlib.sha256(os.path.realpath(project).encode("utf-8", "surrogateescape")).hexdigest()[:16]
+    return os.path.join(os.path.expanduser("~"), HOME_FOLDER, "approved", key + ".jsonl")
+
+
+def _open(path: str, flags: int) -> int:
+    """The ledger opened never through a link, and made 0600."""
+    fd = os.open(path, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), 0o600)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("not a regular file")
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o600)
+    except OSError:
+        os.close(fd)
+        raise
+    return fd
+
+
 def _append(project: str, rows: List[Dict[str, Any]]) -> bool:
-    """Append `rows` to the project's ledger: the folder made 0700 when missing, the file 0600, never through a link."""
+    """Append `rows` to the project's ledger: its folders made 0700 when missing, the file 0600, never through a
+    link; False when it cannot be written."""
     if not rows:
         return False
-    folder = os.path.join(os.path.abspath(project), FOLDER)
-    if os.path.islink(folder):
-        return False
-    if not os.path.isdir(folder):
+    path = ledger_path(project)
+    folder = os.path.dirname(path)
+    try:
         os.makedirs(folder, mode=0o700, exist_ok=True)
-    ignore = os.path.join(folder, ".gitignore")
-    if not os.path.lexists(ignore):
-        with open(ignore, "w", encoding="utf-8") as f:
-            f.write(f"# the person's own words, kept on this machine (as-agreed)\n{LEDGER}\n")
-    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(os.path.join(folder, LEDGER), flags, 0o600)
+        if os.path.islink(folder) or os.path.islink(os.path.dirname(folder)):
+            return False
+        fd = _open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT)
+    except OSError:
+        return False
     with os.fdopen(fd, "a", encoding="utf-8") as f:
         f.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
     return True
+
+
+def clear(project: str) -> None:
+    """Empty the project's ledger: the person's confirm showed it (`as-agreed confirm`, or Allow on the hook's
+    question). Words kept after it show at the next confirm."""
+    try:
+        os.close(_open(ledger_path(project), os.O_WRONLY | os.O_TRUNC))
+    except OSError:
+        pass
 
 
 def keep_prompt(event: Dict[str, Any], project: str, now: Optional[str] = None) -> bool:
@@ -160,56 +199,58 @@ def keep_answers(event: Dict[str, Any], project: str, now: Optional[str] = None)
     return len(rows) if _append(project, rows) else 0
 
 
-def load(folder: str, project: Optional[str] = None) -> List[Dict[str, Any]]:
-    """The kept entries from `folder`'s ledger and the project's, when that is another file; unreadable lines are
-    skipped."""
-    paths = [os.path.join(folder, LEDGER)]
-    if project:
-        other = os.path.join(os.path.abspath(project), FOLDER, LEDGER)
-        if os.path.realpath(other) != os.path.realpath(paths[0]):
-            paths.append(other)
+def load(project: str) -> List[Dict[str, Any]]:
+    """The kept entries of the project's ledger, from its newest MAX_READ bytes only (the confirm is built inside the
+    hook's time); unreadable lines are skipped."""
+    try:
+        fd = os.open(ledger_path(project), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        return []
+    with os.fdopen(fd, "rb") as f:
+        st = os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode):
+            return []
+        cut = st.st_size > MAX_READ
+        if cut:
+            f.seek(st.st_size - MAX_READ)
+        raw = f.read(MAX_READ)
+    if cut:
+        raw = raw[raw.find(b"\n") + 1:] if b"\n" in raw else b""  # the first line read is a part of one
     out: List[Dict[str, Any]] = []
-    for p in paths:
+    for line in raw.decode("utf-8", "replace").splitlines():
         try:
-            fd = os.open(p, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
-        except OSError:
+            row = json.loads(line)
+        except ValueError:
             continue
-        with os.fdopen(fd, "rb") as f:
-            raw = f.read(MAX_READ)
-        for line in raw.decode("utf-8", "replace").splitlines():
-            try:
-                row = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(row, dict) and isinstance(row.get("text"), str):
-                out.append(row)
+        if isinstance(row, dict) and isinstance(row.get("text"), str):
+            out.append(row)
     return out
 
 
-def texts(folder: str, project: Optional[str] = None) -> List[str]:
+def texts(project: str) -> List[str]:
     """Each kept prompt and answer whole: what the person approved besides the order, for capture.marks."""
-    return [str(e["text"]) for e in load(folder, project)]
+    return [str(e["text"]) for e in load(project)]
 
 
 def items(entries: Iterable[Dict[str, Any]]) -> List[Item]:
     """Each entry cut into items: a prompt by line, sentence end, semicolon and comma; an answer whole."""
     out: List[Item] = []
-    for e in entries:
+    for n, e in enumerate(entries):
         kind, t = str(e.get("kind") or "prompt"), str(e.get("time") or "")
         if kind == "answer":
             text, q = _norm(e["text"]), _norm(e.get("question") or "")
             if text:
-                out.append(Item(text, kind, q, t, has_cue(text) or has_cue(q), text, 0))
+                out.append(Item(text, kind, q, t, has_cue(text) or has_cue(q), text, 0, len(text), n))
             continue
         source = unicodedata.normalize("NFC", e["text"])
         pos = 0
         for m in list(_CUT.finditer(source)) + [None]:
             end = m.start() if m else len(source)
             piece = source[pos:end]
-            lead = len(piece) - len(piece.lstrip())
             text = _norm(piece)
             if text:
-                out.append(Item(text, kind, "", t, has_cue(text), source, pos + lead))
+                lead = len(piece) - len(piece.lstrip())
+                out.append(Item(text, kind, "", t, has_cue(text), source, pos + lead, pos + len(piece.rstrip()), n))
             if m:
                 pos = m.end()
     return out
@@ -240,29 +281,24 @@ def coverage(rec: Dict[str, Any], kept: List[Item]) -> Tuple[List[Item], List[Tu
     quotes = _quotes(rec)
     missing: List[Item] = []
     covered: List[Tuple[Item, str, str]] = []
+    found: Dict[int, Tuple[List[int], List[Tuple[int, int, str, str]], int]] = {}
     for it in kept:
         if not it.must:
             continue
-        start = it.start
-        end = len(it.source) if it.kind == "answer" else _end(it)
-        hits: List[Tuple[int, int, str, str]] = []
-        for unit, path, words in quotes:
-            for a, b in _spans(it.source, words):
-                if a < end and b > start:
-                    hits.append((a, b, unit, path))
+        if it.entry not in found:  # each quote is looked for once per entry, not once per item (finding 1)
+            hits = sorted((a, b, unit, path) for unit, path, words in quotes for a, b in _spans(it.source, words))
+            found[it.entry] = ([h[0] for h in hits], hits, max((h[1] - h[0] for h in hits), default=0))
+        starts, hits, longest = found[it.entry]
+        start, end = it.start, it.end
+        near = [h for h in hits[bisect.bisect_left(starts, start - longest):bisect.bisect_left(starts, end)]
+                if h[0] < end and h[1] > start]
         numbers = [(m.start() + start, m.end() + start) for m in NUMBER.finditer(it.source[start:end])]
-        held = all(any(a <= n0 and n1 <= b for a, b, _, _ in hits) for n0, n1 in numbers)
-        if hits and held:
-            covered.append((it, hits[0][2], hits[0][3]))
+        held = all(any(a <= n0 and n1 <= b for a, b, _, _ in near) for n0, n1 in numbers)
+        if near and held:
+            covered.append((it, near[0][2], near[0][3]))
         else:
             missing.append(it)
     return missing, covered
-
-
-def _end(it: Item) -> int:
-    """The end of a prompt item in its source: its words, matched again from its start."""
-    spans = [s for s in _spans(it.source[it.start:], it.text) if s[0] == 0]
-    return it.start + (spans[0][1] if spans else len(it.text))
 
 
 def _shown(it: Item, esc) -> str:
@@ -272,10 +308,11 @@ def _shown(it: Item, esc) -> str:
     return f'"{esc(text)}" (your prompt{", " + esc(it.time) if it.time else ""})'
 
 
-def lines(folder: str, rec: Dict[str, Any], esc, project: Optional[str] = None) -> Tuple[List[str], List[str]]:
-    """The lines for the top (approved, not in the record) and for after the terms (approved and quoted); both empty
-    when nothing was kept. `esc` writes record text safely for the terminal (capture._safe)."""
-    kept = items(load(folder, project))
+def lines(rec: Dict[str, Any], esc, project: str) -> Tuple[List[str], List[str]]:
+    """The lines for the top (approved, not in the record) and for after the terms (approved and quoted), each list
+    at most SHOWN_ITEMS items and a count of the rest; both empty when nothing was kept. `esc` writes record text
+    safely for the terminal (capture._safe)."""
+    kept = items(load(project))
     if not kept:
         return [], []
     missing, covered = coverage(rec, kept)
@@ -283,11 +320,16 @@ def lines(folder: str, rec: Dict[str, Any], esc, project: Optional[str] = None) 
     if missing:
         top = [f"Approved, not in the record ({len(missing)}): what you approved in this folder that no term quotes. "
                f"Add a term, or confirm without it:"]
-        top += [f" - {_shown(it, esc)}: approved, not in the record" for it in missing]
+        top += [f" - {_shown(it, esc)}: approved, not in the record" for it in missing[:SHOWN_ITEMS]]
+        if len(missing) > SHOWN_ITEMS:
+            top.append(f" - and {len(missing) - SHOWN_ITEMS} more not in the record (`as-agreed show` lists the "
+                       f"first {SHOWN_ITEMS} too)")
     after: List[str] = []
     if covered:
         after = [f"Approved and quoted ({len(covered)}):"]
-        after += [f" - {_shown(it, esc)} -> {esc(unit)} {esc(path)}" for it, unit, path in covered]
+        after += [f" - {_shown(it, esc)} -> {esc(unit)} {esc(path)}" for it, unit, path in covered[:SHOWN_ITEMS]]
+        if len(covered) > SHOWN_ITEMS:
+            after.append(f" - and {len(covered) - SHOWN_ITEMS} more quoted")
     return top, after
 
 

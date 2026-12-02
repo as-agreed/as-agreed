@@ -532,13 +532,13 @@ def confirm_text(folder: str) -> Tuple[int, str]:
     name = os.path.basename(f) if os.path.basename(f) != ".as-agreed" else os.path.basename(os.path.dirname(f))
     cs = [c for c in rec.get("commitments") or [] if isinstance(c, dict)]
     from .approved import texts, project_dir
-    found = marks(rec, binding, texts(f, project_dir()))
+    found = marks(rec, binding, texts(project_dir()))
     skipped = not_compared(rec)
     plural = lambda n, w: f"{n} {w}{'s' if n != 1 else ''}"  # noqa: E731
     lines = [f'as-agreed: confirm what was agreed in the folder "{_safe(name)}": {plural(len(cs), "term")}, '
              f'{plural(len(found), "mark")}', ""]
     from .approved import lines as approved_lines, project_dir
-    top, quoted = approved_lines(f, rec, _safe, project_dir())
+    top, quoted = approved_lines(rec, _safe, project_dir())
     if top:
         lines += top + [""]
     b = None if binding is None else binding
@@ -603,9 +603,9 @@ def show(folder: Optional[str] = None) -> Tuple[int, str]:
         return 2, "show: record.json is not a JSON object"
     where = os.path.relpath(os.path.join(f, "record.json"))
     from .approved import texts, project_dir
-    lines = show_lines(rec, where, _read_binding(f), texts(f, project_dir()))
+    lines = show_lines(rec, where, _read_binding(f), texts(project_dir()))
     from .approved import lines as approved_lines, project_dir
-    top, quoted = approved_lines(f, rec, _safe, project_dir())
+    top, quoted = approved_lines(rec, _safe, project_dir())
     if top or quoted:
         at = 2
         while at < len(lines) and lines[at].startswith("    "):
@@ -725,7 +725,7 @@ def confirm(folder: Optional[str] = None, tty: str = TTY) -> Tuple[int, str]:
     try:
         binding = json.loads(raw[1].decode("utf-8"))
         from .approved import texts, project_dir
-        kept = texts(f, project_dir())
+        kept = texts(project_dir())
         lines = show_lines(rec, os.path.relpath(os.path.join(f, "record.json")), binding, kept)
         found = marks(rec, binding, kept)
         # the last lines before the prompt are counted and written by this code, never record text
@@ -738,6 +738,8 @@ def confirm(folder: Optional[str] = None, tty: str = TTY) -> Tuple[int, str]:
             return 2, "confirm: no name given; nothing was written"
         try:
             out = write_confirm(f, name, expect=raw)
+            from .approved import clear, project_dir
+            clear(project_dir())  # the confirm showed what was approved; words kept after it show at the next one
         except ValueError as e:
             return 2, f"confirm: {e}"
     finally:

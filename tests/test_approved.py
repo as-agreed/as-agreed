@@ -10,7 +10,9 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -85,6 +87,14 @@ class Base(unittest.TestCase):
         self.dir = Path(os.path.realpath(tempfile.mkdtemp()))
         self.addCleanup(shutil.rmtree, str(self.dir), True)
         self.folder = self.dir / ".as-agreed"
+        self.home = Path(os.path.realpath(tempfile.mkdtemp()))
+        self.addCleanup(shutil.rmtree, str(self.home), True)
+        env = mock.patch.dict(os.environ, {"HOME": str(self.home), "CLAUDE_PROJECT_DIR": str(self.dir)})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def ledger(self, project=None):
+        return Path(approved.ledger_path(str(project or self.dir)))
 
     def write_record(self, rec):
         self.folder.mkdir(exist_ok=True)
@@ -95,7 +105,7 @@ class Base(unittest.TestCase):
                          "author": "agent"}}]}), encoding="utf-8")
 
     def entries(self):
-        path = self.folder / approved.LEDGER
+        path = self.ledger()
         return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
@@ -123,11 +133,39 @@ class Ledger(Base):
         self.assertEqual([(r["kind"], r["text"]) for r in rows], [("prompt", EN_ORDER)])
         self.assertIn("time", rows[0])
 
-    def test_the_ledger_is_private_and_ignored_by_git(self):
+    def test_the_ledger_is_private_and_outside_the_project(self):
+        """Security finding 2: the person's words go to a folder only they can read, keyed by the project path; the
+        project folder gets no new file."""
         approved.keep_prompt(prompt_event(EN_ORDER), str(self.dir))
+        approved.keep_answers(answer_event(EN_QUESTIONS, EN_ANSWERS), str(self.dir))
+        self.assertEqual(list(self.dir.iterdir()), [])
+        path = self.ledger()
+        self.assertTrue(str(path).startswith(str(self.home) + os.sep), path)
+        self.assertNotIn(str(self.dir), str(path))
         if hasattr(os, "getuid"):
-            self.assertEqual(stat.S_IMODE(os.stat(self.folder / approved.LEDGER).st_mode), 0o600)
-        self.assertIn(approved.LEDGER, (self.folder / ".gitignore").read_text())
+            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(os.stat(path.parent).st_mode), 0o700)
+        self.write_record(ru_record(drop_region=True))
+        approved.keep_prompt(prompt_event(RU_ORDER), str(self.dir))
+        approved.keep_answers(answer_event(RU_QUESTIONS, RU_ANSWERS), str(self.dir))
+        self.assertEqual(sorted(p.name for p in self.folder.iterdir()), ["binding.json", "record.json"])
+        code, text = capture.confirm_text(str(self.folder))
+        self.assertIn('"Только Европа" (your answer to "Какие страны брать?"): approved, not in the record', text)
+
+    def test_two_projects_keep_two_ledgers(self):
+        other = Path(os.path.realpath(tempfile.mkdtemp()))
+        self.addCleanup(shutil.rmtree, str(other), True)
+        approved.keep_prompt(prompt_event(EN_ORDER), str(self.dir))
+        self.assertNotEqual(self.ledger(), self.ledger(other))
+        self.assertFalse(self.ledger(other).exists())
+
+    def test_a_link_at_the_ledger_is_not_written_through(self):
+        target = self.home / "elsewhere.txt"
+        target.write_text("")
+        self.ledger().parent.mkdir(parents=True, mode=0o700)
+        os.symlink(str(target), str(self.ledger()))
+        self.assertFalse(approved.keep_prompt(prompt_event(EN_ORDER), str(self.dir)))
+        self.assertEqual(target.read_text(), "")
 
     def test_click_answers_are_kept_with_their_questions(self):
         self.assertEqual(approved.keep_answers(answer_event(RU_QUESTIONS, RU_ANSWERS), str(self.dir)), 2)
@@ -143,7 +181,7 @@ class Ledger(Base):
 
     def test_no_answers_writes_nothing(self):
         self.assertEqual(approved.keep_answers(answer_event(EN_QUESTIONS, {}), str(self.dir)), 0)
-        self.assertFalse((self.folder / approved.LEDGER).exists())
+        self.assertFalse(self.ledger().exists())
         self.assertEqual(approved.keep_answers({"tool_name": "Bash", "tool_input": {}}, str(self.dir)), 0)
 
     def test_after_confirm_answers_are_not_kept_but_a_new_prompt_is(self):
@@ -195,7 +233,7 @@ class Coverage(Base):
         rec = en_record()
         rec["commitments"] = rec["commitments"][:1]
         self.write_record(rec)
-        missing, covered = approved.coverage(rec, approved.items(approved.load(str(self.folder))))
+        missing, covered = approved.coverage(rec, approved.items(approved.load(str(self.dir))))
         self.assertEqual([m.text for m in missing], ["and it must be within 2 km of the venue."])
         self.assertEqual([(c[1], c[2]) for c in covered], [("price", "limit.price")])
 
@@ -204,7 +242,7 @@ class Coverage(Base):
         approved.keep_answers(answer_event(EN_QUESTIONS, EN_ANSWERS), str(self.dir))
         rec = en_record()
         self.write_record(rec)
-        missing, covered = approved.coverage(rec, approved.items(approved.load(str(self.folder))))
+        missing, covered = approved.coverage(rec, approved.items(approved.load(str(self.dir))))
         self.assertEqual(missing, [])
         self.assertEqual(len(covered), 3)
 
@@ -259,7 +297,7 @@ class Milestone2(Base):
             sub = self.dir / where
             sub.mkdir()
             self.assertEqual(approved.keep_answers(ev, str(sub)), 1, where)
-            rows = [json.loads(x) for x in (sub / FOLDER_NAME / approved.LEDGER).read_text().splitlines()]
+            rows = [json.loads(x) for x in self.ledger(sub).read_text().splitlines()]
             self.assertEqual([(r["kind"], r["question"], r["text"]) for r in rows],
                              [("answer", "Which nights?", "only the night of the 15th, under 250 euros")])
 
@@ -273,7 +311,76 @@ class Milestone2(Base):
                       text)
 
 
-FOLDER_NAME = ".as-agreed"
+class LargeLedger(Base):
+    """Security finding 1: the confirm question is built inside the PreToolUse hook's 30 s, so a large ledger must not
+    slow it: coverage is linear, only the ledger's newest part is read, the lists are capped, and a confirm clears the
+    ledger it showed."""
+
+    def terminal(self, typed):
+        """A pseudo-terminal the person types `typed` into, its output drained (as tests/test_capture.py)."""
+        import threading
+        master, slave = os.openpty()
+        os.write(master, typed.encode("utf-8"))
+
+        def drain():
+            while True:
+                try:
+                    if not os.read(master, 4096):
+                        return
+                except OSError:
+                    return
+
+        threading.Thread(target=drain, daemon=True).start()
+        self.addCleanup(lambda: (os.close(slave), os.close(master)))
+        return os.ttyname(slave)
+
+    def fill(self, n=100):
+        said = ["at most 300 euros a night", "within 2 km of the venue", "14 to 16 May", "no more than 5 rooms",
+                "until 2027-05-01", "only in Lisbon", "every guest", "at least 3 stars"]
+        rec = {"order": "Book rooms. " + "; ".join(said), "commitments": [
+            term(f"c{i}", s, {f"limit.v{i}": s}, {f"v{i}": {"max": i + 1}}) for i, s in enumerate(said)]}
+        self.write_record(rec)
+        for k in range(n):
+            lines, i = [], 0
+            while sum(len(x) + 1 for x in lines) < 19900:
+                lines.append(f"Item {k}-{i}: price {i * 7 % 500}, qty {i % 9}, date 2026-{i % 12 + 1:02d}-"
+                             f"{i % 28 + 1:02d}, at most 300 euros a night")
+                i += 1
+            approved.keep_prompt(prompt_event("\n".join(lines)[:20000]), str(self.dir))
+        return rec
+
+    def test_a_2mb_ledger_builds_the_confirm_within_3_seconds(self):
+        self.fill()
+        t = time.monotonic()
+        code, text = capture.confirm_text(str(self.folder))
+        took = time.monotonic() - t
+        self.assertEqual(code, 0)
+        self.assertLess(took, 3.0, f"{took:.1f} s")
+        self.assertLess(len(text), 20000)
+
+    def test_the_lists_are_capped_with_a_count(self):
+        self.fill(2)
+        code, text = capture.confirm_text(str(self.folder))
+        top = [x for x in text.splitlines() if x.endswith("approved, not in the record")]
+        self.assertEqual(len(top), approved.SHOWN_ITEMS)
+        self.assertRegex(text, r"and \d+ more not in the record")
+
+    def test_a_confirm_clears_the_ledger_it_showed(self):
+        approved.keep_prompt(prompt_event(EN_ORDER), str(self.dir))
+        shutil.copytree(str(ROOT / "examples" / "plugin-hold" / ".as-agreed"), str(self.folder))
+        rec = json.loads((self.folder / "record.json").read_text())
+        for k in ("confirmed_by", "confirmed_at", "confirmed_sha256", "binding_sha256"):
+            rec.pop(k, None)
+        (self.folder / "record.json").write_text(json.dumps(rec))
+        capture.write_confirm(str(self.folder), "the demo")  # the demo's confirm is not the person's: kept
+        self.assertEqual(len(approved.load(str(self.dir))), 1)
+        (self.folder / "record.json").write_text(json.dumps(rec))
+        code, text = capture.confirm(str(self.folder), tty=self.terminal("the person\n"))
+        self.assertEqual(code, 0, text)
+        self.assertEqual(approved.load(str(self.dir)), [])
+        approved.keep_prompt(prompt_event("Also: never a room below the third floor."), str(self.dir))
+        self.assertEqual([e["text"] for e in approved.load(str(self.dir))],
+                         ["Also: never a room below the third floor."])
 
 
 @unittest.skipIf(SH is None, "no sh")

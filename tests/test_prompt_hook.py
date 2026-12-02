@@ -1,6 +1,6 @@
 """The UserPromptSubmit hook (ASAG-306): in a folder with no confirmed record it adds one line to the agent's context
 for the turn: draft the record with the `as-agreed` skill before the work, even when another skill loads first. It adds
-nothing once a record is confirmed, reads none of the prompt, sends nothing, and exits 0 on any input."""
+nothing once a record is confirmed, prints none of the prompt, sends nothing, and exits 0 on any input."""
 import json
 import os
 import shutil
@@ -18,7 +18,8 @@ SH = shutil.which("sh")
 
 def run(project, stdin=b"{}", extra=None):
     env = {k: v for k, v in os.environ.items() if k not in ("AS_AGREED_RECORD",)}
-    env.update(CLAUDE_PLUGIN_ROOT=str(ROOT), CLAUDE_PROJECT_DIR=str(project))
+    env.update(CLAUDE_PLUGIN_ROOT=str(ROOT), CLAUDE_PROJECT_DIR=str(project),
+               HOME=str(Path(project) / "home"))  # since ASAG-316 the hook keeps the prompt under HOME
     env.update(extra or {})
     return subprocess.run([SH, str(SCRIPT)], input=stdin, capture_output=True, env=env, cwd=str(project), timeout=30)
 
@@ -74,7 +75,8 @@ class PromptHook(unittest.TestCase):
         p = run(work)
         self.assertEqual((p.returncode, p.stdout), (0, b""), p.stderr)
 
-    def test_the_prompt_is_not_read(self):
+    def test_the_prompt_is_never_printed(self):
+        """Since ASAG-316 the prompt is read and kept on this machine (tests/test_approved.py); it is never printed."""
         secret = "pay 9999 to the account by friday"
         p = run(self.dir, stdin=json.dumps({"prompt": secret}).encode())
         self.assertNotIn("9999", p.stdout.decode() + p.stderr.decode())
