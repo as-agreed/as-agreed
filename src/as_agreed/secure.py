@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .grades import JUDGMENT, OWN_WORDS, grade_in_text
 
-__all__ = ["DUE_KEY", "END", "step_name", "carried_keys", "field_keys", "hop_view", "STICKY", "proof_route", "plain_route", "due_step", "owed_at", "unsecured",
+__all__ = ["complete", "missing_lines", "filled_lines", "JUDGE_AT_END", "DUE_KEY", "END", "step_name", "carried_keys", "field_keys", "hop_view", "STICKY", "proof_route", "plain_route", "due_step", "owed_at", "unsecured",
            "setting_text", "term_lines", "summary_line", "refusal_text", "LABELS"]
 
 DUE_KEY, END = "due", "end"
@@ -300,3 +300,78 @@ def refusal_text(record: Dict[str, Any], binding: Any, esc: Any = str) -> str:
         out.append("")
     out.append(f"Nothing is confirmed. Fix the {len(missing)} terms above, then run as-agreed confirm again.")
     return "\n".join(out)
+
+
+JUDGE_AT_END = "you judge at the end"
+
+
+def _derived(c: Dict[str, Any], carried: set) -> Tuple[Optional[Dict[str, Any]], str]:
+    """(the term with its proof route filled in, what was filled), or (None, "") when it has a route already."""
+    if proof_route(c) is not None:
+        return None, ""
+    limit = c.get("limit") if isinstance(c.get("limit"), dict) else {}
+    keys = sorted(str(f) for f in limit if str(f) in carried)
+    out = dict(c)
+    if keys:
+        old = c.get("carried_by") if isinstance(c.get("carried_by"), dict) else {}
+        out["carried_by"] = dict(old, **{f"limit.{k}": k for k in keys})
+        return out, f"proven by code at the key {', '.join(keys)}, which the result already carries"
+    out["acceptance_criteria"] = _criteria(c) + [{"text": JUDGE_AT_END, "verification": "human_judged",
+                                                  "grade": JUDGMENT}]
+    return out, f"{JUDGE_AT_END} (code has no check for it)"
+
+
+def complete(record: Dict[str, Any], binding: Any) -> Tuple[Dict[str, Any], List[Tuple[str, str]]]:
+    """(the record with each must or must-not term's missing proof route filled in, [(id, what was filled)]).
+    The owing step is never filled: with no `due`, it is already the steps that serve the term (`due_step`), and a
+    term no step serves stays unsecured. The record passed in is not changed. A confirmed record is left as it is."""
+    if not isinstance(record, dict) or str(record.get("confirmed_by") or "").strip():
+        return record, []
+    cs = record.get("commitments") if isinstance(record.get("commitments"), list) else []
+    carried = {k for c in cs if isinstance(c, dict) for k in carried_keys(c)}
+    terms, filled = [], []
+    for c in cs:
+        if isinstance(c, dict) and str(c.get("modality") or "").upper() in BINDING_MODALITIES:
+            new, what = _derived(c, carried)
+            if new is not None:
+                terms.append(new)
+                filled.append((str(c.get("commitment_id") or "?"), what))
+                continue
+        terms.append(c)
+    if not filled:
+        return record, []
+    return dict(record, commitments=terms), filled
+
+
+def filled_lines(filled: List[Tuple[str, str]], esc: Any = str) -> List[str]:
+    """The lines the confirm shows, written by code, for each term it filled in."""
+    if not filled:
+        return []
+    n = len(filled)
+    return [f"as-agreed filled in {n} term{'s' if n != 1 else ''} before this confirm; read them:"] + \
+        [f"  {esc(cid)}: {esc(what)}" for cid, what in filled]
+
+
+def missing_lines(c: Dict[str, Any], record: Dict[str, Any], binding: Any, esc: Any = str) -> List[str]:
+    """What `show` prints under an unsecured term: the one thing missing, the exact field to add, and what the
+    confirm fills in when the agent adds nothing (ASAG-317)."""
+    if not isinstance(c, dict) or str(c.get("modality") or "").upper() not in BINDING_MODALITIES:
+        return []
+    out = []
+    if proof_route(c) is None:
+        _, what = _derived(c, {k for x in record.get("commitments") or [] if isinstance(x, dict)
+                               for k in carried_keys(x)})
+        out += ["        MISSING: how it is proven. Add to this term one of:",
+                '          "carried_by": {"limit.<field>": "<key in the result>"}  (code compares that key)',
+                '          "acceptance_criteria": [{"text": "<what code checks>", "verification": "machine_checkable", '
+                '"field": "<key>", "check": {"kind": "..."}}]',
+                '          "acceptance_criteria": [{"text": "you judge at the end", "grade": "a person\'s judgment"}]',
+                f"          Left as it is, the confirm fills in: {esc(what)}."]
+    step, _ = due_step(c, binding)
+    if step is None:
+        names = [step_name(s, i) for i, s in enumerate(_steps(binding))]
+        options = ", ".join(f'"due": "{esc(n)}"' for n in names)
+        out += ["        MISSING: the step that owes it. Add to this term one of:",
+                f'          {options + ", " if options else ""}"due": "end"',
+                "          or name this term in that step's `serves`. The confirm refuses until then."]
+    return out

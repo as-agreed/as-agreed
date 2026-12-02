@@ -592,6 +592,7 @@ def _ask_route(event: Dict[str, Any], folder: str, where: str, rec: Any, conf: A
         binding = conf if conf is not None else _load(folder, "binding.json")
     except (OSError, ValueError):
         return "refused", [terminal], []
+    rec, _ = secure.complete(rec, binding)  # the dialog shows what code fills in (ASAG-317)
     if secure.unsecured(rec, binding):
         return "refused", [secure.refusal_text(rec, binding)], []
     return None

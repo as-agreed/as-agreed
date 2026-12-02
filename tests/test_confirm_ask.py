@@ -104,7 +104,7 @@ class ConfirmInClaudeCode(unittest.TestCase):
               "tool_input": {"command": "as-agreed show"}}
         self.assertIsNone(self.call(ev))  # no call id: no ask, no refusal
         rec = self.rec()
-        rec["commitments"][0].pop("carried_by")
+        rec["commitments"][0]["due"] = "no-such-step"  # no owing step; a missing proof route is filled (ASAG-317)
         Path(self.record).write_text(json.dumps(rec, indent=1))
         self.assertIsNone(self.call(dict(ev, tool_use_id="toolu_S2")))  # unsecured: show tells what is missing
 
@@ -156,7 +156,7 @@ class ConfirmInClaudeCode(unittest.TestCase):
 
     def test_an_unsecured_record_is_refused_with_what_it_lacks(self):
         rec = self.rec()
-        rec["commitments"][0].pop("carried_by")
+        rec["commitments"][0]["due"] = "no-such-step"  # no owing step; a missing proof route is filled (ASAG-317)
         Path(self.record).write_text(json.dumps(rec, indent=1))
         decision, why = self.decision(self.call(event("faithful", tool_use_id="toolu_U1")))
         self.assertEqual(decision, "deny")

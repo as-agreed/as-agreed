@@ -485,6 +485,8 @@ def show_lines(rec: Dict[str, Any], where: str = "record.json", binding: Any = _
         said, _ = _said(c)
         lines += ["", f"{_safe(unit)}  {_safe(c.get('modality') or '')}"]
         lines += secure.term_lines(c, None if binding is _UNSET else binding, esc=_safe)
+        if binding is not _UNSET:
+            lines += secure.missing_lines(c, rec, binding, esc=_safe)  # ASAG-317: the exact field to add
         for key in ("commitment_id", "said"):
             lines += [f"    {mark_line(m)}" for m in by_term.get((unit, key), [])]
         for path, value in terms(c):
@@ -529,6 +531,7 @@ def confirm_text(folder: str) -> Tuple[int, str]:
     if not isinstance(rec, dict):
         return 2, "show: record.json is not a JSON object"
     binding = _read_binding(f)
+    rec, filled = secure.complete(rec, binding)  # the dialog shows each filled term; Allow writes it (ASAG-317)
     name = os.path.basename(f) if os.path.basename(f) != ".as-agreed" else os.path.basename(os.path.dirname(f))
     cs = [c for c in rec.get("commitments") or [] if isinstance(c, dict)]
     from .approved import texts, project_dir
@@ -541,6 +544,8 @@ def confirm_text(folder: str) -> Tuple[int, str]:
     top, quoted = approved_lines(rec, _safe, project_dir())
     if top:
         lines += top + [""]
+    if filled:  # after what was approved and not recorded, which stays first (ASAG-316)
+        lines += secure.filled_lines(filled, esc=_safe) + [""]
     b = None if binding is None else binding
     for i, c in enumerate(cs, 1):
         values = [f"{_safe(p)} {_safe(_value_text(p, v))}" for p, v in terms(c)
@@ -671,6 +676,7 @@ def write_confirm(folder: str, name: str, expect: Optional[Tuple[bytes, bytes]] 
     rec, binding = json.loads(raw[0].decode("utf-8")), json.loads(raw[1].decode("utf-8"))
     if not isinstance(rec, dict):
         raise ValueError("record.json is not a JSON object")
+    rec, _ = secure.complete(rec, binding)  # what the confirm showed, filled terms included (ASAG-317)
     refused = _refusal(rec, binding)
     if refused:
         raise ValueError(refused)
@@ -714,6 +720,7 @@ def confirm(folder: Optional[str] = None, tty: str = TTY) -> Tuple[int, str]:
     if not isinstance(rec, dict):
         return 2, "confirm: record.json is not a JSON object; nothing was written"
     binding_now = json.loads(raw[1].decode("utf-8"))
+    rec, filled = secure.complete(rec, binding_now)  # shown below, and written as shown (ASAG-317)
     refused = _refusal(rec, binding_now)  # before the terminal opens: unsecured (D-395) or confirmed once (ASAG-284)
     if refused:
         return 2, refused
@@ -729,7 +736,7 @@ def confirm(folder: Optional[str] = None, tty: str = TTY) -> Tuple[int, str]:
         lines = show_lines(rec, os.path.relpath(os.path.join(f, "record.json")), binding, kept)
         found = marks(rec, binding, kept)
         # the last lines before the prompt are counted and written by this code, never record text
-        summary = ["", f"as-agreed counted {len(found)} mark{'s' if len(found) != 1 else ''} in this record and its "
+        summary = [""] + secure.filled_lines(filled, esc=_safe) + ["", f"as-agreed counted {len(found)} mark{'s' if len(found) != 1 else ''} in this record and its "
                        f"binding{':' if found else '.'}"] + [f"  {mark_line(m, named=True)}" for m in found]
         prompt = "\nType your name to confirm this record and its binding, or press Enter to stop: "
         os.write(fd, ("\n".join(lines + summary) + "\n" + prompt).encode("utf-8"))

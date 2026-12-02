@@ -11,6 +11,8 @@
 - The skill and the prompt line ask the agent for one term for each approved item that must hold, with your words in `said`, and to tell you "not checkable by code, you judge at the end" for an item that cannot be a value.
 - A term that quotes your clicked or typed answer is no longer marked "these words are not in the order". Words found in a prompt or an answer you gave count as yours. Words found in neither keep the mark.
 - A question card you dismiss with typed words keeps those words as your answer. The confirm lists them like any other answer.
+- A drafted record reaches the confirm. A must term with no proof route no longer stops it. When the term's limit is on a key the result already carries for another term, code compares that key. Otherwise the term becomes yours to judge at the end. The confirm lists each term it filled in, above your name, and writes exactly what it showed you. A must term that no step owes is still refused.
+- `as-agreed show` marks each must term that is not secured with MISSING, names the one thing missing, and gives the exact field to add. The skill and the prompt line tell the agent to complete each one, and only then ask for the confirm.
 
 Known limits:
 
