@@ -2,8 +2,8 @@
 
 ## Next version (not released)
 
-- The band shows from the first screen. In a folder without a record, it reads "As-Agreed · Watch · no record in this folder yet". It names the next step: say your task with its limit or date.
-- A click on the mode in that folder changes nothing and says why. With a record, the band is as in 0.3.2.
+- In a folder without a record, Claude Code shows As-Agreed and its mode. It names the next step: give your task with its limit or date.
+- With a record, it shows the same as in 0.3.2.
 
 ## 0.3.2, 2026-12-02
 
