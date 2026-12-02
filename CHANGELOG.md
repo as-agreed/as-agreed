@@ -1,7 +1,8 @@
 # Changes
 
-## 0.3.2, 2026-12-03
+## 0.3.2.dev1, 2026-12-02 (local build, not a release)
 
+- The cascade fixes of steps 0 to 8 (ASAG-277 to ASAG-300), on top of 0.3.1.
 - You confirm the record inside Claude Code. While it is not confirmed, Claude Code asks you at the agent's first checked call. It also asks when the agent runs `as-agreed show`. The question shows what `as-agreed show` prints.
 - Allow confirms the record and its binding, and lets the call run. The hook writes `confirmed_by`, `confirmed_at` and the two hashes, as `as-agreed confirm` does. The name is your account name, with "(Allow in Claude Code)".
 - Deny writes nothing. The record stays unconfirmed, and the call does not run. The next checked call asks again.
