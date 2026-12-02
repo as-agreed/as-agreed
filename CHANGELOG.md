@@ -1,11 +1,19 @@
 # Changes
 
-## Not released
+## 0.3.4, 2026-12-03
 
-- You confirm once. When the agent starts several calls at once before the confirm, for example five subagents, Claude Code asks you at the first one. The others stop and wait for your answer; the agent repeats them after. `as-agreed show` always asks.
-- The confirm question is shorter. It names the folder, then gives each term in one line: its value, the step that owes it, and how it is proven. Then the marks, in plain words. The order comes last, cut short; `as-agreed show` prints it whole.
+- You confirm once. The agent may start several calls at once before your confirm, for example five subagents. Claude Code then asks you at the first call. The other calls stop and wait for your answer. The agent repeats them after it. When the agent runs `as-agreed show`, it asks you too.
+- The confirm question is short. It names the folder. Then it gives each term in one line: its value, the step that owes it, and how it is proven. Then come the marks, in plain words. The order comes last, cut short. `as-agreed show` prints it whole.
 - Board opens before the first checked call. The page says that no term was checked yet.
-- Words in another language than the record's values are not marked as different. The code still compares their digits and dates written as 2026-12-10. `as-agreed show` names each term it did not compare, so you read it yourself.
+- Words in another language than the record's values are not marked as different. The code still compares their digits, and dates written as 2026-12-10. `as-agreed show` names each term it did not compare. You read those yourself.
+
+Known limits:
+
+- A term due at the end is checked at the end. To have it checked at a step, name the step that owes it.
+- A step may not hand over the proof of a criterion. Then the criterion reads short. In Ask me or Proactive, a step that takes effect then asks you.
+- One question for several calls works when they reach the hook within 30 seconds of each other. A later call asks you again.
+- Board before the first checked call was tested without the live app.
+- On the confirm question, Claude Code may offer "Yes, and don't ask again" for a tool. We have not checked yet if that choice skips a later question for this tool. Until then, pick "Yes".
 
 ## 0.3.3, 2026-12-02
 
