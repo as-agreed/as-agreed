@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased (next patch)
+## 0.2.4, 2026-12-02
 
 - `docs/WORDLIST.md` no longer bans "cascade": it names the programme and its research question. "cascading failure" stays banned, and a cascade is stated as a finding only after a registered test shows it.
 - `as-agreed conformance --help` no longer says the adapters are still to come. `langgraph` runs where langgraph is installed. The Temporal adapter ships too, and its suite runs from `tests/test_adapter_temporal.py`.
