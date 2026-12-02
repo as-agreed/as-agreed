@@ -3,9 +3,9 @@
 ## 0.3.2, 2026-12-02
 
 - You confirm the terms with one Allow click in Claude Code. While the record is not confirmed, Claude Code asks you at the agent's first checked call. It also asks when the agent runs `as-agreed show`. The question shows what `as-agreed show` prints.
-- Allow writes the confirm after that same call ran, and only if the record and the binding are still what you were shown. Deny writes nothing, and the call does not run.
+- Allow writes the confirm after that same call ran. The record and the binding must still be what you were shown. Deny writes nothing, and the call does not run.
 - `as-agreed confirm` in your own terminal works as before. The agent still cannot confirm.
-- Confirm refuses a record with a MUST or MUST_NOT term that has no proof route or no step that owes it. It names what each term lacks. A confirmed record that has not changed keeps its first confirm.
+- Confirm refuses a MUST or MUST_NOT term with no proof route or no due step. It names what each term lacks. Confirm run again on the same record keeps the first confirm.
 - The hook reads the text a checked step leaves. A line that states another value for a term is shown on that step's receipt.
 - The hook grades the proof that a step hands over. The grade is shown on the receipt.
 - Watch is the default mode, and it stops nothing. The Statement uses the mode of the record.
