@@ -162,16 +162,16 @@ test('a file that is not the band shows no band', async ($, on) => {
 })
 
 // 0.3.1, ASAG-271 Done when 4: the band shows the mode in text; a click and `/as-agreed <mode>` change it.
-test('a project with a record shows its mode before any checked step, Proactive by default', async ($, on) => {
+test('a project with a record shows its mode before any checked step, Watch by default (D-402)', async ($, on) => {
   engine(on, { ...BINDING })
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
 
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect((await ui.find({ type: 'Button', key: 'mode' }))?.text).toBe('Proactive · fixes breaks')
+  expect((await ui.find({ type: 'Button', key: 'mode' }))?.text).toBe('Watch · nothing stopped')
   await ui.unmount()
 })
 
-test('a click on the mode cycles Proactive, Ask me, Watch, and the band shows each at once', async ($, on) => {
+test('a click on the mode cycles from Watch to Proactive, Ask me, Watch, and the band shows each at once', async ($, on) => {
   const { ran } = engine(on, { ...BINDING })
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
   const seen: (string | undefined)[] = []
@@ -183,7 +183,7 @@ test('a click on the mode cycles Proactive, Ask me, Watch, and the band shows ea
     seen.push((await after.find({ type: 'Button', key: 'mode' }))?.text)
     await after.unmount()
   }
-  expect(seen).toEqual(['Ask me · you decide each break', 'Watch · nothing stopped', 'Proactive · fixes breaks'])
+  expect(seen).toEqual(['Proactive · fixes breaks', 'Ask me · you decide each break', 'Watch · nothing stopped'])
   expect(ran[0]).toEqual({
     argv: ['python3', '-m', 'as_agreed', 'mode', '--next', '--project', ROOT],
     cwd: `${PLUGIN}/src`,

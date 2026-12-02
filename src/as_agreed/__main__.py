@@ -106,7 +106,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                                         "two hashes")
     co.add_argument("folder", nargs="?", default=None, help="as for show")
     md = sub.add_parser("mode", help="the hook's mode for the record found from here: no word prints it and the three "
-                                     "choices; proactive (the default), ask or watch sets it (see as_agreed/mode.py)")
+                                     "choices; proactive, ask or watch (the default) sets it (see as_agreed/mode.py)")
     md.add_argument("word", nargs="?", default=None, help="proactive, ask or watch")
     md.add_argument("--next", action="store_true", help="the band's click: the next mode, proactive, ask, watch")
     md.add_argument("--project", default=None, help="the folder to find the record from; default: here")

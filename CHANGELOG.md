@@ -1,7 +1,17 @@
 # Changes
 
-## 0.3.2, 2026-12-02
+## 0.3.1, 2026-12-02
 
+- You choose what the hook does when a call breaks a term. There are three modes, one per record. What counts as a break is the same as in 0.3.0.
+- Watch is the default. A new record stops nothing: the band counts each break, and the Board shows the flow.
+- Proactive: the hook stops the call, gives the reason and asks the agent to redo the step. After 2 stopped tries of the same step, Claude Code asks you.
+- Ask me: Claude Code asks you at each break. Allow lets the change through. Deny keeps the term.
+- In Watch the hook stops nothing, a payment or a push included. Each break is written to the run's ledger and counted on the band.
+- A term's own `setting` in `record.json` (hold, ask or record) wins over the mode for that term. Confirm writes no setting. `as-agreed show` says that the mode decides for a term without one.
+- Type `/as-agreed watch`, `/as-agreed ask` or `/as-agreed proactive` in Claude Code to switch. `/as-agreed` alone shows the mode and the three choices. A click on the mode in the band moves to the next mode. In a terminal, `as-agreed mode` does the same.
+- The band shows the mode in words. In Proactive it shows `redone N` once the agent was sent back. In Watch, the label for a change that went through names the call where it first came.
+- Only you change the mode. The hook stops an agent's call that writes `mode.json` or runs the switch. A command that the agent builds while it runs is not seen, as for `as-agreed confirm`.
+- The mode is kept in `.as-agreed/mode.json`, beside the record. With no such file, the mode is Watch. The examples have the file set to Proactive, so you see a stop.
 - Some terms are due at the end, or owed by no step. Code now compares their value, as at a named step. Each needs a key that carries its value.
 - A step whose delivery holds some of those keys owes the term. Code compares the value at those keys only. A key that is not in that delivery is not read there.
 - The last step of the binding owes each such term that no step has delivered yet. So a lost MUST term is a break at the last step, before it takes effect. The mode says what the break does.
@@ -10,20 +20,9 @@
 - `carried_by` can be a list of `field` and `key` pairs. It now counts as a proof route, as the mapping does.
 - A delivery key with a dot in it, such as a file name, no longer stops the hook. The dot is shown as a one-dot leader, and the call is checked.
 - The capture example's booking now carries the deposit date, which is due at the end.
+- 0.3.0 was not published on its own. It ships inside 0.3.1.
 
-## 0.3.1, 2026-12-02
-
-- You choose what the hook does when a call breaks a term. There are three modes, one per record. What counts as a break is the same as in 0.3.0.
-- Proactive is the default. The hook stops the call, gives the reason and asks the agent to redo the step. After 2 stopped tries of the same step, Claude Code asks you.
-- Ask me: Claude Code asks you at each break. Allow lets the change through. Deny keeps the term.
-- Watch: the hook stops nothing, a payment or a push included. Each break is written to the run's ledger and counted on the band.
-- A term's own `setting` in `record.json` (hold, ask or record) wins over the mode for that term.
-- Type `/as-agreed watch`, `/as-agreed ask` or `/as-agreed proactive` in Claude Code to switch. `/as-agreed` alone shows the mode and the three choices. A click on the mode in the band moves to the next mode. In a terminal, `as-agreed mode` does the same.
-- The band shows the mode in words. In Proactive it shows `redone N` once the agent was sent back. In Watch, the label for a change that went through names the call where it first came.
-- Only you change the mode. The hook stops an agent's call that writes `mode.json` or runs the switch. A command that the agent builds while it runs is not seen, as for `as-agreed confirm`.
-- The mode is kept in `.as-agreed/mode.json`, beside the record. With no such file, the mode is Proactive.
-
-## 0.3.0, 2026-12-02
+## 0.3.0, 2026-12-02 (ships inside 0.3.1)
 
 - Each term is secured before the work starts. A term of `record.json` may carry `due`: the name of the binding step that owes it, or `end`. A step of `binding.json` may carry `name`; a step with no name is `step 1`, `step 2` and so on.
 - `as-agreed show` gives three lines under each term. They say how it is proven, which step owes it, and what happens if it is lost. A term is proven in one of three ways. Code runs a check, or code compares the value at its key. Or an agreed judge gives a grade: a person, or the agent's own words. The last line says if all terms are secured.

@@ -236,9 +236,7 @@ def setting_text(c: Dict[str, Any]) -> str:
     s = c.get("setting")
     if isinstance(s, str) and s in SETTING_WORDS:
         return SETTING_WORDS[s]
-    if str(c.get("modality") or "").upper() in BINDING_MODALITIES:
-        return f"{SETTING_WORDS['hold']} (the default for a {_modality(c).lower()} term)"
-    return f"{SETTING_WORDS['record']} (the default)"
+    return "the mode decides (Watch by default: write it down and go on)"
 
 
 def _modality(c: Dict[str, Any]) -> str:

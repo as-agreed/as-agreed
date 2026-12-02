@@ -25,7 +25,7 @@ import as_agreed  # noqa: E402
 from as_agreed import example  # noqa: E402
 
 PACKAGE = Path(as_agreed.__file__).resolve().parent
-FILES = [".as-agreed/binding.json", ".as-agreed/record.json", "events/breaks.json", "events/faithful.json"]
+FILES = [".as-agreed/binding.json", ".as-agreed/mode.json", ".as-agreed/record.json", "events/breaks.json", "events/faithful.json"]
 # name -> (the term and field the breaking call is held on, with its class; the binding terms the faithful call keeps)
 TASKS = {
     "invoice": ("prepare-invoice deadline DROPPED", 2),

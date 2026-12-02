@@ -1,15 +1,16 @@
 """The mode switch (0.3.1, ASAG-271): one mode per record, chosen by the person, read by the hook.
 
 What the hook does once code has found a break (a binding term changed or lost); what counts as a break is unchanged:
-    proactive  the default: deny the call with the reason and ask the agent to redo the step; after 2 denied tries of
+    proactive  deny the call with the reason and ask the agent to redo the step; after 2 denied tries of
                the same step, Claude Code's `ask`, so the person decides
     ask        Claude Code's `ask` on every break: the person keeps the term or accepts the change
-    watch      allow the call; the break is written to the run's ledger and counted on the band. Nothing is stopped,
+    watch      the default (D-402): allow the call; the break is written to the run's ledger and counted on the band. Nothing is stopped,
                a payment or a push included
 A term's own `setting` in the record (hold, ask, record; `setting.py`) overrides the mode for that term.
 
 The mode is `mode.json` beside `record.json`: `{"mode": "<word>"}`. No file, or one that cannot be read or names no
-known mode: Proactive. Only the person changes it, with `/as-agreed <mode>` or a click on the band in Claude Code (both
+known mode: Watch (D-402; the examples carry `mode.json` set to Proactive, so they show a stop). Only the person
+changes it, with `/as-agreed <mode>` or a click on the band in Claude Code (both
 run `as-agreed mode`, `hooks/band/register.tsx`), or by running `as-agreed mode <word>` in their own terminal. The
 hook refuses an agent's file tool aimed at `mode.json` and a shell call whose text runs the switch or names the file
 (`agent_switches`); as for confirm, a command built at run time is not seen.
@@ -25,7 +26,7 @@ from typing import Any, Dict, Optional, Tuple
 __all__ = ["MODES", "DEFAULT", "CAP", "FILE", "LABELS", "NAMES", "read", "write", "next_of", "agent_switches", "cli"]
 
 MODES = ("proactive", "ask", "watch")  # the band's click cycles in this order
-DEFAULT = "proactive"
+DEFAULT = "watch"
 CAP = 2  # Proactive's denied tries of one step before the person is asked
 FILE = "mode.json"
 NAMES = {"proactive": "Proactive", "ask": "Ask me", "watch": "Watch"}
@@ -38,7 +39,7 @@ WATCH_ON = ("as-agreed: Watch is on. Nothing will be stopped, a payment or a pus
 
 
 def read(folder: str) -> str:
-    """The record's mode; Proactive when none is set or the file cannot be read."""
+    """The record's mode; Watch when none is set or the file cannot be read (D-402)."""
     try:
         with open(os.path.join(folder, FILE), encoding="utf-8") as f:
             data = json.load(f)

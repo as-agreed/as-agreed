@@ -75,12 +75,12 @@ class SecureAndConfirm(Base):
         self.assertEqual(code, 0)
         for line in ("        Proven by:  code compares the value the step delivers with the agreed one\n"
                      "        Owed by:    the step draft\n"
-                     "        If lost:    stop before the act (the default for a must term)",
+                     "        If lost:    the mode decides (Watch by default: write it down and go on)",
                      "        Proven by:  code checks that report.md exists\n"
                      "        Owed by:    checked once, at the end (not at each hand-off)",
                      "        Proven by:  you decide, at the end; the page will ask you\n"
                      "        Owed by:    checked once, at the end (not at each hand-off)\n"
-                     "        If lost:    write it down and go on (the default)"):
+                     "        If lost:    the mode decides (Watch by default: write it down and go on)"):
             self.assertIn(line, text)
         self.assertIn("All 4 terms are secured: each one says how it is proven and which step owes it.", text)
 

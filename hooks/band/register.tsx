@@ -24,14 +24,14 @@ const MODES = {
 type Mode = keyof typeof MODES
 const ONLY_THE_PERSON = 'as-agreed: only the person changes the mode, with /as-agreed <mode> or the band.'
 
-// The record's mode (.as-agreed/mode.json); none, or one that cannot be read, is Proactive, as the hook reads it.
+// The record's mode (.as-agreed/mode.json); none, or one that cannot be read, is Watch, as the hook reads it (D-402).
 async function readMode($: EngineInterface): Promise<Mode> {
   const text = await $.fs.read(`${await $.session.root()}/.as-agreed/mode.json`).catch(() => '')
   try {
     const m: unknown = text === '' ? undefined : JSON.parse(text).mode
-    return typeof m === 'string' && m in MODES ? (m as Mode) : 'proactive'
+    return typeof m === 'string' && m in MODES ? (m as Mode) : 'watch'
   } catch {
-    return 'proactive'
+    return 'watch'
   }
 }
 
@@ -114,7 +114,7 @@ export const register: Register = on => {
     await $.command
       .register({
         name: 'as-agreed',
-        description: 'How strict As-Agreed is: proactive (default), ask or watch; no word shows the mode',
+        description: 'How strict As-Agreed is: proactive, ask or watch (default); no word shows the mode',
         argumentHint: '[proactive|ask|watch]',
       })
       .catch(() => undefined)
@@ -153,7 +153,7 @@ export const register: Register = on => {
     const { Box, Text, Button } = $.ui.resolve(e)
     const width = e.surface === 'terminal' ? e.props.bodyColumns : undefined
     const [kept, held, unchecked, through] = b.labels
-    const [modeLabel, redone] = b.labels_mode ?? [MODES.proactive]
+    const [modeLabel, redone] = b.labels_mode ?? [MODES.watch]
     const board = () => openBoard($).catch(() => $.ui.toast('as-agreed: could not open the Board page'))
     // a click on the mode moves it on: Proactive, Ask me, Watch, Proactive; the band shows the new mode at once
     const cycle = () =>

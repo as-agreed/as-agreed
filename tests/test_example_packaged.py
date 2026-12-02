@@ -28,7 +28,7 @@ from as_agreed.quantity import figures  # noqa: E402
 PACKAGE = Path(as_agreed.__file__).resolve().parent
 PACKAGED = PACKAGE / "examples" / "plugin-hold"
 AT_ROOT = ROOT / "examples" / "plugin-hold"
-FILES = [".as-agreed/binding.json", ".as-agreed/record.json", "events/dropped.json", "events/faithful.json",
+FILES = [".as-agreed/binding.json", ".as-agreed/mode.json", ".as-agreed/record.json", "events/dropped.json", "events/faithful.json",
          "events/widened.json"]
 FAITHFUL = "Kept as agreed: 1 of 1 binding terms, checked at delivery; 0 held; 0 unchecked"
 ROOT_USER = hasattr(os, "getuid") and os.getuid() == 0
@@ -118,7 +118,7 @@ class TheCopyCommand(unittest.TestCase):
         out = self.cli("example", "plugin-hold", "ex")
         ex = os.path.join(self.dir, "ex")
         self.assertIn("copied the plugin-hold example", out)
-        self.assertEqual(tree(ex), [".as-agreed"] + FILES[:2] + ["events"] + FILES[2:])
+        self.assertEqual(tree(ex), [".as-agreed"] + FILES[:3] + ["events"] + FILES[3:])
         for f in FILES:
             self.assertEqual(Path(ex, f).read_bytes(), (PACKAGED / f).read_bytes(), f)
         dropped = self.hook(ex, "dropped")["hookSpecificOutput"]

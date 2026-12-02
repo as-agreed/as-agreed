@@ -134,21 +134,27 @@ class EachMode(Example):
 
 
 class TheDefault(Example):
-    """Done when 2: a fresh record with no mode set runs as Proactive."""
+    """D-402 (ASAG-262): a fresh record with no mode set runs as Watch: nothing is stopped, the break is counted.
+    The examples carry `mode.json` set to Proactive, so they show a stop."""
 
-    def test_no_mode_set_runs_as_proactive(self):
-        self.assertFalse(os.path.exists(os.path.join(self.folder, mode.FILE)))
-        self.assertEqual(mode.read(self.folder), "proactive")
+    def test_no_mode_set_runs_as_watch(self):
+        os.remove(os.path.join(self.folder, mode.FILE))
+        self.assertEqual(mode.read(self.folder), "watch")
         answer = self.call("dropped")
-        self.assertEqual(self.decision(answer), "deny")
-        self.assertIn("as-agreed (Proactive)", self.reason(answer))
-        self.assertEqual(self.band()["mode"], "proactive")
+        self.assertEqual(self.decision(answer), "allow")
+        self.assertEqual(self.band()["mode"], "watch")
+        self.assertEqual([(r["mode"], r["action"]) for r in self.ledger() if r.get("kind") == "mode"],
+                         [("watch", "record")])
 
-    def test_a_mode_file_that_cannot_be_read_runs_as_proactive(self):
+    def test_a_mode_file_that_cannot_be_read_runs_as_watch(self):
         Path(self.folder, mode.FILE).write_text("{not json")
-        self.assertEqual(mode.read(self.folder), "proactive")
+        self.assertEqual(mode.read(self.folder), "watch")
         Path(self.folder, mode.FILE).write_text(json.dumps({"mode": "off"}))
+        self.assertEqual(mode.read(self.folder), "watch")
+
+    def test_the_example_is_set_to_proactive_so_it_shows_a_stop(self):
         self.assertEqual(mode.read(self.folder), "proactive")
+        self.assertEqual(self.decision(self.call("dropped")), "deny")
 
 
 class OnlyThePerson(Example):
