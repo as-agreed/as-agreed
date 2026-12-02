@@ -1,8 +1,9 @@
 # Changes
 
-## Next patch (not released)
+## Next version (not released)
 
-- The band shows from the first screen. In a folder with no record yet, it reads "As-Agreed · Watch · no record in this folder yet" and names the next step: say your task with its limit or date. A click on the mode says that there is no record yet. With a record, the band is as in 0.3.2.
+- The band shows from the first screen. In a folder without a record, it reads "As-Agreed · Watch · no record in this folder yet". It names the next step: say your task with its limit or date.
+- A click on the mode in that folder changes nothing and says why. With a record, the band is as in 0.3.2.
 
 ## 0.3.2, 2026-12-02
 

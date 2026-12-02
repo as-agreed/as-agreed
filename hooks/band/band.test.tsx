@@ -55,7 +55,7 @@ function engine(on: On, files: Record<string, string>, setup: Setup = {}) {
     ran.push({ argv: [...e.argv], cwd: e.init?.cwd })
     if (e.argv[3] === 'mode') {
       const file = `${setup.root ?? ROOT}/.as-agreed/mode.json`
-      const now = files[file] === undefined ? 'proactive' : JSON.parse(files[file]).mode
+      const now = files[file] === undefined ? 'watch' : JSON.parse(files[file]).mode // the library's start, D-402
       const word = e.argv[4] === '--next' ? CYCLE[(CYCLE.indexOf(now) + 1) % 3] : e.argv[4]
       if (word !== '--project') files[file] = JSON.stringify({ mode: word })
       const stdout = word === '--project' ? `as-agreed: mode is ${now}` : `as-agreed: mode is now ${word}`
