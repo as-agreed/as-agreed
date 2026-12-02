@@ -1,7 +1,7 @@
 {
   "name": "as-agreed",
   "version": "0.3.2",
-  "description": "Checks a declared step's tool call against the agreed record a person confirmed. In Watch, the default, it stops nothing and shows each changed or missing term; in Ask me it asks you, and in Proactive it stops the call. Code only, no model, no network connection.",
+  "description": "Checks a declared step's tool call against the agreed record a person confirmed. Watch, the default, stops nothing and shows each changed or missing term. Ask me asks you. Proactive stops the call. Code only, no model, no network connection.",
   "author": {
     "name": "BizBuilder, Inc.",
     "url": "https://github.com/as-agreed"
