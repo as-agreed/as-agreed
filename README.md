@@ -149,6 +149,16 @@ After the confirm, the hook stops every call while the record or the binding dif
 
 The hook runs before each tool call. It checks only the calls in `.as-agreed/binding.json`. It stops a call if a term changed, or if a must term is missing. It also stops a file tool that changes the record after the confirm. Each checked call writes one line to `hook.jsonl`, without the values of the call. That file is next to the record that the hook found. The hook uses `python3`, version 3.9 or higher. It uses the `src/` folder of the plugin, and it does not use the network.
 
+The hook has three modes. Watch is the default. It stops nothing, a payment or a push included, and counts each change on the band. Ask me asks you at each break. Proactive stops the call with its reason, and the agent redoes the step. After 2 tries, Claude Code asks you. A term with its own setting keeps it. Only you change the mode, not the agent. Click the mode on the band, or type one of these lines in Claude Code:
+
+```
+/as-agreed watch
+/as-agreed ask
+/as-agreed proactive
+```
+
+`/as-agreed` alone shows the current mode.
+
 Run the hook on the example, with no agent. The package has the example:
 
 ```
