@@ -16,7 +16,9 @@ A delivery is a mapping:
 Statuses: kept, carried_by_other, changed and lost (both held), unchecked (no key or no evidence: undeclared).
 A receipt may also carry `screened` lines (part 9a, `screen.py`): a typed value the hop's own text states that differs
 from the record. They are written into the receipt's body only when there are any, so a receipt without them keeps its
-id; they never hold alone.
+id; they never hold alone. It may carry `grades` (CORNERSTONE.md Mechanism line 3, ASAG-290): one entry per owed
+criterion, `grade.GradeLine.to_dict()`, the grade code found against the agreed grade; written the same way, only when
+there are any, and they never hold here.
 A judged criterion reads kept only when someone other than the agent that ran the hop and the obligor of record
 judged it, at a grade above the agent's own words (security review 1, finding 1).
 
@@ -51,6 +53,23 @@ RECORD_DROPS = ("parent",)  # a spine record's link to its design-ledger part; t
 WHOLE_TERM = "*"
 LINE_KEYS = ("commitment_id", "field", "owed", "value", "status", "reason", "evidence", "ran_by")
 SCREEN_KEYS = ("commitment_id", "field", "owed", "stated", "where", "reason")
+GRADE_KEYS = ("commitment_id", "field", "agreed", "found", "status", "reason", "measured")
+
+
+def delivery_of(outputs: Any) -> Dict[str, Any]:
+    """The one delivery rule (the statement and the live hook, ASAG-290): a mapping that holds `values` and whose keys
+    are all DELIVERY_KEYS is a delivery; any other mapping is all values; anything else delivers no value."""
+    if isinstance(outputs, dict) and "values" in outputs and all(k in DELIVERY_KEYS for k in outputs):
+        return outputs
+    if isinstance(outputs, dict):
+        return {"values": outputs}
+    return {"values": {}}
+
+
+def _grade_entry(d: Any) -> Dict[str, Any]:
+    if not isinstance(d, Mapping) or sorted(d) != sorted(GRADE_KEYS):
+        raise ValueError(f"a grade is a mapping of {', '.join(GRADE_KEYS)}")
+    return {k: d[k] for k in GRADE_KEYS}
 RECEIPT_ID = re.compile(r"[0-9a-f]{16}")
 OWN_WORDS = "the agent's own words"
 
@@ -179,6 +198,7 @@ class Receipt:
     fields: int
     from_record: int
     screened: Tuple[ScreenLine, ...] = ()
+    grades: Tuple[Dict[str, Any], ...] = ()
 
     @property
     def held(self) -> Tuple[TermLine, ...]:
@@ -199,6 +219,8 @@ class Receipt:
                "fields": self.fields, "from_record": self.from_record}
         if self.screened:  # only when there are any: a receipt without them keeps its 0.2.0 part 4 id
             out["screened"] = [x.to_dict() for x in self.screened]
+        if self.grades:  # the same: a receipt with no owed criterion keeps its id
+            out["grades"] = [dict(x) for x in self.grades]
         return out
 
     def to_dict(self) -> Dict[str, Any]:
@@ -207,13 +229,14 @@ class Receipt:
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> "Receipt":
         known = {"kind", "receipt_id", "hop", "record_ref", "at", "delivers", "obligors", "lines", "fields",
-                 "from_record", "screened"}
+                 "from_record", "screened", "grades"}
         unknown = sorted(str(k) for k in d if k not in known)
         if unknown:
             raise ValueError(f"receipt keys not known: {', '.join(unknown)}")
         r = _make(d["hop"], d.get("record_ref"), d["at"], tuple(d["delivers"]), dict(d["obligors"]),
                   tuple(TermLine.from_dict(x) for x in d["lines"]), int(d["fields"]), int(d["from_record"]),
-                  tuple(ScreenLine.from_dict(x) for x in d.get("screened") or ()))
+                  tuple(ScreenLine.from_dict(x) for x in d.get("screened") or ()),
+                  tuple(_grade_entry(x) for x in d.get("grades") or ()))
         if d.get("receipt_id") != r.receipt_id:  # a missing id is refused too (finding 5)
             raise ValueError("the receipt's id is missing or does not match its content")
         return r
@@ -251,17 +274,26 @@ class Receipt:
 
 def _make(hop: str, record_ref: Optional[str], at: str, delivers: Tuple[str, ...], obligors: Dict[str, str],
           lines: Tuple[TermLine, ...], fields: int, from_record: int,
-          screened: Tuple[ScreenLine, ...] = ()) -> Receipt:
-    r = Receipt("", hop, record_ref, at, delivers, obligors, lines, fields, from_record, screened)
+          screened: Tuple[ScreenLine, ...] = (), grades: Tuple[Dict[str, Any], ...] = ()) -> Receipt:
+    r = Receipt("", hop, record_ref, at, delivers, obligors, lines, fields, from_record, screened, grades)
     text = _json_text(r.body())
     return Receipt(hashlib.sha256(text.encode("utf-8")).hexdigest()[:16], hop, record_ref, at, delivers, obligors,
-                   lines, fields, from_record, screened)
+                   lines, fields, from_record, screened, grades)
 
 
 def with_screened(r: Receipt, screened: Iterable[ScreenLine]) -> Receipt:
     """The same receipt with its screened lines (part 9a), and the id of that content."""
     return _make(r.hop, r.record_ref, r.at, r.delivers, r.obligors, r.lines, r.fields, r.from_record,
-                 tuple(r.screened) + tuple(screened))
+                 tuple(r.screened) + tuple(screened), r.grades)
+
+
+def with_grades(r: Receipt, grades: Iterable[Mapping[str, Any]]) -> Receipt:
+    """The same receipt with its grade entries (ASAG-290), and the id of that content; with none, the same receipt."""
+    grades = tuple(_grade_entry(g) for g in grades)
+    if not grades:
+        return r
+    return _make(r.hop, r.record_ref, r.at, r.delivers, r.obligors, r.lines, r.fields, r.from_record, r.screened,
+                 tuple(r.grades) + grades)
 
 
 def load_terms(record: Any) -> List[Commitment]:

@@ -23,7 +23,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from .band import _AT, _own_dir, _own_file
 from .hold_local import HoldResult, held, hold_local
-from .receipt import DELIVERY_KEYS, load_terms
+from .receipt import delivery_of as _delivery, load_terms
 from .setting import ASK, HOLD, PASS, RECORD
 
 __all__ = ["counts", "render", "write", "run_folder", "STRUCTURED_VALUE_LINE"]
@@ -185,14 +185,6 @@ def write(path: str, results: Sequence[HoldResult], **kw: Any) -> str:
         raise ValueError(f"{path} names a folder, not a file")
     _in_folder(parent, None, name, render(results, **kw).encode("utf-8"))
     return path
-
-
-def _delivery(outputs: Any) -> Dict[str, Any]:
-    if isinstance(outputs, dict) and "values" in outputs and all(k in DELIVERY_KEYS for k in outputs):
-        return outputs
-    if isinstance(outputs, dict):
-        return {"values": outputs}
-    return {"values": {}}
 
 
 def run_folder(folder: str, *, irreversible: bool, out: Optional[str] = None,

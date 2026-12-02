@@ -44,6 +44,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from . import mode, secure
 from .capture import CONFIRM_FIELDS, engine_view, runs_confirm, stale
 from .locate import ENV, FOLDER, POINTER, Located, locate, parents
+from .receipt import delivery_of
 
 FILES = ("record.json", "binding.json")
 WRITE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
@@ -173,6 +174,8 @@ def _step(steps: List[Dict[str, Any]], tool: str, path: str) -> Tuple[int, Optio
 
 
 def _outputs(step: Dict[str, Any], tool_input: Dict[str, Any]) -> Dict[str, Any]:
+    """The step's delivery by the one rule the statement reads too (`receipt.delivery_of`, ASAG-290): `values`,
+    and the `evidence`, `delivers` and `ran_by` it hands, if any."""
     out = tool_input
     if step.get("json"):
         raw = tool_input.get(step["json"])
@@ -181,7 +184,10 @@ def _outputs(step: Dict[str, Any], tool_input: Dict[str, Any]) -> Dict[str, Any]
         out = json.loads(raw)
     if not isinstance(out, dict):
         raise ValueError(f"the step's output is a {type(out).__name__}, not a mapping of keys")
-    return _undotted(out)
+    delivery = delivery_of(_undotted(out))
+    if not isinstance(delivery["values"], dict):
+        raise ValueError(f"the delivery's values are a {type(delivery['values']).__name__}, not a mapping of keys")
+    return delivery
 
 
 ONE_DOT = "\u2024"  # a dot in a delivery key (a file name, a version) shown as a one-dot leader (ASAG-263)
@@ -307,7 +313,8 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
     # 0.3.0: the step owes the terms whose due step it is (or, with no `due`, its serves list); a term due at the end
     # with a carried key is compared by value where its key arrives, and at the last step when it never arrived
     # (secure.py; D-398, ASAG-262)
-    outputs = _outputs(step, tool_input)
+    delivery = _outputs(step, tool_input)
+    outputs = delivery["values"]  # the decision reads the values only, so a plain output reads as before (ASAG-290)
     steps = conf.get("steps") or []
     owed, rec = secure.hop_view(rec, step, index, outputs=outputs, last=index == len(steps) - 1, binding=conf,
                                 arrived=_arrived(root, event.get("session_id"), found, rec))
@@ -317,7 +324,8 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
     binding = dict(step.get("binding") or {}, serves=owed)
     link = f"{tool}#{call}@1"
     if info is not None:
-        info.update(step=secure.step_name(step, index), owed=owed, outputs=outputs, record=rec, tool=tool,
+        info.update(step=secure.step_name(step, index), owed=owed, outputs=outputs, delivery=delivery, record=rec,
+                    tool=tool,
                     tool_input=tool_input, path=path)
     verdicts = ab.check(outputs, agreed, delivered=binding.get("kind") == "takes_effect",
                         link=link, binding=binding)
@@ -547,9 +555,10 @@ def _write_receipt(root: str, session: Any, record: Optional[str], info: Dict[st
     from .screen import on_receipt
     rec = info["record"]
     engine = {"commitments": [engine_view(c) for c in rec.get("commitments") or []]}
-    receipt = read_hop(engine, {"values": info["outputs"]}, hop=info["step"], owed=info["owed"],
-                       record_ref="record.json")
+    receipt = read_hop(engine, info.get("delivery") or {"values": info["outputs"]}, hop=info["step"],
+                       owed=info["owed"], record_ref="record.json")
     receipt = on_receipt(receipt, _screened(root, engine, info))
+    receipt = _graded(root, engine, receipt)
     line = {"ts": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"), "call": call,
             "step": info["step"], "decision": decision, "verdict_ms": verdict_ms,
             "since_confirm_s": _since_confirm(rec), "receipt": receipt.to_dict()}
@@ -557,6 +566,18 @@ def _write_receipt(root: str, session: Any, record: Optional[str], info: Dict[st
         fd = _own_file(run, "receipts.jsonl", os.O_WRONLY | os.O_APPEND | os.O_CREAT)
         with os.fdopen(fd, "a", encoding="utf-8") as f:
             f.write(json.dumps(line, ensure_ascii=False, default=str) + "\n")
+
+
+def _graded(root: str, engine: Dict[str, Any], receipt: Any) -> Any:
+    """The receipt with one grade per owed criterion (CORNERSTONE.md Mechanism lines 1 and 3; ASAG-290). No follower
+    and no command: the hook reaches no system, so a pointer is read as a file under the root and reaches at most a
+    tool result. The decision is already given and never reads the grade. A grading that fails writes no grade."""
+    from .grade import check_grades
+    from .receipt import with_grades
+    try:
+        return with_grades(receipt, [g.to_dict() for g in check_grades(engine, receipt, root=root)])
+    except Exception:  # noqa: BLE001 (the receipt is written without the grades rather than not at all)
+        return receipt
 
 
 def _screened(root: str, engine: Dict[str, Any], info: Dict[str, Any]) -> tuple:
