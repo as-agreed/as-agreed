@@ -1,7 +1,10 @@
 # Changes
 
-## 0.3.2.dev1, 2026-12-02 (local build, not a release)
+## 0.3.2.dev2, 2026-12-02 (local build, not a release)
 
+- A hand-off to a subagent is checked when its prompt is plain words. The hook reads the `json` block at the end of the prompt. A prompt with no block runs, and its terms read not checked.
+- A step for the tool `Task` also binds the tool `Agent`, and the other way round. Claude Code now calls this tool `Agent`.
+- `as-agreed show` says "step 1", not "the step step 1".
 - The cascade fixes of steps 0 to 8 (ASAG-277 to ASAG-300), on top of 0.3.1.
 - You confirm the record inside Claude Code. While it is not confirmed, Claude Code asks you at the agent's first checked call. It also asks when the agent runs `as-agreed show`. The question shows what `as-agreed show` prints.
 - Allow confirms the record and its binding, and lets the call run. The hook writes `confirmed_by`, `confirmed_at` and the two hashes, as `as-agreed confirm` does. The name is your account name, with "(Allow in Claude Code)".

@@ -44,6 +44,15 @@ The hook checks a tool call only when the folder where Claude Code starts has `.
 - Set `kind` to `mentions` for a call that must have no commitment.
 - `serves` gives the commitments that this step must have. `author` is the person or agent who writes the step.
 
+When you give work to a subagent, bind that call too. Use the tool `Agent`, and read the JSON from `prompt`:
+
+```json
+{"tool": "Agent", "json": "prompt",
+ "binding": {"serves": ["pay-invoice"], "kind": "sets_terms", "author": "main-agent"}}
+```
+
+Write the prompt in plain words. End it with a `json` block that has the key of each term this step serves, for example `{"amount": 4200, "pay_by": "2026-12-15"}`. The hook checks the values in that block. A prompt with no block is not stopped. Then the receipt marks each term of the step as not checked.
+
 ## 3. Show the record to the person, then let the person confirm it
 
 Run `as-agreed show`. It prints each term with its value and the person's words, and each step of the binding. It marks five things:

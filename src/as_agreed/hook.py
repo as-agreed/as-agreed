@@ -171,11 +171,47 @@ def _load(folder: str, name: str) -> Any:
         return json.load(f)
 
 
+# Claude Code's tool that hands work to a subagent: named Task before, Agent now; a step names either (ASAG-301)
+HANDOFF_TOOLS = ("Task", "Agent")
+
+
+def _tool_matches(tool: str, pattern: str) -> bool:
+    if tool in HANDOFF_TOOLS and pattern in HANDOFF_TOOLS:
+        return True
+    return fnmatch.fnmatchcase(tool, pattern)
+
+
 def _step(steps: List[Dict[str, Any]], tool: str, path: str) -> Tuple[int, Optional[Dict[str, Any]]]:
     for i, s in enumerate(steps):
-        if fnmatch.fnmatchcase(tool, str(s.get("tool", ""))) and (not s.get("path") or fnmatch.fnmatchcase(path, str(s["path"]))):
+        if _tool_matches(tool, str(s.get("tool", ""))) and (not s.get("path") or fnmatch.fnmatchcase(path, str(s["path"]))):
             return i, s
     return -1, None
+
+
+class ProsePrompt(ValueError):
+    """A hand-off prompt in plain text that holds no JSON object to read (ASAG-301)."""
+
+
+def _embedded(text: str) -> Any:
+    """The JSON object a prose text holds: its first fenced ```json block, else the last object in the text that reads
+    as JSON. None when it holds none (ASAG-301)."""
+    import re
+    for block in re.findall(r"```json[ \t]*\n(.*?)```", text, re.S):
+        try:
+            return json.loads(block)
+        except ValueError:
+            pass
+    dec, found, i = json.JSONDecoder(), None, text.find("{")
+    while i != -1:
+        try:
+            value, end = dec.raw_decode(text, i)
+        except ValueError:
+            i = text.find("{", i + 1)
+            continue
+        if isinstance(value, dict):
+            found = value
+        i = text.find("{", end)
+    return found
 
 
 def _outputs(step: Dict[str, Any], tool_input: Dict[str, Any]) -> Dict[str, Any]:
@@ -186,7 +222,12 @@ def _outputs(step: Dict[str, Any], tool_input: Dict[str, Any]) -> Dict[str, Any]
         raw = tool_input.get(step["json"])
         if not isinstance(raw, str):
             raise ValueError(f"the tool input has no text field {step['json']!r} to read as JSON")
-        out = json.loads(raw)
+        try:
+            out = json.loads(raw)
+        except ValueError:
+            out = _embedded(raw)
+            if out is None:
+                raise ProsePrompt(f"the text of {step['json']!r} is prose and holds no JSON object with the carried keys")
     if not isinstance(out, dict):
         raise ValueError(f"the step's output is a {type(out).__name__}, not a mapping of keys")
     delivery = delivery_of(_undotted(out))
@@ -344,6 +385,9 @@ def _checked(event: Dict[str, Any], root: str, call: int, rows_out: Optional[Lis
             owed, view = secure.hop_view(rec, step, index)
             name = secure.step_name(step, index)
             info.update(step=name, owed=owed, record=view, receipt=_unreadable(view, name, owed, e))
+        if isinstance(e, ProsePrompt) and tool in HANDOFF_TOOLS:  # a prose hand-off runs, its terms unchecked
+            return "pass", [f"{secure.step_name(step, index)}: the prompt holds no JSON object with the carried keys, "
+                            f"so its owed terms are written unchecked; end the prompt with a ```json block of them"], []
         raise
     outputs = delivery["values"]  # the decision reads the values only, so a plain output reads as before (ASAG-290)
     steps = conf.get("steps") or []

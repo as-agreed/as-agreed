@@ -251,7 +251,7 @@ def owed_text(c: Dict[str, Any], binding: Any) -> str:
         return "checked once, at the end (not at each hand-off)"
     if step is None:
         return f"NONE: {why}"
-    return f"the step {step}"
+    return step if step.startswith("step ") else f"the step {step}"
 
 
 def term_lines(c: Dict[str, Any], binding: Any, esc: Any = str) -> List[str]:
