@@ -191,7 +191,9 @@ def run_folder(folder: str, *, irreversible: bool, out: Optional[str] = None,
                root: Optional[str] = None) -> Tuple[int, List[str]]:
     """`as-agreed statement <folder>`: exit 1 when the Hold stops the effect, 0 when it passes, and the lines to
     print. A record or a commit stage that cannot be read holds (exit 1, its page written). A folder without
-    `commitments.json` or a commit stage is a ValueError (a usage error, exit 2). Any exit but 0 stops the effect."""
+    `commitments.json` or a commit stage is a ValueError (a usage error, exit 2). Any exit but 0 stops the effect.
+    The mode is the folder's `mode.json` (`mode.read`; Watch when there is none)."""
+    from .mode import read as read_mode
     from .importers.stages import COMMITMENTS_FILE, PROSE, read_json, stage_files, stage_name, stage_outputs
     path = os.path.join(folder, COMMITMENTS_FILE)
     if not os.path.isfile(path):
@@ -214,7 +216,8 @@ def run_folder(folder: str, *, irreversible: bool, out: Optional[str] = None,
     except Exception as e:
         res = held(e, hop=hop, irreversible=irreversible, record_ref=ref, owed_terms=n)
     else:
-        res = hold_local(record, delivery, hop=hop, irreversible=irreversible, record_ref=ref, root=root, texts=texts)
+        res = hold_local(record, delivery, hop=hop, irreversible=irreversible, record_ref=ref, root=root, texts=texts,
+                         mode=read_mode(folder))
     data = render([res]).encode("utf-8")
     if out is None:
         _in_folder(folder, "as-agreed", "statement.html", data)

@@ -36,9 +36,9 @@ def term(modality="MUST", setting=None, grade="tool result", cid="regions"):
     return c
 
 
-def run(rec, delivery, irreversible=False):
+def run(rec, delivery, irreversible=False, mode="watch"):
     r = rc.read_hop(rec, delivery, hop="h1", at=AT, owed=[c["commitment_id"] for c in rec])
-    return r, decide(rec, r, check_grades(rec, r), irreversible=irreversible)
+    return r, decide(rec, r, check_grades(rec, r), irreversible=irreversible, mode=mode)
 
 
 class TheField(unittest.TestCase):
@@ -87,23 +87,24 @@ class NoSettingAsBefore(unittest.TestCase):
         self.assertEqual(c.fingerprint(), want)
 
     def test_the_shared_fixture_holds_as_the_receipt_does(self):
-        """tests/test_parent.py's case: owed 5, delivered 3, a held line on the receipt; the default holds it."""
+        """tests/test_parent.py's case: owed 5, delivered 3, a held line on the receipt; Proactive holds it (D-403)."""
         rec = [term()]
-        r, ds = run(rec, {"values": {"regions_done": 3}})
+        r, ds = run(rec, {"values": {"regions_done": 3}}, mode="proactive")
         self.assertEqual(len(r.held), 1)
         self.assertEqual(outcome(ds), HOLD)
 
 
 class Default(unittest.TestCase):
-    """D-263: a must or must-not term changed or missing holds; every other change is recorded."""
+    """D-263 as D-403 amends it: a must or must-not term changed or missing holds under Proactive (Watch records it,
+    tests/test_decide_mode.py); every other change is recorded."""
 
     def test_binding_changed_holds(self):
-        self.assertEqual(outcome(run([term("MUST")], {"values": {"regions_done": 3}})[1]), HOLD)
-        self.assertEqual(outcome(run([term("MUST_NOT")], {"values": {"regions_done": 3}})[1]), HOLD)
+        self.assertEqual(outcome(run([term("MUST")], {"values": {"regions_done": 3}}, mode="proactive")[1]), HOLD)
+        self.assertEqual(outcome(run([term("MUST_NOT")], {"values": {"regions_done": 3}}, mode="proactive")[1]), HOLD)
 
     def test_binding_missing_holds(self):
-        self.assertEqual(outcome(run([term()], {"values": {}})[1]), HOLD)
-        self.assertEqual(outcome(run([term()], {"delivers": []})[1]), HOLD)
+        self.assertEqual(outcome(run([term()], {"values": {}}, mode="proactive")[1]), HOLD)
+        self.assertEqual(outcome(run([term()], {"delivers": []}, mode="proactive")[1]), HOLD)
 
     def test_a_should_change_is_recorded(self):
         self.assertEqual(outcome(run([term("SHOULD")], {"values": {"regions_done": 3}})[1]), RECORD)
@@ -122,7 +123,7 @@ class Default(unittest.TestCase):
     def test_a_held_line_holds_even_without_grades(self):
         rec = [term()]
         r = rc.read_hop(rec, {"values": {"regions_done": 3}}, hop="h", at=AT)
-        self.assertEqual(outcome(decide(rec, r, irreversible=False)), HOLD)
+        self.assertEqual(outcome(decide(rec, r, irreversible=False, mode="proactive")), HOLD)
 
 
 class Explicit(unittest.TestCase):

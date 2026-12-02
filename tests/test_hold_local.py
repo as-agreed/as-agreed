@@ -78,7 +78,8 @@ class BelowGrade(unittest.TestCase):
 
     def test_a_lost_must_holds_either_way(self):
         for irreversible in (True, False):
-            res = hold_local(pay(), {"values": {}, "ran_by": "payer"}, hop="pay", irreversible=irreversible, at=AT)
+            res = hold_local(pay(), {"values": {}, "ran_by": "payer"}, hop="pay", irreversible=irreversible, at=AT,
+                             mode="proactive")
             self.assertEqual(res.action, HOLD)
 
     def test_irreversible_has_no_default(self):

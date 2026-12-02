@@ -4,8 +4,8 @@ What the hook does once code has found a break (a binding term changed or lost);
     proactive  deny the call with the reason and ask the agent to redo the step; after 2 denied tries of
                the same step, Claude Code's `ask`, so the person decides
     ask        Claude Code's `ask` on every break: the person keeps the term or accepts the change
-    watch      the default (D-402): allow the call; the break is written to the run's ledger and counted on the band. Nothing is stopped,
-               a payment or a push included
+    watch      the default (D-402): allow the call; the break is written to the run's ledger and counted on the band. A
+               step that cannot be undone still asks the person when its proof falls short (the hook's `_short`)
 A term's own `setting` in the record (hold, ask, record; `setting.py`) overrides the mode for that term.
 
 The mode is `mode.json` beside `record.json`: `{"mode": "<word>"}`. No file, or one that cannot be read or names no
@@ -34,8 +34,8 @@ LABELS = {"proactive": "Proactive · fixes breaks", "ask": "Ask me · you decide
           "watch": "Watch · nothing stopped"}
 
 ONLY_THE_PERSON = "as-agreed: only the person changes the mode, with /as-agreed <mode> or the band."
-WATCH_ON = ("as-agreed: Watch is on. Nothing will be stopped, a payment or a push included. Changes are counted on "
-            "the band and shown on the Board.")
+WATCH_ON = ("as-agreed: Watch is on. Changes are not stopped; they are counted on the band and shown on the Board. "
+            "A step that cannot be undone, such as a payment, still asks you when its proof falls short.")
 
 
 def read(folder: str) -> str:

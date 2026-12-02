@@ -303,7 +303,7 @@ class Remeasured(Case):
         r, g = self.one(rec, {"values": {"regions_done": 5}})
         self.assertEqual(r.lines[0].status, rc.KEPT)  # the receipt believed the declared 5
         self.assertEqual((g.status, g.measured), (DIFFERS, 3))
-        self.assertEqual(outcome(decide(rec, r, [g], irreversible=False)), "hold")
+        self.assertEqual(outcome(decide(rec, r, [g], irreversible=False, mode="proactive")), "hold")
 
 
 class SecurityReview1(Case):

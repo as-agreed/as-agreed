@@ -16,7 +16,9 @@ absolute and normalised; `json`, when given, names the input field that holds th
 otherwise the tool's input is the output. A call no step names is not checked.
 
 A step is denied when a term changed or a binding term is lost (decided by code), when the record is not confirmed,
-or when the check cannot run; what code cannot decide passes. A file tool may not set `confirmed_by`, `confirmed_at`,
+or when the check cannot run; what code cannot decide passes. Proof below the agreed grade of an owed criterion asks
+the person where the step takes effect (it cannot be undone), in every mode, unless the term's own setting says
+otherwise (ASAG-292). A file tool may not set `confirmed_by`, `confirmed_at`,
 `confirmed_sha256` or `binding_sha256`: the person writes them, by running `as-agreed confirm` in their own terminal
 (`capture.py`), or, as in 0.1.0 to 0.1.2, `confirmed_by` by hand; a file tool is judged on the record it would leave.
 An agent's call whose text runs confirm is denied (not one that builds the command at run time). After a
@@ -323,10 +325,13 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
                          adapter=ab.memory_adapter(), source=f"{where}record.json")
     binding = dict(step.get("binding") or {}, serves=owed)
     link = f"{tool}#{call}@1"
+    hop = dict(step=secure.step_name(step, index), owed=owed, outputs=outputs, delivery=delivery, record=rec,
+               tool=tool, tool_input=tool_input, path=path)
+    # the receipt and its grades, once, before the decision (ASAG-292): a short grade of an owed criterion can ask
+    hop["receipt"], grades = _receipt(root, hop)
+    short = _short(grades, rec, binding.get("kind"))
     if info is not None:
-        info.update(step=secure.step_name(step, index), owed=owed, outputs=outputs, delivery=delivery, record=rec,
-                    tool=tool,
-                    tool_input=tool_input, path=path)
+        info.update(hop)
     verdicts = ab.check(outputs, agreed, delivered=binding.get("kind") == "takes_effect",
                         link=link, binding=binding)
     # a change or a loss decided by code holds; what code cannot decide is recorded, not held (context.md)
@@ -337,6 +342,11 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
     current = mode.read(folder)
     if h.passed:
         lines = flag(rows, conf.get("baseline_minutes"))
+        if short is not None and short[0] in ("hold", "ask"):  # no break, but the proof falls short where it matters
+            if rows_out is not None:
+                rows_out.extend(_with_arrived(rows, outputs))
+                rows_out.append(_mode_row(current, short[0], step_name, link))
+            return short[0], [short[1]] + lines, short[2]
         if rows_out is not None:
             rows_out.extend(_with_arrived(rows, outputs))
             rows_out.append(_mode_row(current, "pass", step_name, link))
@@ -351,13 +361,17 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
     broke = [v for v in verdicts if holds(v)]
     held = [f"{v.unit} {v.field} {v.drift_class}" for v in broke]
     action, first, tries = _action(broke, rec, current, step_name, prior)
-    if action not in ("hold", "redo"):  # asked or watched: the check did not stop the call, so the ledger says so
+    by_short = short is not None and RANK[short[0]] > RANK[action]  # the strongest wins
+    if (short[0] if by_short else action) not in ("hold", "redo"):  # asked or watched: the call was not stopped
         rows[-1] = dict(rows[-1], passed=True, mode=current, would_hold=True)
     lines = flag(rows, conf.get("baseline_minutes"))
     shown = _with_arrived(rows, outputs)
     if rows_out is not None:
         rows_out.extend(shown)
-        rows_out.append(_mode_row(current, action, step_name, link, tries))
+        rows_out.append(_mode_row(current, short[0], step_name, link) if by_short else
+                        _mode_row(current, action, step_name, link, tries))
+    if by_short:
+        return short[0], [short[1]] + list(h.lines) + lines[:1] + lines[2:], held + short[2]
     term, agreed_, arrived = _words(first, shown)
     detail = list(h.lines) + lines[:1] + lines[2:]
     if action == "hold":  # the term's own setting is hold: today's deny, no cap
@@ -395,6 +409,37 @@ def _action(broke: List[Any], rec: Dict[str, Any], current: str, step_name: str,
     if action == "redo" and tries > mode.CAP:
         action = "ask"
     return action, first, tries
+
+
+def _short(grades: Optional[Sequence[Any]], rec: Dict[str, Any],
+           kind: Any) -> Optional[Tuple[str, str, List[str]]]:
+    """What proof below the agreed grade does, whether or not code found a break (CORNERSTONE.md Mechanism line 3):
+    each short grade of an owed criterion takes its term's own setting, otherwise `ask` where the step takes effect
+    (it cannot be undone), in every mode, otherwise `record`; the strongest wins. Grading that failed (`grades` None)
+    asks on a step that takes effect. (action, the person's sentence, held) or None when nothing falls short."""
+    takes_effect = kind == "takes_effect"
+    if grades is None:
+        if not takes_effect:
+            return None
+        return ("ask", "as-agreed: the proof for this step could not be established, and its effect cannot be undone, "
+                       "so you decide: allow lets it go ahead, deny stops it.", ["proof not established"])
+    from .grade import SHORT
+    settings = {c.get("commitment_id"): c.get("setting") for c in rec.get("commitments") or [] if isinstance(c, dict)}
+    picks = []
+    for g in grades:
+        if g.status != SHORT:
+            continue
+        own = settings.get(g.commitment_id)
+        picks.append((own if own in ("hold", "ask", "record") else ("ask" if takes_effect else "record"), g))
+    if not picks:
+        return None
+    action, g = max(picks, key=lambda p: RANK[p[0]])
+    why = {"hold": "the term's own setting is hold, so the step is stopped",
+           "ask": ("the term's own setting is ask" if settings.get(g.commitment_id) == "ask" else
+                   "this step cannot be undone") + ", so you decide: allow lets it go ahead, deny stops it",
+           "record": "it is written on the receipt"}[action]
+    return (action, f'as-agreed: "{g.commitment_id} {g.field}" could not be proven at its agreed grade ({g.agreed}; '
+                    f'this call shows {g.found or "nothing"}), and {why}.', [f"{g.commitment_id} {g.field} short"])
 
 
 def _mode_row(current: str, action: str, step_name: str, link: str, tries: int = 0) -> Dict[str, Any]:
@@ -548,17 +593,12 @@ def _since_confirm(rec: Dict[str, Any]) -> Optional[float]:
 def _write_receipt(root: str, session: Any, record: Optional[str], info: Dict[str, Any], call: int, decision: str,
                    verdict_ms: float, folder: str) -> None:
     """One line of `runs/<session>/receipts.jsonl` per bound hand-off: 0.2.0's receipt over the terms this step owes
-    (only those), the hook's decision, the time to that verdict and the time since the person confirmed (0.3.0). The
-    receipt records; the decision above came from the check, never from this file."""
+    (only those), built once before the decision (`_receipt`), the hook's decision, the time to that verdict and the
+    time since the person confirmed (0.3.0). The decision never reads this file."""
     from .band import _Run, _own_file
-    from .receipt import read_hop
-    from .screen import on_receipt
-    rec = info["record"]
-    engine = {"commitments": [engine_view(c) for c in rec.get("commitments") or []]}
-    receipt = read_hop(engine, info.get("delivery") or {"values": info["outputs"]}, hop=info["step"],
-                       owed=info["owed"], record_ref="record.json")
-    receipt = on_receipt(receipt, _screened(root, engine, info))
-    receipt = _graded(root, engine, receipt)
+    rec, receipt = info["record"], info.get("receipt")
+    if receipt is None:  # the delivery could not be read as a receipt: none is written, as before
+        return
     line = {"ts": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"), "call": call,
             "step": info["step"], "decision": decision, "verdict_ms": verdict_ms,
             "since_confirm_s": _since_confirm(rec), "receipt": receipt.to_dict()}
@@ -568,22 +608,34 @@ def _write_receipt(root: str, session: Any, record: Optional[str], info: Dict[st
             f.write(json.dumps(line, ensure_ascii=False, default=str) + "\n")
 
 
-def _graded(root: str, engine: Dict[str, Any], receipt: Any) -> Any:
-    """The receipt with one grade per owed criterion (CORNERSTONE.md Mechanism lines 1 and 3; ASAG-290). No follower
-    and no command: the hook reaches no system, so a pointer is read as a file under the root and reaches at most a
-    tool result. The decision is already given and never reads the grade. A grading that fails writes no grade."""
-    from .grade import check_grades
-    from .receipt import with_grades
+def _receipt(root: str, hop: Dict[str, Any]) -> Tuple[Any, Optional[Tuple[Any, ...]]]:
+    """The receipt over the terms this step owes, with the screen's lines and one grade per owed criterion
+    (CORNERSTONE.md Mechanism lines 1 and 3; ASAG-290), and the grades, built once (ASAG-292). No follower and no
+    command: the hook reaches no system, so a pointer is read as a file under the root and reaches at most a tool
+    result. A delivery that cannot be read as a receipt gives (None, None); a grading that fails gives the receipt
+    without grades and None, which asks on a step that takes effect (`_short`)."""
+    from . import grade
+    from .receipt import read_hop, with_grades
+    from .screen import on_receipt
+    rec = hop["record"]
+    engine = {"commitments": [engine_view(c) for c in rec.get("commitments") or []]}
     try:
-        return with_grades(receipt, [g.to_dict() for g in check_grades(engine, receipt, root=root)])
+        receipt = read_hop(engine, hop.get("delivery") or {"values": hop["outputs"]}, hop=hop["step"],
+                           owed=hop["owed"], record_ref="record.json")
+    except Exception:  # noqa: BLE001 (no receipt; the proof could not be established)
+        return None, None
+    receipt = on_receipt(receipt, _screened(root, engine, hop))
+    try:
+        grades = tuple(grade.check_grades(engine, receipt, root=root))
+        return with_grades(receipt, [g.to_dict() for g in grades]), grades
     except Exception:  # noqa: BLE001 (the receipt is written without the grades rather than not at all)
-        return receipt
+        return receipt, None
 
 
 def _screened(root: str, engine: Dict[str, Any], info: Dict[str, Any]) -> tuple:
     """The screen's lines over the text the bound call leaves (ASAG-288; part 9a, D-322): each line of it stating a
-    typed value of an owed term that differs from the record. They go on the receipt only; the decision is already
-    given and never reads them. A call whose text cannot be known, or a screen that fails, writes no screened line."""
+    typed value of an owed term that differs from the record. They go on the receipt only; the decision never reads
+    them. A call whose text cannot be known, or a screen that fails, writes no screened line."""
     from .screen import screen
     path = str(info.get("path") or "")
     try:

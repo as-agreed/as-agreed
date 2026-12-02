@@ -87,7 +87,7 @@ class ChangedPrice(unittest.TestCase):
         """The screen does not weaken a hold that code found on the receipt itself."""
         delivery = {"values": {"price": 150, "booked_by": "2031-03-01", "regions_done": 5}, "ran_by": "booker"}
         res = hold_local(record(), delivery, hop="commit", irreversible=False, at=AT,
-                         texts={"03-commit.md": "Price: 150 EUR"})
+                         texts={"03-commit.md": "Price: 150 EUR"}, mode="proactive")
         self.assertEqual(res.action, HOLD)
 
 

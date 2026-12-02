@@ -219,8 +219,9 @@ class TheSwitch(Example):
 
     def test_picking_watch_says_once_that_nothing_will_be_stopped(self):
         out = self.cli("mode", "watch", "--project", self.dir)
-        self.assertIn("as-agreed: Watch is on. Nothing will be stopped, a payment or a push included. Changes are "
-                      "counted on the band and shown on the Board.", out)
+        self.assertIn("as-agreed: Watch is on. Changes are not stopped; they are counted on the band and shown on the "
+                      "Board. A step that cannot be undone, such as a payment, still asks you when its proof falls "
+                      "short.", out)
         self.assertNotIn("Watch is on", self.cli("mode", "watch", "--project", self.dir))
 
     def test_the_click_cycles_proactive_ask_watch(self):

@@ -132,7 +132,7 @@ class Counts(unittest.TestCase):
         self.assertLess(page.index("orders/first"), page.index("orders/second"))
 
     def test_an_unreadable_delivery_is_shown_held(self):
-        res = hold_local(RECORD, {"values": {"x": float("nan")}}, hop="c", irreversible=False, at=AT)
+        res = hold_local(RECORD, {"values": {"x": float("nan")}}, hop="c", irreversible=False, at=AT, mode="proactive")
         page = render([res])
         self.assertIn("could not be read", page)
         self.assertEqual(counts(res)["proven"], 0)

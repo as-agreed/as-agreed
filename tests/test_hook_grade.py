@@ -1,5 +1,6 @@
 """The live hook reads the step's delivery with its evidence, grades each owed criterion and writes the grade on the
-receipt (ASAG-290, cascade fix 5). Invented data only. The grade never holds: the decision is the same as without it."""
+receipt (ASAG-290, cascade fix 5). Invented data only. Fix 6 (ASAG-292): the step takes effect, so a short grade
+asks the person in every mode; a met grade passes."""
 import contextlib
 import io
 import json
@@ -83,7 +84,8 @@ class HookGrades(unittest.TestCase):
                 self.assertEqual([g.status for g in by_library], [want])
                 code, _, row = self.hand(delivery)
                 self.assertEqual(code, 0)
-                self.assertEqual(row["decision"], "pass", "the grade never holds (step 6 decides that)")
+                self.assertEqual(row["decision"], "pass" if want == "met" else "ask",
+                                 "a short grade on a step that takes effect asks (fix 6)")
                 line = self.line(row["receipt"])
                 self.assertEqual((line["status"], line["value"]), ("kept", "PAY-123"))
                 self.assertIsNotNone(line["evidence"], "the delivery's evidence reaches the receipt")
@@ -93,21 +95,22 @@ class HookGrades(unittest.TestCase):
     def test_a_plain_output_reads_as_before(self):
         self.put("payment_ref: PAY-123\n")
         code, out, row = self.hand({"payment_ref": "PAY-123"})
-        self.assertEqual((code, row["decision"]), (0, "pass"))
+        self.assertEqual((code, row["decision"]), (0, "ask"))
         line = self.line(row["receipt"])
         self.assertEqual((line["status"], line["value"], line["evidence"]), ("kept", "PAY-123", None))
-        self.assertEqual([g["status"] for g in row["receipt"]["grades"]], ["short"], "no evidence: short, never held")
+        self.assertEqual([g["status"] for g in row["receipt"]["grades"]], ["short"], "no evidence: short, so it asks")
 
     def test_a_mapping_with_other_keys_beside_values_is_all_values(self):
         code, _, row = self.hand({"values": "a key of the step's own", "payment_ref": "PAY-123"})
-        self.assertEqual((code, row["decision"]), (0, "pass"))
+        self.assertEqual((code, row["decision"]), (0, "ask"), "no evidence: short on a step that takes effect")
         self.assertEqual(self.line(row["receipt"])["status"], "kept")
 
     def test_a_changed_value_holds_as_before_whatever_its_grade(self):
         self.put("payment_ref: PAY-999\n")
         code, _, row = self.hand({"values": {"payment_ref": "PAY-999"}, "evidence": {"c1": TOOL}})
         self.assertEqual(self.line(row["receipt"])["status"], "changed")
-        self.assertEqual(row["decision"], "watch", "Watch is the default mode: recorded, as without a grade")
+        self.assertEqual(row["decision"], "ask", "Watch records the break; the short grade on a step that takes "
+                                                 "effect asks, and the strongest wins")
 
     def test_a_failing_grade_writes_the_receipt_without_grades(self):
         with mock.patch("as_agreed.grade.check_grades", side_effect=RuntimeError("invented")):

@@ -1,8 +1,9 @@
 """The local Hold (0.2.0, design-ledger part 8; D-261), on the runner's machine, before the effect.
 
-CORNERSTONE.md line 19: "A sure loss of a must or must-not term holds before the effect. By default, proof below the
-agreed grade goes to a person only where the effect cannot be undone; everywhere else it is written on the receipt as a
-grade, together with what could not be proven."
+CORNERSTONE.md, Mechanism line 3: "A sure loss of a must term is always shown. It is stopped before it takes effect
+when the person picks Ask me or Proactive. The default watches until stopping is shown not to stop correct work. By
+default, proof below the agreed grade goes to a person only where the effect cannot be undone; everywhere else it is
+written on the receipt as a grade, together with what could not be proven."
 
 `hold_local(record, delivery, hop=..., irreversible=...)` reads the delivery itself, never a receipt file the agent can
 write: the receipt (`receipt.read_hop`: the entry and the value), the grade (`grade.check_grades`: the evidence), the
@@ -32,6 +33,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from .capture import record_sha256
 from .grade import MET, SHORT, TOOL_RESULT, GradeLine, check_grades
 from .grades import OWN_WORDS
+from .mode import DEFAULT
 from .receipt import Receipt, load_terms, read_hop
 from .screen import on_receipt, screen
 from .setting import ASK, HOLD, RECORD, Decision, decide, outcome
@@ -143,11 +145,13 @@ def held(error: Exception, *, hop: str, irreversible: bool, record_ref: Optional
 def hold_local(record: Any, delivery: Any, *, hop: str, irreversible: bool, owed: Optional[Sequence[str]] = None,
                record_ref: Optional[str] = None, at: Optional[str] = None, root: Optional[str] = None,
                followers: Optional[Mapping[str, Any]] = None, run_command: Any = None,
-               texts: Optional[Mapping[str, Any]] = None, confirmed_sha256: Optional[str] = None) -> HoldResult:
+               texts: Optional[Mapping[str, Any]] = None, confirmed_sha256: Optional[str] = None,
+               mode: str = DEFAULT) -> HoldResult:
     """The Hold for one hand-off. `irreversible` has no default: whether the effect this hand-off leads to cannot be
     undone. `texts`: name -> the hop's own text, for the screen's code part. `confirmed_sha256`: the record's hash the
-    caller kept when the record was confirmed; a `run_command` is used only when the record still matches it. The rest
-    is as `read_hop` and `check_grades` take it."""
+    caller kept when the record was confirmed; a `run_command` is used only when the record still matches it. `mode`:
+    the person's mode (`mode.py`; Watch by default), passed to `setting.decide`. The rest is as `read_hop` and
+    `check_grades` take it."""
     if not isinstance(irreversible, bool):
         raise TypeError("irreversible is True or False: whether the effect can be undone")
     routes = dict(followers or {})
@@ -168,7 +172,7 @@ def hold_local(record: Any, delivery: Any, *, hop: str, irreversible: bool, owed
         grades = check_grades(record, receipt, root=root, followers=routes, run_command=run_command if wired else None)
         if irreversible:
             grades = _file_route(record, receipt, grades, routes)
-        decisions = list(decide(record, receipt, grades, irreversible=irreversible))
+        decisions = list(decide(record, receipt, grades, irreversible=irreversible, mode=mode))
         if texts:
             lines = screen(record, texts, owed=owed)
             receipt = on_receipt(receipt, lines)
