@@ -13,7 +13,7 @@ Known limits:
 - A step may not hand over the proof of a criterion. Then the criterion reads short. In Ask me or Proactive, a step that takes effect then asks you.
 - One question for several calls works when they reach the hook within 30 seconds of each other. A later call asks you again.
 - Board before the first checked call was tested without the live app.
-- On the confirm question, Claude Code may offer "Yes, and don't ask again" for a tool. We have not checked yet if that choice skips a later question for this tool. Until then, pick "Yes".
+- On the confirm question, Claude Code may offer "Yes, and don't ask again" for a tool. As of 2026-12-03, we have not checked if that choice skips a later question for this tool. Until then, pick "Yes".
 
 ## 0.3.3, 2026-12-02
 
