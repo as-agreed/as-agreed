@@ -37,9 +37,11 @@ import fnmatch
 import json
 import os
 import sys
+import time
 import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 
+from . import secure
 from .capture import CONFIRM_FIELDS, engine_view, runs_confirm, stale
 from .locate import ENV, FOLDER, POINTER, Located, locate, parents
 
@@ -163,11 +165,11 @@ def _load(folder: str, name: str) -> Any:
         return json.load(f)
 
 
-def _step(steps: List[Dict[str, Any]], tool: str, path: str) -> Optional[Dict[str, Any]]:
-    for s in steps:
+def _step(steps: List[Dict[str, Any]], tool: str, path: str) -> Tuple[int, Optional[Dict[str, Any]]]:
+    for i, s in enumerate(steps):
         if fnmatch.fnmatchcase(tool, str(s.get("tool", ""))) and (not s.get("path") or fnmatch.fnmatchcase(path, str(s["path"]))):
-            return s
-    return None
+            return i, s
+    return -1, None
 
 
 def _outputs(step: Dict[str, Any], tool_input: Dict[str, Any]) -> Dict[str, Any]:
@@ -197,12 +199,13 @@ def _with_arrived(rows: List[Dict[str, Any]], outputs: Dict[str, Any]) -> List[D
 
 
 def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[List[Dict[str, Any]]] = None,
-           found: Optional[Located] = None) -> Tuple[str, List[str], List[str]]:
+           found: Optional[Located] = None, info: Optional[Dict[str, Any]] = None) -> Tuple[str, List[str], List[str]]:
     """('unbound' | 'pass' | 'hold' | 'refused', lines, held) for one PreToolUse event in project `root`.
 
     `call` numbers the checked calls of one session, so each is its own link of the task's run; `rows_out`, when
     given, receives the check's rows, each commitment verdict with the value that arrived at its carried key; `found`
-    is where the record is (`locate.py`), the project's `.as-agreed/` when not given."""
+    is where the record is (`locate.py`), the project's `.as-agreed/` when not given; `info`, when given, receives the
+    step's name, the ids it owes and its output, for the receipt (0.3.0)."""
     found = found or Located("project", os.path.abspath(root), os.path.join(root, FOLDER))
     folder = str(found.folder)
     where = f"{FOLDER}/" if found.how == "project" else os.path.join(folder, "")
@@ -239,7 +242,7 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
                            f"tool may not write {shadow}, which the lookup reads first; a change needs the person"], []
     try:
         conf = _load(folder, "binding.json")
-        step = _step(conf.get("steps") or [], tool, path)
+        index, step = _step(conf.get("steps") or [], tool, path)
     except (OSError, ValueError, AttributeError) as e:
         return "refused", [f"as-agreed: {where}binding.json cannot be read ({type(e).__name__}); repair it "
                            f"with a file tool"], []
@@ -254,9 +257,14 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
     agreed = ab.register(str(rec.get("order") or ""),
                          [ab.Commitment.from_mapping(engine_view(c)) for c in rec["commitments"]],
                          adapter=ab.memory_adapter(), source=f"{where}record.json")
-    binding = step.get("binding") or {}
+    # 0.3.0: the step owes the terms whose due step it is (or, with no `due`, its serves list); a term due at the end
+    # is never owed at a hand-off (secure.py)
+    owed = secure.owed_at(rec, step, index)
+    binding = dict(step.get("binding") or {}, serves=owed)
     link = f"{tool}#{call}@1"
     outputs = _outputs(step, tool_input)
+    if info is not None:
+        info.update(step=secure.step_name(step, index), owed=owed, outputs=outputs, record=rec)
     verdicts = ab.check(outputs, agreed, delivered=binding.get("kind") == "takes_effect",
                         link=link, binding=binding)
     # a change or a loss decided by code holds; what code cannot decide is recorded, not held (context.md)
@@ -306,12 +314,16 @@ def main(stdin: str) -> int:
         return 0
     root, folder = found.start, str(found.folder)
     record = None if found.how == "project" else folder  # the band's run folder: beside the record
+    if _event_name(stdin) == "Stop":
+        return _stop(stdin, root, folder, record)
+    started = time.monotonic()
+    info: Dict[str, Any] = {}
     try:
         event = json.loads(stdin or "{}")
         from . import band
         rows: List[Dict[str, Any]] = []
-        decision, lines, held = decide(event, root, band.calls(root, event.get("session_id"), record=record) + 1,
-                                       rows, found=found)
+        call = band.calls(root, event.get("session_id"), record=record) + 1
+        decision, lines, held = decide(event, root, call, rows, found=found, info=info)
     except Exception as e:  # a call in a project that declared steps, and that cannot be checked, does not run
         print(f"as-agreed could not check this call: {type(e).__name__}: {' '.join(str(e).split())}", file=sys.stderr)
         return 2
@@ -320,6 +332,7 @@ def main(stdin: str) -> int:
     elif decision == "pass":
         print(json.dumps({"systemMessage": "as-agreed: " + lines[0]}))
     sys.stdout.flush()
+    verdict_ms = round((time.monotonic() - started) * 1000, 1)
     if decision == "unbound":
         return 0
     try:  # never through a link or into a FIFO planted at the log's name (security review of ASAG-34, finding 3)
@@ -327,7 +340,7 @@ def main(stdin: str) -> int:
         with os.fdopen(fd, "a", encoding="utf-8") as f:
             f.write(json.dumps({"ts": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
                                 "session": event.get("session_id"), "tool": event.get("tool_name"),
-                                "decision": decision, "held": held}) + "\n")
+                                "decision": decision, "held": held, "verdict_ms": verdict_ms}) + "\n")
     except OSError:
         pass  # the decision is already given; a log that cannot be written changes nothing
     if rows:
@@ -335,4 +348,61 @@ def main(stdin: str) -> int:
             band.write_run(root, event.get("session_id"), rows, record=record)
         except Exception:  # noqa: BLE001 (any failure here must leave the exit code 0, or the deny above is dropped)
             pass
+    if info.get("step") is not None and decision in ("pass", "hold"):
+        try:
+            _write_receipt(root, event.get("session_id"), record, info, call, decision, verdict_ms, folder)
+        except Exception:  # noqa: BLE001 (the decision is given; a receipt that cannot be written changes nothing)
+            pass
+    return 0
+
+
+def _event_name(stdin: str) -> Optional[str]:
+    try:
+        event = json.loads(stdin or "{}")
+    except ValueError:
+        return None
+    return event.get("hook_event_name") if isinstance(event, dict) else None
+
+
+def _since_confirm(rec: Dict[str, Any]) -> Optional[float]:
+    try:
+        at = datetime.datetime.fromisoformat(str(rec.get("confirmed_at")))
+    except ValueError:
+        return None
+    at = at if at.tzinfo else at.replace(tzinfo=datetime.timezone.utc)
+    return round((datetime.datetime.now(datetime.timezone.utc) - at).total_seconds(), 1)
+
+
+def _write_receipt(root: str, session: Any, record: Optional[str], info: Dict[str, Any], call: int, decision: str,
+                   verdict_ms: float, folder: str) -> None:
+    """One line of `runs/<session>/receipts.jsonl` per bound hand-off: 0.2.0's receipt over the terms this step owes
+    (only those), the hook's decision, the time to that verdict and the time since the person confirmed (0.3.0). The
+    receipt records; the decision above came from the check, never from this file."""
+    from .band import _Run, _own_file
+    from .receipt import read_hop
+    rec = info["record"]
+    engine = {"commitments": [engine_view(c) for c in rec.get("commitments") or []]}
+    receipt = read_hop(engine, {"values": info["outputs"]}, hop=info["step"], owed=info["owed"],
+                       record_ref="record.json")
+    line = {"ts": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"), "call": call,
+            "step": info["step"], "decision": decision, "verdict_ms": verdict_ms,
+            "since_confirm_s": _since_confirm(rec), "receipt": receipt.to_dict()}
+    with _Run(root, session, make=True, record=record) as run:
+        fd = _own_file(run, "receipts.jsonl", os.O_WRONLY | os.O_APPEND | os.O_CREAT)
+        with os.fdopen(fd, "a", encoding="utf-8") as f:
+            f.write(json.dumps(line, ensure_ascii=False, default=str) + "\n")
+
+
+def _stop(stdin: str, root: str, folder: str, record: Optional[str]) -> int:
+    """Claude Code's Stop event: write the session's Statement from its receipts (outcome.py). Always exit 0 and never
+    print a decision: a Stop hook that exits 2 or answers "block" would keep the agent working."""
+    try:
+        event = json.loads(stdin or "{}")
+        from .outcome import write_session
+        page = write_session(root, event.get("session_id"), folder, record=record)
+    except Exception as e:  # noqa: BLE001 (the end of a turn is never stopped by the Statement)
+        print(f"as-agreed could not write the Statement: {type(e).__name__}", file=sys.stderr)
+        return 0
+    if page:
+        print(json.dumps({"systemMessage": f"as-agreed: the Statement of this task is {page}"}))
     return 0

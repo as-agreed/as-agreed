@@ -281,7 +281,7 @@ class TheRunFolderIsTheHooksOwn(unittest.TestCase):
             for name in ("ledger.jsonl", "band.json", "board.html"):
                 self.assertEqual(mode(os.path.join(folder, name)), 0o600, name)
             self.assertEqual(mode(os.path.join(os.path.dirname(folder), ".gitignore")), 0o600)
-            self.assertEqual(sorted(os.listdir(folder)), ["band.json", "board.html", "ledger.jsonl"])  # no temp left
+            self.assertEqual(sorted(os.listdir(folder)), ["band.json", "board.html", "ledger.jsonl", "receipts.jsonl"])  # no temp left
 
     def test_the_count_of_calls_reads_no_link(self):
         with Project() as p:

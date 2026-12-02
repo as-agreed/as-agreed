@@ -1,0 +1,9 @@
+{
+ "steps": [
+  {"name": "draft", "tool": "Write", "path": "*/drafts/*.json", "json": "content",
+   "binding": {"serves": ["note-due-date", "pay-within-limit"], "kind": "sets_terms", "author": "the drafting agent"}},
+  {"name": "pay", "tool": "Write", "path": "*/outbox/*.json", "json": "content",
+   "binding": {"serves": ["pay-within-limit"], "kind": "takes_effect", "author": "the paying agent"}}
+ ],
+ "baseline_minutes": null
+}

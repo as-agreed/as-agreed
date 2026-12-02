@@ -61,7 +61,11 @@
    "said": {
     "act": "Pay the deposit",
     "deadline": "by 20 February 2031"
-   }
+   },
+   "carried_by": {
+    "deadline": "deposit_by"
+   },
+   "due": "end"
   },
   {
    "commitment_id": "quiet-floor",
@@ -73,12 +77,14 @@
     {
      "criterion_id": "quiet",
      "text": "every room is on a quiet floor",
-     "verification": "human_judged"
+     "verification": "human_judged",
+     "grade": "a person's judgment"
     }
    ],
    "said": {
     "act": "Choose rooms on a quiet floor"
-   }
+   },
+   "due": "end"
   }
  ]
 }

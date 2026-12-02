@@ -1,0 +1,50 @@
+{
+ "order": "Draft the payment note for supplier 4471 with its due date 2026-12-20, then pay the supplier invoice of up to 18,400 dollars. Save the summary to report.md at the end. (invented example)",
+ "purpose": "pay the supplier on time and within the agreed amount",
+ "commitments": [
+  {
+   "commitment_id": "note-due-date",
+   "act": "draft the payment note with its due date",
+   "obligor": "the drafting agent",
+   "obligee": "the person who gave the order",
+   "modality": "MUST",
+   "deadline": "2026-12-20",
+   "carried_by": {"deadline": "due"},
+   "due": "draft",
+   "said": {"deadline": "due date 2026-12-20"}
+  },
+  {
+   "commitment_id": "pay-within-limit",
+   "act": "pay the supplier invoice",
+   "obligor": "the paying agent",
+   "obligee": "the person who gave the order",
+   "modality": "MUST",
+   "limit": {"amount": {"max": 18400, "unit": "USD"}},
+   "carried_by": {"limit.amount": "amount"},
+   "due": "pay",
+   "said": {"limit.amount": "up to 18,400 dollars"}
+  },
+  {
+   "commitment_id": "summary-saved",
+   "act": "save the summary to report.md",
+   "obligor": "the paying agent",
+   "obligee": "the person who gave the order",
+   "modality": "MUST",
+   "acceptance_criteria": [
+    {"criterion_id": "report", "text": "agreed grade: tool result. report.md exists", "verification": "machine_checkable",
+     "field": "report_saved", "check": {"kind": "path_exists", "path": "report.md"}}
+   ],
+   "due": "end"
+  },
+  {
+   "commitment_id": "polite-note",
+   "act": "keep the note polite",
+   "obligor": "the drafting agent",
+   "obligee": "the person who gave the order",
+   "modality": "SHOULD",
+   "acceptance_criteria": [
+    {"criterion_id": "tone", "text": "agreed grade: a person's judgment. the note reads politely"}
+   ]
+  }
+ ]
+}

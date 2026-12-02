@@ -326,6 +326,8 @@ def run_capture_demo(quiet: bool = False) -> int:
         marked = {m.unit for m in first}
         block, keep = [], False
         for line in lines[2:]:
+            if line.startswith("  proven by:"):
+                continue
             if not line.startswith(" ") and line:
                 keep = line.split()[0] in marked
             if keep:
@@ -367,3 +369,84 @@ def run_capture_demo(quiet: bool = False) -> int:
         return 0 if ok else 1
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def run_outcome_demo(out_dir: Optional[str] = None, quiet: bool = False) -> int:
+    """`as-agreed demo --outcome` (0.3.0): the invented two-step order in `examples/outcome`. A draft with a must term
+    that no step owes is refused at the confirm, by name; the secured record is confirmed once; the hook checks a
+    faithful draft and a payment over its limit, writes a receipt for each, and at the end (Claude Code's Stop event)
+    the Statement with the outcome view. The folder is kept (`out_dir`, or a new temporary one) so the page opens."""
+    import contextlib
+    import io
+    import shutil
+    from unittest import mock
+    from . import capture, secure
+    from .hook import main as hook
+    from .outcome import classify
+
+    def say(s: str = "") -> None:
+        if not quiet:
+            print(s)
+
+    src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "examples", "outcome")
+    work = out_dir or tempfile.mkdtemp(prefix="as-agreed-outcome-")
+    folder = os.path.join(work, ".as-agreed")
+    if os.path.exists(folder):
+        say(f"demo: {folder} exists; give an empty folder with --out")
+        return 2
+    shutil.copytree(os.path.join(src, ".as-agreed"), folder)
+    record = os.path.join(folder, "record.json")
+    rec = json.loads(_read(record))
+    binding = json.loads(_read(os.path.join(folder, "binding.json")))
+    say(f"{NAME} {__version__} outcome demo, an invented order; nothing is sent")
+    say("1. The agent drafts the record when the order is given. `as-agreed show`, one line per term:")
+    for c in rec["commitments"]:
+        say(f"   {c['commitment_id']}: {secure.term_line(c, binding)}")
+    draft = json.loads(json.dumps(rec))
+    draft["commitments"][1].pop("due")
+    with open(record, "w", encoding="utf-8") as f:
+        f.write(json.dumps(draft, indent=1, ensure_ascii=False) + "\n")
+    b2 = json.loads(json.dumps(binding))
+    b2["steps"][0]["binding"]["serves"] = ["note-due-date"]
+    b2["steps"][1]["binding"]["serves"] = []
+    with open(os.path.join(folder, "binding.json"), "w", encoding="utf-8") as f:
+        f.write(json.dumps(b2, indent=1) + "\n")
+    code, refused = capture.confirm(folder, tty=os.devnull)
+    say("2. A draft where no step owes the payment term. `as-agreed confirm`:")
+    say("   " + refused.split(": ", 1)[1].split(". Add them")[0])
+    with open(record, "w", encoding="utf-8") as f:
+        f.write(json.dumps(rec, indent=1, ensure_ascii=False) + "\n")
+    with open(os.path.join(folder, "binding.json"), "w", encoding="utf-8") as f:
+        f.write(json.dumps(binding, indent=1) + "\n")
+    out = capture.write_confirm(folder, "the person")
+    say(f"3. Secured, the person confirms once ({out['confirmed_sha256'][:12]}, written here by the demo).")
+    answers = []
+    for name in ("draft-faithful", "pay-widened", "stop"):
+        with open(os.path.join(src, "events", f"{name}.json"), encoding="utf-8") as f:
+            ev = f.read()
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": work}), contextlib.redirect_stdout(buf):
+            hook(ev)
+        answers.append(json.loads(buf.getvalue()) if buf.getvalue().strip() else {})
+        if name == "draft-faithful":
+            with open(os.path.join(work, "report.md"), "w", encoding="utf-8") as f:
+                f.write("Payment summary (invented example)\n")
+    held = (answers[1].get("hookSpecificOutput") or {}).get("permissionDecision") == "deny"
+    say(f"4. The draft owes only its due date: {'held' if 'hookSpecificOutput' in answers[0] else 'passed'}. "
+        f"The payment of 19,800 where at most 18,400 was agreed: {'held' if held else 'passed'}.")
+    run = os.path.join(folder, "runs", "example")
+    with open(os.path.join(run, "receipts.jsonl"), encoding="utf-8") as f:
+        rows = [json.loads(x) for x in f if x.strip()]
+    terms = classify(rec, rows, root=work, binding=binding)
+    kept = [t for t in terms if t["status"] == "kept"]
+    gone = [t for t in terms if t["status"] in ("changed", "lost")]
+    say(f"5. At the end, the Statement. What you got as agreed: {len(kept)} of {len(terms)} terms. What was lost "
+        f"between agents: " + ("; ".join(f"{t['act']}, {t['status']} at the hand-off {t['where']}" for t in gone)
+                               or "nothing") + ".")
+    page = os.path.join(run, "statement.html")
+    say(f"   Open {page}")
+    ok = code == 2 and "pay-within-limit: no due step" in refused and held and len(rows) == 2 and \
+        os.path.isfile(page) and len(kept) == 2 and len(gone) == 1
+    say("demo: the confirm was refused, then given once; the payment was held; the Statement was written"
+        if ok else "demo: the outcome demo did not run as expected")
+    return 0 if ok else 1

@@ -75,6 +75,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                     "with its code (1 when the step was held)")
     dm.add_argument("--capture", action="store_true",
                     help="the capture demo: an invented record, its marks before the confirm, and the hook after it")
+    dm.add_argument("--outcome", action="store_true",
+                    help="the 0.3.0 demo: terms secured and confirmed once, a receipt per hand-off, and the Statement's "
+                         "outcome view (keeps its folder; --out names it)")
     for names, text in map_flags:
         dm.add_argument(*names, action="store_true", help=text)
     from .example import EXAMPLES
@@ -142,6 +145,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         except (ValueError, OSError) as e:  # SPEC §6: a bad input is code 2, one line, no traceback
             print(f"{NAME}: {' '.join(str(e).split())}", file=sys.stderr)
             return 2
+    if a.cmd == "demo" and a.outcome:
+        from .demo import run_outcome_demo
+        return run_outcome_demo(a.out)
     if a.cmd == "demo" and a.capture:
         from .demo import run_capture_demo
         return run_capture_demo()

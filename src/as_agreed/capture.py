@@ -41,11 +41,12 @@ import tempfile
 import unicodedata
 from typing import Any, Dict, List, NamedTuple, Optional, Set, Tuple
 
+from . import secure
 from .quantity import figures
 
 CONFIRM_FIELDS = ("confirmed_by", "confirmed_at", "confirmed_sha256", "binding_sha256")
 HASH_FIELDS = ("confirmed_sha256", "binding_sha256")
-CAPTURE_KEYS = ("said",)
+CAPTURE_KEYS = ("said", "due")  # read by capture and secure.py, never by the engine
 TTY = "/dev/tty"
 NOT_IN_ORDER, MISMATCH, NO_WORDS = "not in the order", "does not match its words", "no words"
 HIDDEN, BINDING = "hidden characters", "binding"
@@ -420,6 +421,7 @@ def show_lines(rec: Dict[str, Any], where: str = "record.json", binding: Any = _
         unit = str(c.get("commitment_id") or "?")
         said, _ = _said(c)
         lines += ["", f"{_safe(unit)}  {_safe(c.get('modality') or '')}"]
+        lines.append(f"  {_safe(secure.term_line(c, None if binding is _UNSET else binding))}")
         for key in ("commitment_id", "said"):
             lines += [f"    {mark_line(m)}" for m in by_term.get((unit, key), [])]
         for path, value in terms(c):
@@ -435,6 +437,7 @@ def show_lines(rec: Dict[str, Any], where: str = "record.json", binding: Any = _
             lines += [f"    {mark_line(m)}" for m in by_term.get((unit, path), [])]
     if binding is not _UNSET:
         lines += _binding_lines(rec, binding, by_term)
+    lines += ["", secure.summary_line(rec, None if binding is _UNSET else binding)]
     lines.append("")
     if str(rec.get("confirmed_by") or "").strip():
         lines.append(f"Confirmed by {_safe(rec['confirmed_by'])} at {_safe(rec.get('confirmed_at') or 'an unstated time')}.")
@@ -567,6 +570,11 @@ def confirm(folder: Optional[str] = None, tty: str = TTY) -> Tuple[int, str]:
         return 2, f"confirm: {_safe(' '.join(str(e).split()))}; nothing was written"
     if not isinstance(rec, dict):
         return 2, "confirm: record.json is not a JSON object; nothing was written"
+    missing = secure.unsecured(rec, json.loads(raw[1].decode("utf-8")))
+    if missing:  # 0.3.0: every must or must-not term is secured before the person confirms (D-395)
+        return 2, ("confirm: refused; each must or must-not term needs a proof route and a due step before it is "
+                   "confirmed: " + "; ".join(f"{_safe(u)}: {_safe(w)}" for u, w in missing)
+                   + ". Add them to record.json or binding.json, then run confirm again; nothing was written")
     try:
         fd = os.open(tty, os.O_RDWR | getattr(os, "O_NOCTTY", 0))
     except OSError as e:
