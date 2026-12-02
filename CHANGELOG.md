@@ -1,5 +1,11 @@
 # Changes
 
+## Unreleased (next patch)
+
+- `docs/WORDLIST.md` no longer bans "cascade": it names the programme and its research question. "cascading failure" stays banned, and a cascade is stated as a finding only after a registered test shows it.
+- `as-agreed conformance --help` no longer says the adapters are still to come. `langgraph` runs where langgraph is installed. The Temporal adapter ships too, and its suite runs from `tests/test_adapter_temporal.py`.
+- `as-agreed hook --help` gives the exit code. The hook exits 0 when it stops a call, because the stop is in the JSON it prints. It exits 2 only when it cannot find the record or check the call. `as-agreed statement` stops on any exit other than 0.
+
 ## 0.2.3, 2026-12-01
 
 - `as-agreed example invoice`, `refund` and `booking` each write a folder with an invented task. Each folder has a confirmed record, its binding and two planted calls. In the folder, the hook stops the call in `events/breaks.json` with its reason. It lets the call in `events/faithful.json` go ahead.

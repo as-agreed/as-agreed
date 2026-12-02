@@ -86,7 +86,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                                                           "default: a folder named after the example, here")
     sub.add_parser("hook", help="the agent plugin's check: a Claude Code PreToolUse event on stdin, checked against "
                                 "record.json and binding.json in .as-agreed/, or in the folder AS_AGREED_RECORD or a "
-                                ".as-agreed-record pointer names (see as_agreed/hook.py and as_agreed/locate.py)")
+                                ".as-agreed-record pointer names (see as_agreed/hook.py and as_agreed/locate.py)",
+                   description="It exits 0 when it stops a call: the stop is the JSON on stdout, with "
+                               "permissionDecision deny. It exits 2 only when it cannot find the record or check the call. "
+                               "as-agreed statement differs: there any exit other than 0 stops the effect.")
     bd = sub.add_parser("band", help="the band's labels for a run's ledger.jsonl, as JSON; with --board, its Board page "
                                      "(see as_agreed/band.py)")
     bd.add_argument("ledger")
@@ -103,7 +106,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                                         "two hashes")
     co.add_argument("folder", nargs="?", default=None, help="as for show")
     cf = sub.add_parser("conformance", help="run the suite of SPEC §10 against an adapter registered by name (default: plain)")
-    cf.add_argument("adapter", nargs="?", default="plain", help="plain; langgraph and temporal when their adapters land")
+    cf.add_argument("adapter", nargs="?", default="plain", help="plain, or langgraph where langgraph is installed; the Temporal adapter ships too, and its suite runs from tests/test_adapter_temporal.py on a Temporal test server")
     cf.add_argument("--only", default="", help="comma-separated sentence ids")
     a = ap.parse_args(argv)
     if a.cmd == "reconcile":
