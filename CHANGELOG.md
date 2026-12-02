@@ -2,14 +2,14 @@
 
 ## 0.3.2, 2026-12-03
 
-- You confirm the record inside Claude Code. While the record is not confirmed, Claude Code asks you at the agent's first checked call, or when the agent runs `as-agreed show`. The question shows what `as-agreed show` prints.
+- You confirm the record inside Claude Code. While it is not confirmed, Claude Code asks you at the agent's first checked call. It also asks when the agent runs `as-agreed show`. The question shows what `as-agreed show` prints.
 - Allow confirms the record and its binding, and lets the call run. The hook writes `confirmed_by`, `confirmed_at` and the two hashes, as `as-agreed confirm` does. The name is your account name, with "(Allow in Claude Code)".
 - Deny writes nothing. The record stays unconfirmed, and the call does not run. The next checked call asks again.
-- The confirm is written only after that same call ran, and only if the record and the binding are still what you were shown. A record changed in between is not confirmed.
+- The confirm is written only after that same call ran. The record and the binding must still be what you were shown. A record changed in between is not confirmed.
 - A call that breaks a term is not asked. It is stopped, with the reason, and the record stays unconfirmed.
 - A record with a MUST or MUST_NOT term that has no proof route or no due step is not asked. The hook names what each term lacks, as `as-agreed confirm` does.
 - The agent still cannot confirm. The hook stops its call that runs confirm, and its file tool that writes `confirmed_by`, `confirmed_at` or a hash.
-- `as-agreed confirm` in your own terminal works as before. It is the way when Claude Code gives the hook no id for the call: the hook then stops the call, as in 0.3.1.
+- `as-agreed confirm` in your own terminal works as before. Claude Code may give the hook no id for the call. The hook then stops the call, as in 0.3.1.
 - The plugin now runs the hook after each tool call, too. In a project with a record, this is where the confirm is written. It writes nothing else.
 
 ## 0.3.1, 2026-12-02
