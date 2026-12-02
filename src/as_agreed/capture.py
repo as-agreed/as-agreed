@@ -39,7 +39,7 @@ import re
 import shlex
 import tempfile
 import unicodedata
-from typing import Any, Dict, List, NamedTuple, Optional, Set, Tuple
+from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 from . import secure
 from .quantity import figures
@@ -396,9 +396,12 @@ def binding_marks(rec: Dict[str, Any], binding: Any) -> List[Mark]:
     return out
 
 
-def marks(rec: Dict[str, Any], binding: Any = _UNSET) -> List[Mark]:
-    """Every mark of a record, commitment by commitment, term by term; with `binding`, the binding's marks too."""
+def marks(rec: Dict[str, Any], binding: Any = _UNSET, approved: Sequence[str] = ()) -> List[Mark]:
+    """Every mark of a record, commitment by commitment, term by term; with `binding`, the binding's marks too.
+    `approved` holds what the person approved besides the order (approved.texts: prompts and answers, ASAG-316): words
+    found there are not marked "not in the order"."""
     order = _norm(rec.get("order") or "")
+    kept = [_norm(t) for t in approved]
     out: List[Mark] = []
     if _hidden(rec.get("order") or ""):
         out.append(Mark("order", "order", HIDDEN, HIDDEN_TEXT))
@@ -414,7 +417,7 @@ def marks(rec: Dict[str, Any], binding: Any = _UNSET) -> List[Mark]:
             words = said.get(path)
             if any(_hidden(x) for x in [path] + _strings(value) + ([words] if words is not None else [])):
                 out.append(Mark(unit, path, HIDDEN, HIDDEN_TEXT))
-            if words is not None and _norm(words) not in order:
+            if words is not None and _norm(words) not in order and not any(_norm(words) in t for t in kept):
                 out.append(Mark(unit, path, NOT_IN_ORDER, "these words are not in the order"))
             out += _term_marks(unit, path, value, words)
     if binding is not _UNSET:
@@ -462,10 +465,11 @@ def _binding_lines(rec: Dict[str, Any], binding: Any, by_term: Dict[Tuple[str, s
     return lines
 
 
-def show_lines(rec: Dict[str, Any], where: str = "record.json", binding: Any = _UNSET) -> List[str]:
+def show_lines(rec: Dict[str, Any], where: str = "record.json", binding: Any = _UNSET,
+               approved: Sequence[str] = ()) -> List[str]:
     """What `as-agreed show` prints: each commitment, each term with its value and its words, each mark under its term;
     with `binding`, each step and the commitments no step serves. Record text goes through `_safe`."""
-    all_marks = marks(rec, binding)
+    all_marks = marks(rec, binding, approved)
     by_term: Dict[Tuple[str, str], List[Mark]] = {}
     for m in all_marks:
         by_term.setdefault((m.unit, m.path), []).append(m)
@@ -527,7 +531,8 @@ def confirm_text(folder: str) -> Tuple[int, str]:
     binding = _read_binding(f)
     name = os.path.basename(f) if os.path.basename(f) != ".as-agreed" else os.path.basename(os.path.dirname(f))
     cs = [c for c in rec.get("commitments") or [] if isinstance(c, dict)]
-    found = marks(rec, binding)
+    from .approved import texts, project_dir
+    found = marks(rec, binding, texts(f, project_dir()))
     skipped = not_compared(rec)
     plural = lambda n, w: f"{n} {w}{'s' if n != 1 else ''}"  # noqa: E731
     lines = [f'as-agreed: confirm what was agreed in the folder "{_safe(name)}": {plural(len(cs), "term")}, '
@@ -597,7 +602,8 @@ def show(folder: Optional[str] = None) -> Tuple[int, str]:
     if not isinstance(rec, dict):
         return 2, "show: record.json is not a JSON object"
     where = os.path.relpath(os.path.join(f, "record.json"))
-    lines = show_lines(rec, where, _read_binding(f))
+    from .approved import texts, project_dir
+    lines = show_lines(rec, where, _read_binding(f), texts(f, project_dir()))
     from .approved import lines as approved_lines, project_dir
     top, quoted = approved_lines(f, rec, _safe, project_dir())
     if top or quoted:
@@ -718,8 +724,10 @@ def confirm(folder: Optional[str] = None, tty: str = TTY) -> Tuple[int, str]:
                    f"in their own terminal; nothing was written")
     try:
         binding = json.loads(raw[1].decode("utf-8"))
-        lines = show_lines(rec, os.path.relpath(os.path.join(f, "record.json")), binding)
-        found = marks(rec, binding)
+        from .approved import texts, project_dir
+        kept = texts(f, project_dir())
+        lines = show_lines(rec, os.path.relpath(os.path.join(f, "record.json")), binding, kept)
+        found = marks(rec, binding, kept)
         # the last lines before the prompt are counted and written by this code, never record text
         summary = ["", f"as-agreed counted {len(found)} mark{'s' if len(found) != 1 else ''} in this record and its "
                        f"binding{':' if found else '.'}"] + [f"  {mark_line(m, named=True)}" for m in found]

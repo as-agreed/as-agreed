@@ -9,6 +9,8 @@
 - What you approved is kept, on this machine only. The plugin keeps each prompt you give, and each question the agent asked you with the answer you clicked or typed, in the project's `.as-agreed/approved.jsonl` (only you can read it, and `.as-agreed/.gitignore` names it). Answers are no longer kept once you confirm; a new prompt is, for the next confirm. Nothing is sent anywhere.
 - The confirm shows what did not make it into the record. `as-agreed show` and the confirm question list, at the top, each item you approved with a number, a date, a limit or a must word, in English or Russian, that no term's words quote: "approved, not in the record". The items a term quotes are listed with that term. Code only shows them: you decide, and nothing is stopped by this.
 - The skill and the prompt line ask the agent for one term for each approved item that must hold, with your words in `said`, and to tell you "not checkable by code, you judge at the end" for an item that cannot be a value.
+- A term that quotes your clicked or typed answer is no longer marked "these words are not in the order". Words found in a prompt or an answer you gave count as yours. Words found in neither keep the mark.
+- A question card you dismiss with typed words keeps those words as your answer. The confirm lists them like any other answer.
 
 Known limits:
 

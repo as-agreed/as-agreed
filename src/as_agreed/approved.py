@@ -8,7 +8,8 @@ confirmed. Nothing is sent anywhere.
 
 At confirm, `as-agreed show` and the confirm question cut each kept prompt into items (by line, sentence and
 semicolon or comma) and list each item that carries a must cue (a number, a date, a limit or must word, in English or
-Russian) beside the term whose `said` quotes it. An item no term quotes, or whose number no quote holds, reads
+Russian) beside the term whose `said` quotes it. A term whose words stand in a kept prompt or answer is not marked
+"not in the order". A question card the person dismisses with typed words keeps those words as an answer. An item no term quotes, or whose number no quote holds, reads
 "approved, not in the record", at the top. Code only shows: nothing here decides a call or holds one, and the check
 never reads this file. Stdlib only.
 """
@@ -117,13 +118,29 @@ def _answers(event: Dict[str, Any]) -> Dict[str, str]:
     return {}
 
 
+def _dismissed(event: Dict[str, Any]) -> str:
+    """The words the person typed when they dismissed the question card: a top-level `response`, in the tool's
+    response or its input."""
+    for where in (event.get("tool_response"), event.get("tool_input")):
+        if isinstance(where, str):
+            try:
+                where = json.loads(where)
+            except ValueError:
+                continue
+        got = where.get("response") if isinstance(where, dict) else None
+        if isinstance(got, str) and got.strip():
+            return got
+    return ""
+
+
 def keep_answers(event: Dict[str, Any], project: str, now: Optional[str] = None) -> int:
     """Keep each question the person answered, with its options and the answer; nothing once the record is
     confirmed. The count of answers written."""
     if not isinstance(event, dict) or event.get("tool_name") != "AskUserQuestion":
         return 0
     answers = _answers(event)
-    if not answers:
+    typed = _dismissed(event)
+    if not answers and not typed:
         return 0
     from .prompt import confirmed
     if confirmed(project):
@@ -136,6 +153,10 @@ def keep_answers(event: Dict[str, Any], project: str, now: Optional[str] = None)
     t = now or _now()
     rows = [{"time": t, "kind": "answer", "question": q[:MAX_TEXT], "options": options.get(q, []), "text": a[:MAX_TEXT]}
             for q, a in answers.items()]
+    if typed and typed not in answers.values():
+        q = " / ".join(options) or "the questions, dismissed"
+        rows.append({"time": t, "kind": "answer", "question": q[:MAX_TEXT], "options": [], "dismissed": True,
+                     "text": typed[:MAX_TEXT]})
     return len(rows) if _append(project, rows) else 0
 
 
@@ -163,6 +184,11 @@ def load(folder: str, project: Optional[str] = None) -> List[Dict[str, Any]]:
             if isinstance(row, dict) and isinstance(row.get("text"), str):
                 out.append(row)
     return out
+
+
+def texts(folder: str, project: Optional[str] = None) -> List[str]:
+    """Each kept prompt and answer whole: what the person approved besides the order, for capture.marks."""
+    return [str(e["text"]) for e in load(folder, project)]
 
 
 def items(entries: Iterable[Dict[str, Any]]) -> List[Item]:

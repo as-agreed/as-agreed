@@ -222,6 +222,60 @@ class Coverage(Base):
         self.assertIn("\\u202e", text)
 
 
+class Milestone2(Base):
+    """Milestone 2: a quote of a click answer is not marked "not in the order"; a dismissed card's typed reply is kept."""
+
+    def not_in_order(self, text):
+        return [line for line in text.splitlines() if "these words are not in the order" in line]
+
+    def test_a_quoted_click_answer_is_not_marked_not_in_the_order(self):
+        approved.keep_prompt(prompt_event(RU_ORDER), str(self.dir))
+        approved.keep_answers(answer_event(RU_QUESTIONS, RU_ANSWERS), str(self.dir))
+        self.write_record(ru_record(drop_region=False))
+        for code, text in (capture.confirm_text(str(self.folder)), capture.show(str(self.folder))):
+            self.assertEqual(code, 0)
+            self.assertEqual(self.not_in_order(text), [], text)
+
+    def test_words_in_neither_the_order_nor_the_ledger_keep_the_mark(self):
+        approved.keep_prompt(prompt_event(RU_ORDER), str(self.dir))
+        approved.keep_answers(answer_event(RU_QUESTIONS, RU_ANSWERS), str(self.dir))
+        rec = ru_record(drop_region=False)
+        rec["commitments"][4]["said"]["limit.region"] = "Только Азия"
+        self.write_record(rec)
+        code, text = capture.confirm_text(str(self.folder))
+        self.assertEqual(len(self.not_in_order(text)), 1, text)
+
+    def test_with_no_ledger_a_quoted_answer_keeps_the_mark(self):
+        self.write_record(ru_record(drop_region=False))
+        code, text = capture.confirm_text(str(self.folder))
+        self.assertEqual(len(self.not_in_order(text)), 2, text)
+
+    def test_a_dismissed_card_keeps_the_typed_response(self):
+        for where in ("tool_response", "tool_input"):
+            ev = answer_event(EN_QUESTIONS, {})
+            ev[where] = dict(ev[where], response="only the night of the 15th, under 250 euros")
+            if where == "tool_input":
+                ev["tool_response"] = {}
+            sub = self.dir / where
+            sub.mkdir()
+            self.assertEqual(approved.keep_answers(ev, str(sub)), 1, where)
+            rows = [json.loads(x) for x in (sub / FOLDER_NAME / approved.LEDGER).read_text().splitlines()]
+            self.assertEqual([(r["kind"], r["question"], r["text"]) for r in rows],
+                             [("answer", "Which nights?", "only the night of the 15th, under 250 euros")])
+
+    def test_a_dismissed_reply_shows_as_approved_not_in_the_record(self):
+        ev = answer_event(EN_QUESTIONS, {})
+        ev["tool_response"]["response"] = "under 250 euros a night"
+        approved.keep_answers(ev, str(self.dir))
+        self.write_record(en_record())
+        code, text = capture.confirm_text(str(self.folder))
+        self.assertIn('"under 250 euros a night" (your answer to "Which nights?"): approved, not in the record',
+                      text)
+
+
+FOLDER_NAME = ".as-agreed"
+
+
 @unittest.skipIf(SH is None, "no sh")
 class Hooks(Base):
     def run_sh(self, script, event):
