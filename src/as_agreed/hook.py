@@ -317,7 +317,8 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
     binding = dict(step.get("binding") or {}, serves=owed)
     link = f"{tool}#{call}@1"
     if info is not None:
-        info.update(step=secure.step_name(step, index), owed=owed, outputs=outputs, record=rec)
+        info.update(step=secure.step_name(step, index), owed=owed, outputs=outputs, record=rec, tool=tool,
+                    tool_input=tool_input, path=path)
     verdicts = ab.check(outputs, agreed, delivered=binding.get("kind") == "takes_effect",
                         link=link, binding=binding)
     # a change or a loss decided by code holds; what code cannot decide is recorded, not held (context.md)
@@ -543,10 +544,12 @@ def _write_receipt(root: str, session: Any, record: Optional[str], info: Dict[st
     receipt records; the decision above came from the check, never from this file."""
     from .band import _Run, _own_file
     from .receipt import read_hop
+    from .screen import on_receipt
     rec = info["record"]
     engine = {"commitments": [engine_view(c) for c in rec.get("commitments") or []]}
     receipt = read_hop(engine, {"values": info["outputs"]}, hop=info["step"], owed=info["owed"],
                        record_ref="record.json")
+    receipt = on_receipt(receipt, _screened(root, engine, info))
     line = {"ts": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"), "call": call,
             "step": info["step"], "decision": decision, "verdict_ms": verdict_ms,
             "since_confirm_s": _since_confirm(rec), "receipt": receipt.to_dict()}
@@ -554,6 +557,27 @@ def _write_receipt(root: str, session: Any, record: Optional[str], info: Dict[st
         fd = _own_file(run, "receipts.jsonl", os.O_WRONLY | os.O_APPEND | os.O_CREAT)
         with os.fdopen(fd, "a", encoding="utf-8") as f:
             f.write(json.dumps(line, ensure_ascii=False, default=str) + "\n")
+
+
+def _screened(root: str, engine: Dict[str, Any], info: Dict[str, Any]) -> tuple:
+    """The screen's lines over the text the bound call leaves (ASAG-288; part 9a, D-322): each line of it stating a
+    typed value of an owed term that differs from the record. They go on the receipt only; the decision is already
+    given and never reads them. A call whose text cannot be known, or a screen that fails, writes no screened line."""
+    from .screen import screen
+    path = str(info.get("path") or "")
+    try:
+        with open(path, encoding="utf-8") as f:
+            current: Optional[str] = f.read()
+    except (OSError, ValueError):
+        current = None
+    text, _ = _left_text(str(info.get("tool") or ""), info.get("tool_input") or {}, current)
+    if text is None:
+        return ()
+    name = os.path.relpath(path, root) if path else "the call"
+    try:
+        return screen(engine, {name: text}, owed=info["owed"])
+    except Exception:  # noqa: BLE001 (the receipt is written without the screen rather than not at all)
+        return ()
 
 
 def _stop(stdin: str, root: str, folder: str, record: Optional[str]) -> int:

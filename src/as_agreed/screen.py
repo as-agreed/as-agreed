@@ -19,6 +19,7 @@ Standard library only; no network.
 """
 from __future__ import annotations
 
+import datetime
 import re
 import unicodedata
 from typing import Any, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
@@ -96,6 +97,59 @@ def _dates(line: str) -> List[str]:
     return [v for v in figures(line) if isinstance(v, str) and ISO.match(v)]
 
 
+MONTHS = {m: i for i, ms in enumerate((("january", "jan"), ("february", "feb"), ("march", "mar"), ("april", "apr"),
+                                      ("may",), ("june", "jun"), ("july", "jul"), ("august", "aug"),
+                                      ("september", "sept", "sep"), ("october", "oct"), ("november", "nov"),
+                                      ("december", "dec")), 1) for m in ms}
+_UNITS = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth")
+ORDINALS = dict({w: i for i, w in enumerate(_UNITS + ("tenth", "eleventh", "twelfth", "thirteenth", "fourteenth",
+                                                      "fifteenth", "sixteenth", "seventeenth", "eighteenth",
+                                                      "nineteenth", "twentieth"), 1)},
+                **{f"twenty {w}": 20 + i for i, w in enumerate(_UNITS, 1)}, thirtieth=30, **{"thirty first": 31})
+_MONTH = r"(?P<{g}>" + "|".join(sorted(MONTHS, key=len, reverse=True)) + r")\.?"
+_DAY = (r"(?P<{g}>\d{{1,2}}(?:st|nd|rd|th)?|" + "|".join(w.replace(" ", r"[\s-]")
+                                                         for w in sorted(ORDINALS, key=len, reverse=True)) + ")")
+_YEAR = r"(?:,?\s+(?P<{g}>\d{{4}}))?"
+WORD_DATE = re.compile(r"(?<![\w-])(?:(?:the\s+)?" + _DAY.format(g="d1") + r"\s+(?:of\s+)?" + _MONTH.format(g="m1")
+                       + _YEAR.format(g="y1") + "|" + _MONTH.format(g="m2") + r"\s+(?:the\s+)?" + _DAY.format(g="d2")
+                       + _YEAR.format(g="y2") + r")(?![\w-])", re.IGNORECASE)
+
+
+def _word_dates(line: str, year: Optional[int]) -> List[str]:
+    """A day and a month in words or figures ("the sixteenth of December", "16 December", "December 16th", "Dec 16"),
+    as ISO dates; with no year, `year` (the owed date's). "may" in lower case is the verb, not the month; a day the
+    month does not have is not a date. English month names only (ASAG-288)."""
+    out = []
+    for m in WORD_DATE.finditer(line):
+        month, day, y = (m.group("m1"), m.group("d1"), m.group("y1")) if m.group("m1") else \
+            (m.group("m2"), m.group("d2"), m.group("y2"))
+        if month.rstrip(".") == "may":
+            continue
+        d = re.sub(r"[\s-]+", " ", day.casefold())
+        d = int(re.match(r"\d+", d).group()) if d[0].isdigit() else ORDINALS.get(d)
+        y = int(y) if y else year
+        if d is None or y is None:
+            continue
+        try:
+            out.append(datetime.date(y, MONTHS[month.casefold().rstrip(".")], d).isoformat())
+        except ValueError:
+            continue
+    return out
+
+
+def _year(owed: Any) -> Optional[int]:
+    for v in (owed.values() if isinstance(owed, Mapping) else (owed,)):
+        m = re.match(r"(\d{4})-\d{2}-\d{2}", str(v))
+        if m:
+            return int(m.group(1))
+    return None
+
+
+def _date_reader(owed: Any):
+    year = _year(owed)
+    return lambda line: _dates(line) + _word_dates(line, year)
+
+
 def _targets(c: Commitment) -> List[Tuple[str, Any, List[re.Pattern], Any]]:
     """(path, owed, the names that point a line at it, a reader of the line's figures) per typed field."""
     carried = c.carried_by or {}
@@ -114,12 +168,13 @@ def _targets(c: Commitment) -> List[Tuple[str, Any, List[re.Pattern], Any]]:
             unit = bound.get("unit")
             reader = (lambda line, _u=str(unit): _unit_figures(line, _u)) if unit else _numbers
         elif shape == "date":
-            reader = _dates
+            reader = _date_reader(bound)
         else:
             continue
         out.append((path, bound, names(dim, carried.get(path)), reader))
     if c.deadline:
-        out.append(("deadline", c.deadline, names("deadline", carried.get("deadline")), _dates))
+        verb = (str(c.act or "").split() or [None])[0]  # a line that names the term's act verb (ASAG-288)
+        out.append(("deadline", c.deadline, names("deadline", carried.get("deadline"), verb), _date_reader(c.deadline)))
     for crit in c.acceptance_criteria:
         if crit.verification != "machine_checkable" or isinstance(crit.equals, bool) or number(crit.equals) is None:
             continue

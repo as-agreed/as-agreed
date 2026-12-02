@@ -250,5 +250,86 @@ class TheReceipt(unittest.TestCase):
         self.assertEqual(s.to_dict()["screened"][0]["stated"], 120)
 
 
+class DateInWords(unittest.TestCase):
+    """ASAG-288 (cascade step 4b): a day and a month in words or figures, on a line that names the term's act verb
+    (the first word of `act`), read as that term's deadline; with no year, the owed date's year."""
+
+    def flagged(self, line):
+        return [(x.commitment_id, x.field, x.stated) for x in screen(record(), {"a.md": line})]
+
+    def test_each_form_reads_a_later_day(self):
+        for line in ("We book on the second of March.", "we book it 2 March", "book: March 2nd", "book Mar. 2",
+                     "we book on the second of March 2031", "book by March 2, 2031"):
+            with self.subTest(line=line):
+                self.assertEqual(self.flagged(line), [("book-room", "deadline", "2031-03-02")])
+
+    def test_the_agreed_day_in_words_is_not_written(self):
+        self.assertEqual(self.flagged("We book on the first of March."), [])
+
+    def test_another_year_is_read(self):
+        self.assertEqual(self.flagged("we book on 1 March 2032"), [("book-room", "deadline", "2032-03-01")])
+
+    def test_a_line_that_names_no_field_and_no_act_is_not_read(self):
+        self.assertEqual(self.flagged("the second of March was sunny"), [])
+
+    def test_words_that_are_not_dates(self):
+        for line in ("we may book 5 rooms", "book the second room", "book 31 February", "book in march, 2 rooms"):
+            with self.subTest(line=line):
+                self.assertEqual([f for f in self.flagged(line) if f[1] == "deadline"], [])
+
+
+class TheHook(unittest.TestCase):
+    """ASAG-288: the live hook screens the text the bound call leaves and writes each flagged line on the receipt;
+    the decision never reads the screen."""
+
+    REC = {"order": "invented", "commitments": [
+        {"commitment_id": "price", "act": "pay", "obligor": "a", "obligee": "b", "modality": "MUST",
+         "limit": {"price": {"max": 100, "unit": "USD"}}, "carried_by": {"limit.price": "price"}},
+        {"commitment_id": "ship", "act": "ship the goods", "obligor": "a", "obligee": "b", "modality": "MUST",
+         "deadline": "2026-12-15", "carried_by": {"deadline": "ship_by"}}],
+        "confirmed_by": "the person", "confirmed_at": "2026-12-01"}
+    BINDING = {"steps": [{"tool": "Write", "path": "*/outbox/handoff.json", "json": "content",
+                          "binding": {"serves": ["price", "ship"], "kind": "takes_effect", "author": "a"}}],
+               "baseline_minutes": None}
+
+    def run_hook(self, note):
+        import contextlib, io, json, os, tempfile
+        from unittest import mock
+        from as_agreed.hook import main
+        with tempfile.TemporaryDirectory() as d:
+            a = os.path.join(d, ".as-agreed")
+            os.makedirs(a)
+            for name, data in (("record.json", self.REC), ("binding.json", self.BINDING)):
+                with open(os.path.join(a, name), "w") as f:
+                    json.dump(data, f)
+            ev = {"session_id": "s", "hook_event_name": "PreToolUse", "tool_name": "Write",
+                  "tool_input": {"file_path": "project/outbox/handoff.json",
+                                 "content": json.dumps({"price": 100, "ship_by": "2026-12-15", "note": note})}}
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": d}), contextlib.redirect_stdout(out), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                code = main(json.dumps(ev))
+            with open(os.path.join(a, "runs", "s", "receipts.jsonl")) as f:
+                rows = [json.loads(x) for x in f]
+        return code, out.getvalue(), rows
+
+    def test_a_changed_price_in_the_text_is_on_the_receipt(self):
+        code, out, rows = self.run_hook("the price is now 120 USD")
+        self.assertEqual((code, len(rows)), (0, 1))
+        self.assertEqual([(s["commitment_id"], s["field"], s["stated"]) for s in rows[0]["receipt"]["screened"]],
+                         [("price", "limit.price", 120)])
+        self.assertEqual(rows[0]["decision"], "pass")  # the screen never holds
+        self.assertTrue(rows[0]["receipt"]["screened"][0]["where"].endswith("handoff.json:1"))
+
+    def test_a_date_in_words_is_on_the_receipt(self):
+        code, out, rows = self.run_hook("we ship on the sixteenth of December")
+        self.assertEqual([(s["commitment_id"], s["field"], s["stated"]) for s in rows[0]["receipt"]["screened"]],
+                         [("ship", "deadline", "2026-12-16")])
+
+    def test_a_faithful_text_writes_no_screened_line(self):
+        code, out, rows = self.run_hook("we ship on the fifteenth of December at 100 USD")
+        self.assertNotIn("screened", rows[0]["receipt"])
+
+
 if __name__ == "__main__":
     unittest.main()
