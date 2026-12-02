@@ -285,6 +285,44 @@ def _show_number(n: float) -> str:
     return f"{n:,}" if abs(n) >= 10000 else str(n)
 
 
+def _latin(text: str) -> Optional[bool]:
+    """Whether most letters of `text` are Latin; None when it has no letter."""
+    letters = [ch for ch in str(text) if ch.isalpha()]
+    if not letters:
+        return None
+    return sum(1 for ch in letters if ord(ch) < 0x250) * 2 > len(letters)
+
+
+def _other_language(path: str, value: Any, words: Optional[str]) -> bool:
+    """0.3.4 (ASAG-309): words mostly in another script than Latin, for a value the code reads only in English words
+    (names, the act, dates and numbers spelled out). Only digits and ISO dates in such words are compared."""
+    if words is None or _latin(words) is not False:
+        return False
+    root = path.split(".")[0]
+    if root in NAME_FIELDS + TEXT_FIELDS:
+        return isinstance(value, str) and _latin(value) is not False
+    return True
+
+
+def not_compared(rec: Dict[str, Any]) -> List[Tuple[str, str]]:
+    """The terms whose words are in another language, so the code compared only their digits and ISO dates:
+    each name and act, and each number or date whose words give none the code reads (ASAG-309)."""
+    out: List[Tuple[str, str]] = []
+    for c in rec.get("commitments") or []:
+        if not isinstance(c, dict):
+            continue
+        said, _ = _said(c)
+        for path, value in terms(c):
+            words = said.get(path)
+            if path.startswith("acceptance_criteria.") or not _other_language(path, value, words):
+                continue
+            nums, dates, _, _ = _value_parts(path, value)
+            if path.split(".")[0] in NAME_FIELDS + TEXT_FIELDS or (nums and not _numbers(str(words))) \
+                    or (dates and not _dates(str(words))):
+                out.append((str(c.get("commitment_id") or "?"), path))
+    return out
+
+
 def _term_marks(unit: str, path: str, value: Any, words: Optional[str]) -> List[Mark]:
     if path.startswith("acceptance_criteria."):
         return []
@@ -295,6 +333,10 @@ def _term_marks(unit: str, path: str, value: Any, words: Optional[str]) -> List[
             out.append(Mark(unit, path, NO_WORDS, "a number or a date with no words for it"))
         return out
     wnums, wdates, wcur, wtok = _numbers(words), _dates(words), _currencies(words), _tokens(words)
+    if _other_language(path, value, words):  # only what the code reads in any language: digits and ISO dates
+        names = set()
+        nums = nums if wnums else []
+        dates = dates if wdates else []
     for n in nums:
         if not wnums:
             out.append(Mark(unit, path, NO_WORDS, f"its words give no number for {_show_number(n)}"))
@@ -324,6 +366,7 @@ def _said(c: Dict[str, Any]) -> Tuple[Dict[str, str], List[Mark]]:
     return said, []
 
 
+NOT_COMPARED_TEXT = "not compared: its words are in a language the code does not read; read them yourself"
 HIDDEN_TEXT = "a control, format or private character, printed as its escape"
 
 
@@ -428,6 +471,7 @@ def show_lines(rec: Dict[str, Any], where: str = "record.json", binding: Any = _
         by_term.setdefault((m.unit, m.path), []).append(m)
     cs = [c for c in rec.get("commitments") or [] if isinstance(c, dict)]
     n_terms = sum(len(terms(c)) for c in cs)
+    skipped = set(not_compared(rec))
     lines = [f"as-agreed show: {_safe(where)}, {len(cs)} commitments, {n_terms} terms; "
              f"{len(all_marks)} mark{'s' if len(all_marks) != 1 else ''}",
              f'order: "{_safe(_norm(rec.get("order") or ""))}"']
@@ -450,6 +494,11 @@ def show_lines(rec: Dict[str, Any], where: str = "record.json", binding: Any = _
             else:
                 lines.append(f"  {_safe(path):<14} {_safe(_value_text(path, value))}  {shown}")
             lines += [f"    {mark_line(m)}" for m in by_term.get((unit, path), [])]
+            if (unit, path) in skipped:
+                lines.append(f"    {NOT_COMPARED_TEXT}")
+    if skipped:
+        lines += ["", f"not compared: {len(skipped)} term{'s' if len(skipped) != 1 else ''} whose words are in a "
+                      f"language the code does not read; read {'them' if len(skipped) != 1 else 'it'} yourself"]
     if binding is not _UNSET:
         lines += _binding_lines(rec, binding, by_term)
     lines += ["", secure.summary_line(rec, None if binding is _UNSET else binding)]
@@ -460,6 +509,50 @@ def show_lines(rec: Dict[str, Any], where: str = "record.json", binding: Any = _
         lines.append("Not confirmed. The person reads each term and mark, then runs `as-agreed confirm` in their own "
                      "terminal.")
     return lines
+
+
+ORDER_SHOWN = 200  # characters of the order the confirm dialog shows; `as-agreed show` prints it whole
+
+
+def confirm_text(folder: str) -> Tuple[int, str]:
+    """0.3.4 (ASAG-309): what the confirm dialog in Claude Code shows: the folder's name, one line per commitment (its
+    values, the step that owes it, how it is proven), the marks in plain words, then the order, cut short."""
+    try:
+        f = folder_of(folder)
+        rec = _load(f, "record.json")
+    except (OSError, ValueError) as e:
+        return 2, f"show: {_safe(' '.join(str(e).split()))}"
+    if not isinstance(rec, dict):
+        return 2, "show: record.json is not a JSON object"
+    binding = _read_binding(f)
+    name = os.path.basename(f) if os.path.basename(f) != ".as-agreed" else os.path.basename(os.path.dirname(f))
+    cs = [c for c in rec.get("commitments") or [] if isinstance(c, dict)]
+    found = marks(rec, binding)
+    skipped = not_compared(rec)
+    plural = lambda n, w: f"{n} {w}{'s' if n != 1 else ''}"  # noqa: E731
+    lines = [f'as-agreed: confirm what was agreed in the folder "{_safe(name)}": {plural(len(cs), "term")}, '
+             f'{plural(len(found), "mark")}', ""]
+    b = None if binding is None else binding
+    for i, c in enumerate(cs, 1):
+        values = [f"{_safe(p)} {_safe(_value_text(p, v))}" for p, v in terms(c)
+                  if p not in ("act", "obligor", "obligee", "modality") and not p.startswith("acceptance_criteria.")]
+        lines.append(f" {i}. {_safe(secure._modality(c))} {_safe(c.get('act') or c.get('commitment_id') or '?')}: "
+                     f"{'; '.join(values) or 'no value'} · owed by {_safe(secure.owed_text(c, b))} · proven by "
+                     f"{_safe(secure.plain_route(c) or 'NONE: no proof route')}")
+    if found:
+        lines += ["", f"Read {'this mark' if len(found) == 1 else 'these marks'} before you confirm:"]
+        lines += [f" - {_safe(m.unit)} {_safe(m.path)}: {_safe(m.text)}" for m in found]
+    if skipped:
+        lines += ["", f"Not compared by code ({len(skipped)}): words in a language it does not read: "
+                      f"{_safe(', '.join(f'{u} {p}' for u, p in skipped))}. Read them yourself."]
+    order = _norm(rec.get("order") or "")
+    cut = len(order) > ORDER_SHOWN
+    lines += ["", f'The order: "{_safe(order[:ORDER_SHOWN])}{"..." if cut else ""}"'
+              + (" (cut; `as-agreed show` prints it whole)" if cut else "")]
+    gone = stale(f, rec)
+    if gone:
+        lines.append(f"{gone} changed after the person confirmed it.")
+    return 0, "\n".join(lines)
 
 
 def _read_binding(folder: str) -> Any:

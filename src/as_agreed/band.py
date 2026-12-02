@@ -350,9 +350,15 @@ def board_temp(rows: Iterable[Mapping[str, Any]]) -> str:
 
 def main(path: str, board: Optional[str] = None, board_temp_: bool = False) -> int:
     """`board_temp_` (the button's own call): the ledger is read only as a regular file, never through a link, and the
-    page goes to a new private file whose path the JSON gives as `board`."""
+    page goes to a new private file whose path the JSON gives as `board`; with no ledger yet, the page says no term
+    was checked yet."""
     try:
         rows = read_rows(path, own=board_temp_)
+    except FileNotFoundError:
+        if not board_temp_:
+            print(f"as-agreed band: {path} cannot be read: no such file", file=sys.stderr)
+            return 2
+        rows = []  # the record is drafted, no call was checked yet: the page says so (ASAG-309)
     except OSError as e:
         why = "a link, not a regular file" if e.errno == errno.ELOOP else (e.strerror or str(e))
         print(f"as-agreed band: {path} cannot be read: {why}", file=sys.stderr)

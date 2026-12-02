@@ -603,8 +603,8 @@ def _confirmer() -> str:
 def _asked(folder: str, where: str, rec: Dict[str, Any], conf: Any, info: Optional[Dict[str, Any]]
            ) -> Tuple[str, List[str], List[str]]:
     """The person's dialog: what `as-agreed show` prints, then what Allow and Deny do."""
-    from .capture import files_sha256, show
-    code, shown = show(folder)
+    from .capture import confirm_text, files_sha256
+    code, shown = confirm_text(folder)
     if code != 0:
         return "refused", [shown], []
     if info is not None:
@@ -647,10 +647,38 @@ def _post(stdin: str, root: str, folder: str, record: Optional[str]) -> int:
     return 0
 
 
-def _write_ask(root: str, session: Any, record: Optional[str], tid: str, sha: str) -> None:
-    from .band import _Run, _replace
+ASK_MOMENT = 30.0  # seconds: the calls one turn launches together reach the hook within it (ASAG-309)
+WAITING = ("as-agreed: the person is being asked to confirm the record on another call of this moment, so this call "
+           "did not run and is not asked again: waiting for the person's answer. When they have answered, repeat this "
+           "call. If they declined, run `as-agreed show` to ask again")
+
+
+def _claim_ask(root: str, session: Any, record: Optional[str], tid: str, sha: str, force: bool) -> bool:
+    """Note this call as the one the person is asked at, and True; or False when another call's ask of the same files
+    is still open (younger than ASK_MOMENT): the parallel calls of one turn get one dialog, not one each. `force`
+    (the agent's `as-agreed show`) always asks. Read and written under a lock, as the calls may come together."""
+    from .band import _Run, _own_file, _replace
     with _Run(root, session, make=True, record=record) as run:
-        _replace(run, ASK_FILE, json.dumps({"tool_use_id": tid, "sha256": sha}) + "\n")
+        lock = _own_file(run, ASK_FILE + ".lock", os.O_RDWR | os.O_CREAT)
+        try:
+            try:
+                import fcntl
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            except ImportError:  # no flock here: the read and the write below are still each whole
+                pass
+            try:
+                with os.fdopen(_own_file(run, ASK_FILE, os.O_RDONLY), encoding="utf-8") as f:
+                    open_ask = json.load(f)
+            except (OSError, ValueError):
+                open_ask = None
+            if not force and isinstance(open_ask, dict) and open_ask.get("tool_use_id") not in (None, tid) \
+                    and open_ask.get("sha256") == sha and isinstance(open_ask.get("at"), (int, float)) \
+                    and 0 <= time.time() - open_ask["at"] < ASK_MOMENT:
+                return False
+            _replace(run, ASK_FILE, json.dumps({"tool_use_id": tid, "sha256": sha, "at": time.time()}) + "\n")
+            return True
+        finally:
+            os.close(lock)
 
 
 CONFIRM_IS_THE_PERSONS = ("as-agreed: only the person runs as-agreed confirm, in their own terminal; an agent's call "
@@ -707,21 +735,23 @@ def main(stdin: str) -> int:
             except Exception:  # noqa: BLE001 (the call is refused either way)
                 pass
         return 2
+    if decision == "confirm":  # one dialog for the calls of one moment; the others wait for its answer (ASAG-309)
+        try:
+            if _claim_ask(root, event.get("session_id"), record, str(event.get("tool_use_id")),
+                          info["confirm_sha256"], runs_show(event.get("tool_input"))) is False:
+                decision, lines = "refused", [WAITING]
+        except Exception:  # noqa: BLE001 (no note of the ask: the dialog shows, its Allow confirms nothing)
+            pass
     if decision in ("hold", "refused"):
         _deny(lines)
     elif decision == "ask":
         _deny(lines, "ask")
-    elif decision == "confirm":  # 0.3.2: the person's dialog; the ask is noted after the answer is printed
+    elif decision == "confirm":  # 0.3.2: the person's dialog; the ask was noted just before
         _deny(lines, "ask")
     elif decision in ("pass", "watch"):
         print(json.dumps({"systemMessage": "as-agreed: " + lines[0]}))
     sys.stdout.flush()
     verdict_ms = round((time.monotonic() - started) * 1000, 1)
-    if decision == "confirm":
-        try:
-            _write_ask(root, event.get("session_id"), record, str(event.get("tool_use_id")), info["confirm_sha256"])
-        except Exception:  # noqa: BLE001 (no note of the ask: the Allow confirms nothing, the next call asks again)
-            pass
     if decision == "unbound":
         return 0
     try:  # never through a link or into a FIFO planted at the log's name (security review of ASAG-34, finding 3)

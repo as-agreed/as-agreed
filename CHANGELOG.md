@@ -1,5 +1,12 @@
 # Changes
 
+## Not released
+
+- You confirm once. When the agent starts several calls at once before the confirm, for example five subagents, Claude Code asks you at the first one. The others stop and wait for your answer; the agent repeats them after. `as-agreed show` always asks.
+- The confirm question is shorter. It names the folder, then gives each term in one line: its value, the step that owes it, and how it is proven. Then the marks, in plain words. The order comes last, cut short; `as-agreed show` prints it whole.
+- Board opens before the first checked call. The page says that no term was checked yet.
+- Words in another language than the record's values are not marked as different. The code still compares their digits and dates written as 2026-12-10. `as-agreed show` names each term it did not compare, so you read it yourself.
+
 ## 0.3.3, 2026-12-02
 
 - In a folder without a record, Claude Code shows As-Agreed and its mode. It names the next step: give your task with its limit or date.

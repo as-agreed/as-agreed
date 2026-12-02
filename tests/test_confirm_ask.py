@@ -65,7 +65,7 @@ class ConfirmInClaudeCode(unittest.TestCase):
     def test_a_bound_call_asks_the_person_with_the_show_text(self):
         decision, why = self.decision(self.call(event("faithful", tool_use_id="toolu_A1")))
         self.assertEqual(decision, "ask")
-        code, shown = capture.show(self.folder)
+        code, shown = capture.confirm_text(self.folder)  # 0.3.4 (ASAG-309): the terms in short, not the whole show
         self.assertEqual(code, 0)
         self.assertIn(shown, why)
         self.assertIn("Allow confirms", why)
@@ -111,9 +111,12 @@ class ConfirmInClaudeCode(unittest.TestCase):
     def test_deny_leaves_the_record_unconfirmed(self):
         ev = event("faithful", tool_use_id="toolu_D1")
         self.assertEqual(self.decision(self.call(ev))[0], "ask")
-        # Deny: Claude Code does not run the call, so no PostToolUse comes for it; the next call asks again
+        # Deny: Claude Code does not run the call, so no PostToolUse comes for it; the next call asks again once the
+        # moment of the first ask has passed (0.3.4, ASAG-309: the calls of one moment get one dialog)
         self.assertNotIn("confirmed_by", self.rec())
-        self.assertEqual(self.decision(self.call(event("faithful", tool_use_id="toolu_D2")))[0], "ask")
+        from as_agreed import hook
+        with mock.patch.object(hook.time, "time", return_value=hook.time.time() + hook.ASK_MOMENT + 1):
+            self.assertEqual(self.decision(self.call(event("faithful", tool_use_id="toolu_D2")))[0], "ask")
         self.assertNotIn("confirmed_by", self.rec())
 
     def test_a_post_of_another_call_confirms_nothing(self):
