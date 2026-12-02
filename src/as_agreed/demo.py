@@ -302,7 +302,7 @@ def run_capture_demo(quiet: bool = False) -> int:
     each term and one wrong date; its mark before the confirm; the fixed record confirmed; the hook's check, then its
     stop after a change. It works in a new temporary folder, removed at the end, and reads in under a minute."""
     import shutil
-    from . import capture
+    from . import capture, secure
     from .hook import decide
 
     def say(s: str = "") -> None:
@@ -326,7 +326,7 @@ def run_capture_demo(quiet: bool = False) -> int:
         marked = {m.unit for m in first}
         block, keep = [], False
         for line in lines[2:]:
-            if line.startswith("  proven by:"):
+            if line.strip().startswith(secure.LABELS):
                 continue
             if not line.startswith(" ") and line:
                 keep = line.split()[0] in marked
@@ -399,9 +399,11 @@ def run_outcome_demo(out_dir: Optional[str] = None, quiet: bool = False) -> int:
     rec = json.loads(_read(record))
     binding = json.loads(_read(os.path.join(folder, "binding.json")))
     say(f"{NAME} {__version__} outcome demo, an invented order; nothing is sent")
-    say("1. The agent drafts the record when the order is given. `as-agreed show`, one line per term:")
-    for c in rec["commitments"]:
-        say(f"   {c['commitment_id']}: {secure.term_line(c, binding)}")
+    say("1. The agent drafts the record when the order is given. `as-agreed show`, for each term:")
+    for i, c in enumerate(rec["commitments"], 1):
+        say(f"    {i}. {c['modality'].replace('_', ' ')}  {c['act']}")
+        for line in secure.term_lines(c, binding):
+            say("  " + line)
     draft = json.loads(json.dumps(rec))
     draft["commitments"][1].pop("due")
     with open(record, "w", encoding="utf-8") as f:
@@ -413,7 +415,9 @@ def run_outcome_demo(out_dir: Optional[str] = None, quiet: bool = False) -> int:
         f.write(json.dumps(b2, indent=1) + "\n")
     code, refused = capture.confirm(folder, tty=os.devnull)
     say("2. A draft where no step owes the payment term. `as-agreed confirm`:")
-    say("   " + refused.split(": ", 1)[1].split(". Add them")[0])
+    for line in refused.split("\n"):
+        if line.strip():
+            say("   " + line)
     with open(record, "w", encoding="utf-8") as f:
         f.write(json.dumps(rec, indent=1, ensure_ascii=False) + "\n")
     with open(os.path.join(folder, "binding.json"), "w", encoding="utf-8") as f:
@@ -445,7 +449,7 @@ def run_outcome_demo(out_dir: Optional[str] = None, quiet: bool = False) -> int:
                                or "nothing") + ".")
     page = os.path.join(run, "statement.html")
     say(f"   Open {page}")
-    ok = code == 2 and "pay-within-limit: no due step" in refused and held and len(rows) == 2 and \
+    ok = code == 2 and "(pay-within-limit)" in refused and "Missing: the step that owes it" in refused and held and len(rows) == 2 and \
         os.path.isfile(page) and len(kept) == 2 and len(gone) == 1
     say("demo: the confirm was refused, then given once; the payment was held; the Statement was written"
         if ok else "demo: the outcome demo did not run as expected")

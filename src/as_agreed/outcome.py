@@ -4,20 +4,21 @@ The hook (`hook.py`) writes one receipt per bound hand-off into `runs/<session>/
 the terms its step owes (`secure.owed_at`). At the end of a turn (Claude Code's Stop event) it calls `write_session`,
 which reads those receipts against the confirmed record and writes `runs/<session>/statement.html`.
 
-Each term of the record gets one outcome, by code, never by a reader:
-    kept         every line the hand-offs owed for it was kept, or, for a term due at the end, its check met
-    changed      first held as changed at a hand-off (the hand-off is named)
-    lost         first held as lost at a hand-off, or its check at the end found nothing
-    not checked  no hand-off owed it and no check code runs at the end (a judge's grade waits for the judge), or
-                 its step never ran
+Each term of the record gets one outcome, by code, never by a reader. At each step, the step's last receipt counts:
+    kept          every step that owed the term kept it at its last call; "kept after a hold" when an earlier call
+                  of that step was held and the step ran again with the agreed value
+    changed       a step's last call held it as changed (that hand-off is named)
+    lost          a step's last call held it as lost, or its check at the end found nothing
+    not proven    no proof came: no step owed it and no check code runs at the end (a person's judgment waits for the
+                  person), a step owed it with no key or no evidence, or its step never ran
 A term due at the end, or with no due step, is never owed at a hand-off: at the end, a criterion's `check` runs
 (`evidence.run_check`) under the project folder, except `command_exit`, which the hook never runs.
 
-The page opens offline: inline style, an inline SVG, no script, no outside asset, every value escaped. Above the
-Sankey (agreed terms -> kept, changed, lost, not checked), the conclusion in two parts: what you got as agreed and what
-was lost between agents; where the record names its `purpose`, one line for the manager. The words follow the
-one-page wording of ASAG-239 (`core-one-page.md`): the Experience designer's spec (ASAG-251) was not there when this
-was built.
+The page follows the Experience designer's spec (ASAG-251, `outcome-view-spec.md`, section 2): the title, the status
+line, the outcome for the manager (only when the record names its `purpose`; from the must and must-not terms only),
+the conclusion in two parts, the drawing (agreed -> owed at -> what arrived), the table of terms, each hand-off in
+detail, and how to read the page. It opens offline: inline style, an inline SVG, no script, no outside asset, every
+value escaped.
 Standard library only; no network.
 """
 from __future__ import annotations
@@ -25,22 +26,33 @@ from __future__ import annotations
 import html
 import json
 import os
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import secure
 
-__all__ = ["KEPT", "CHANGED", "LOST", "NOT_CHECKED", "AT_END", "classify", "render", "write_session"]
+__all__ = ["KEPT", "CHANGED", "LOST", "NOT_PROVEN", "AT_END", "classify", "render", "write_session"]
 
-KEPT, CHANGED, LOST, NOT_CHECKED = "kept", "changed", "lost", "not checked"
-OUTCOMES = (KEPT, CHANGED, LOST, NOT_CHECKED)
+KEPT, CHANGED, LOST, NOT_PROVEN = "kept", "changed", "lost", "not proven"
+OUTCOMES = (KEPT, LOST, CHANGED, NOT_PROVEN)  # the drawing's order, top to bottom (spec 2.4)
 AT_END = "the end"
-LABELS = {KEPT: "Kept as agreed", CHANGED: "Changed", LOST: "Lost", NOT_CHECKED: "Not checked"}
-COLOURS = {KEPT: "#2e7d4f", CHANGED: "#b26a00", LOST: "#b3261e", NOT_CHECKED: "#8a8a8e"}
+LABELS = {KEPT: "Kept as agreed", CHANGED: "Changed", LOST: "Lost", NOT_PROVEN: "Not proven"}
+WORDS = {KEPT: "kept as agreed", CHANGED: "changed", LOST: "lost", NOT_PROVEN: "not proven"}
+COLOURS = {KEPT: "#1d6b2f", CHANGED: "#8a5100", LOST: "#a40e26", NOT_PROVEN: "#6e6e73", "agreed": "#0a6cff"}
+CSS = {KEPT: "kept", CHANGED: "changed", LOST: "lost", NOT_PROVEN: "np"}
 RECEIPTS, PAGE = "receipts.jsonl", "statement.html"
+MUSTS = ("MUST", "MUST_NOT")
 
 
 def _e(value: Any) -> str:
     return html.escape(str(value), quote=True)
+
+
+def _value(path: str, value: Any) -> str:
+    if value is None:
+        return "nothing"
+    from .capture import _value_text
+    return _value_text(path, value) if isinstance(value, dict) else (value if isinstance(value, str) else
+                                                                     json.dumps(value, ensure_ascii=False))
 
 
 def _end_check(c: Dict[str, Any], root: Optional[str]) -> Dict[str, Any]:
@@ -48,176 +60,394 @@ def _end_check(c: Dict[str, Any], root: Optional[str]) -> Dict[str, Any]:
     for a in c.get("acceptance_criteria") or []:
         if not isinstance(a, dict) or not isinstance(a.get("check"), dict):
             continue
+        agreed = str(a.get("text") or "")
         if a["check"].get("kind") == "command_exit":
-            return {"status": NOT_CHECKED, "where": None, "reason": "its check runs a command, which the hook never "
-                                                                   "runs; run it yourself"}
+            return {"status": NOT_PROVEN, "where": None, "agreed": agreed, "arrived": "not run",
+                    "reason": "its check runs a command, which the hook never runs; run it yourself"}
         try:
             m = run_check(a["check"], root=root)
         except Exception as e:  # noqa: BLE001 (a check that cannot run proves nothing)
-            return {"status": NOT_CHECKED, "where": None, "reason": f"its check could not run: {type(e).__name__}"}
+            return {"status": NOT_PROVEN, "where": None, "agreed": agreed, "arrived": "not run",
+                    "reason": f"its check could not run ({type(e).__name__})"}
         if not m.ran:
-            return {"status": NOT_CHECKED, "where": None, "reason": f"its check did not run: {m.reason}"}
+            return {"status": NOT_PROVEN, "where": None, "agreed": agreed, "arrived": "not run",
+                    "reason": f"its check did not run: {m.reason}"}
         want = a.get("equals", True)
+        found = json.dumps(m.value, default=str)
         if same(m.value, want):
-            return {"status": KEPT, "where": AT_END, "reason": f"checked at the end by code ({m.kind}): {m.reason}"}
-        return {"status": LOST, "where": AT_END, "reason": f"checked at the end by code ({m.kind}): found "
-                                                           f"{json.dumps(m.value, default=str)}, agreed {want}"}
-    route = secure.proof_route(c)
-    why = f"proven by {route}; no code checks it at the end" if route else "no proof route"
-    return {"status": NOT_CHECKED, "where": None, "reason": why}
+            return {"status": KEPT, "where": AT_END, "agreed": agreed, "arrived": found,
+                    "reason": f"checked at the end by code: {m.reason}"}
+        return {"status": LOST, "where": AT_END, "agreed": agreed, "arrived": found,
+                "reason": f"checked at the end by code: {m.reason}"}
+    if secure.plain_route(c) == "you decide, at the end; the page will ask you":
+        why = "waiting for your answer"
+    elif secure.proof_route(c):
+        why = "no proof came: no code checks it at the end"
+    else:
+        why = "no proof came: it has no proof route"
+    return {"status": NOT_PROVEN, "where": None, "agreed": "", "arrived": "", "reason": why}
+
+
+def hand_offs(receipts: Sequence[Dict[str, Any]]) -> List[str]:
+    """The steps in the order they first handed off."""
+    out: List[str] = []
+    for r in receipts:
+        if r.get("step") not in out:
+            out.append(r.get("step"))
+    return out
 
 
 def classify(record: Dict[str, Any], receipts: Sequence[Dict[str, Any]], *, root: Optional[str] = None,
              binding: Any = None) -> List[Dict[str, Any]]:
     """One outcome per term of the record, in record order. `receipts`: the rows of receipts.jsonl, in order."""
+    order = hand_offs(receipts)
     out = []
     for c in record.get("commitments") or []:
         if not isinstance(c, dict):
             continue
         cid = str(c.get("commitment_id"))
-        lines = [(r.get("step"), x) for r in receipts for x in (r.get("receipt") or {}).get("lines") or []
-                 if x.get("commitment_id") == cid]
-        held = next(((s, x) for s, x in lines if x.get("status") in (CHANGED, LOST)), None)
-        kept = [(s, x) for s, x in lines if x.get("status") in ("kept", "carried_by_other")]
-        row = {"commitment_id": cid, "act": str(c.get("act") or cid), "due": c.get(secure.DUE_KEY)}
-        if held:
-            row.update(status=held[1]["status"], where=held[0], reason=held[1].get("reason", ""))
-        elif kept and len(kept) == len(lines):
-            row.update(status=KEPT, where=kept[-1][0], reason=kept[-1][1].get("reason", ""))
-        elif lines:
-            row.update(status=NOT_CHECKED, where=None, reason="; ".join(sorted({str(x.get("reason")) for _, x in lines
-                                                                               if x.get("status") == "unchecked"})))
+        per_step: Dict[str, List[Tuple[Dict[str, Any], str]]] = {}
+        for r in receipts:
+            for x in (r.get("receipt") or {}).get("lines") or []:
+                if x.get("commitment_id") == cid:
+                    per_step.setdefault(r.get("step"), []).append((x, r.get("decision")))
+        row: Dict[str, Any] = {"commitment_id": cid, "act": str(c.get("act") or cid),
+                               "modality": str(c.get("modality") or "").upper(), "after_hold": False, "held": False,
+                               "proven_by": secure.plain_route(c) or "no proof route", "agreed": "", "arrived": ""}
+        steps = [s for s in order if s in per_step]
+        finals = {s: per_step[s][-1] for s in steps}
+        bad = next((s for s in steps if finals[s][0].get("status") in (CHANGED, LOST)), None)
+        if bad is not None:
+            x, decision = finals[bad]
+            row.update(status=x["status"], where=bad, held=decision == "hold", reason=x.get("reason", ""),
+                       agreed=_value(x.get("field", ""), x.get("owed")), arrived=_value(x.get("field", ""),
+                                                                                         x.get("value")))
+        elif steps and all(finals[s][0].get("status") in ("kept", "carried_by_other") for s in steps):
+            again = next((s for s in steps if any(x.get("status") in (CHANGED, LOST) for x, _ in per_step[s][:-1])),
+                         None)
+            x = finals[steps[-1]][0]
+            row.update(status=KEPT, where=again or steps[-1], after_hold=again is not None,
+                       reason=x.get("reason", ""), agreed=_value(x.get("field", ""), x.get("owed")),
+                       arrived=_value(x.get("field", ""), x.get("value")))
+        elif steps:
+            x = next(finals[s][0] for s in steps if finals[s][0].get("status") == "unchecked")
+            row.update(status=NOT_PROVEN, where=steps[0], reason=f"no proof came: {x.get('reason', '')}",
+                       agreed=_value(x.get("field", ""), x.get("owed")), arrived="nothing proven")
         elif secure.due_step(c, binding)[0] in (None, secure.END):
             row.update(_end_check(c, root))
         else:
-            row.update(status=NOT_CHECKED, where=None, reason="its step never ran")
+            row.update(status=NOT_PROVEN, where=None, reason=f"not reached: the step {c.get(secure.DUE_KEY)} never "
+                                                             f"ran", not_reached=str(c.get(secure.DUE_KEY)))
+        row["k"] = order.index(row["where"]) + 1 if row.get("where") in order else None
         out.append(row)
     return out
 
 
 # --- the page
 
-def _sankey(terms: Sequence[Dict[str, Any]]) -> str:
-    n = len(terms)
-    counts = {k: sum(1 for t in terms if t["status"] == k) for k in OUTCOMES}
-    w, h, pad, node_w, gap = 720, 260, 20, 14, 14
-    usable = h - 2 * pad - gap * (len(OUTCOMES) - 1)
-    unit = usable / max(n, 1)
-    left_x, right_x = 150, w - 230
-    parts = [f'<svg class="sankey" role="img" aria-label="Agreed terms and what became of them" viewBox="0 0 {w} {h}" '
-             f'width="100%" style="max-width:{w}px">']
-    left_h = unit * n
-    left_y = pad + (usable + gap * (len(OUTCOMES) - 1) - left_h) / 2
-    parts.append(f'<rect x="{left_x - node_w}" y="{left_y:.1f}" width="{node_w}" height="{max(left_h, 2):.1f}" '
-                 f'fill="#3a3a3c"/>')
-    parts.append(f'<text x="{left_x - node_w - 8}" y="{left_y + left_h / 2:.1f}" text-anchor="end" '
-                 f'dominant-baseline="middle">Agreed: {n} term{"s" if n != 1 else ""}</text>')
-    y_left, y_right = left_y, pad
-    for k in OUTCOMES:
-        v = counts[k]
-        bh = unit * v
-        node_h = max(bh, 2)
-        colour = COLOURS[k]
-        if v:
-            mid = (left_x + right_x) / 2
-            parts.append(f'<path d="M{left_x},{y_left:.1f} C{mid},{y_left:.1f} {mid},{y_right:.1f} {right_x},'
-                         f'{y_right:.1f} L{right_x},{y_right + bh:.1f} C{mid},{y_right + bh:.1f} {mid},'
-                         f'{y_left + bh:.1f} {left_x},{y_left + bh:.1f} Z" fill="{colour}" fill-opacity="0.35"/>')
-        parts.append(f'<rect x="{right_x}" y="{y_right:.1f}" width="{node_w}" height="{node_h:.1f}" fill="{colour}"/>')
-        parts.append(f'<text x="{right_x + node_w + 8}" y="{y_right + node_h / 2:.1f}" dominant-baseline="middle">'
-                     f'{_e(LABELS[k])}: {v}</text>')
-        y_left += bh
-        y_right += node_h + gap
-    parts.append("</svg>")
-    return "".join(parts)
-
-
-STYLE = """
-body{font:15px/1.45 -apple-system,"Segoe UI",Helvetica,Arial,sans-serif;color:#1d1d1f;margin:2rem auto;max-width:60rem;
-padding:0 1rem}
-h1{font-size:1.5rem;margin:0 0 .25rem}h2{font-size:1.15rem;margin:1.5rem 0 .25rem}
-.sub,.note{color:#555;font-size:.92em}.got{border-left:4px solid #2e7d4f;padding:.25rem .75rem;margin:.75rem 0}
-.lost{border-left:4px solid #b3261e;padding:.25rem .75rem;margin:.75rem 0}
-.manager{font-weight:600;margin:1rem 0}
-svg text{font:13px -apple-system,"Segoe UI",Helvetica,Arial,sans-serif;fill:#1d1d1f}
-table{border-collapse:collapse;width:100%;margin:.5rem 0 1rem}
-th,td{border-bottom:1px solid #ddd;padding:.35rem .5rem;text-align:left;vertical-align:top}th{background:#f5f5f7}
-"""
-
-
-def _where(t: Dict[str, Any]) -> str:
-    if t["where"] == AT_END:
-        return f"{t['status']} at the end"
-    return f"{t['status']} at the hand-off {t['where']}"
-
-
 def _plural(n: int, word: str = "term") -> str:
     return f"{n} {word}{'s' if n != 1 else ''}"
 
 
-def conclusions(record: Dict[str, Any], terms: Sequence[Dict[str, Any]]) -> List[str]:
-    """The plain conclusion, as HTML paragraphs: what you got as agreed, what was lost between agents, the manager's
-    line where the record names its purpose."""
+def _at(t: Dict[str, Any]) -> str:
+    """Where a term was owed, as the page names it."""
+    if t.get("k"):
+        return f"hand-off {t['k']} ({t['where']})"
+    if t.get("not_reached"):
+        return f"the step {t['not_reached']}, not reached"
+    return "the end"
+
+
+def _bucket(t: Dict[str, Any]) -> Tuple[int, str]:
+    if t.get("k"):
+        return t["k"], f"Hand-off {t['k']} · {t['where']}"
+    if t.get("not_reached"):
+        return 900, f"{t['not_reached']} · not reached"
+    return 1000, "At the end"
+
+
+def _names(ts: Sequence[Dict[str, Any]], most: int = 4) -> str:
+    names = [t["act"] for t in ts[:most]]
+    more = f", and {len(ts) - most} more" if len(ts) > most else ""
+    return ", ".join(names) + more
+
+
+def _then(t: Dict[str, Any]) -> str:
+    return "Held before it took effect." if t["held"] else "Written down; the work went on, as you set."
+
+
+def status_line(terms: Sequence[Dict[str, Any]]) -> Tuple[str, str]:
+    """(css class, the one sentence) of spec 2.1."""
+    n = len(terms)
+    kept = sum(1 for t in terms if t["status"] == KEPT)
+    held = next((t for t in terms if t["held"] and t["status"] in (CHANGED, LOST)), None)
+    if held is not None:
+        return CSS[held["status"]], (f"Held before the step {held['where']} took effect: {held['act']} was "
+                                     f"{held['status']} at hand-off {held['k']}. That step did not take effect.")
+    if n and kept == n:
+        return CSS[KEPT], f"Done. All {_plural(n)} arrived as agreed."
+    return CSS[CHANGED], f"Done. {kept} of {_plural(n)} arrived as agreed; the other {n - kept} are written below."
+
+
+def manager_line(record: Dict[str, Any], terms: Sequence[Dict[str, Any]]) -> Optional[str]:
+    """Spec 2.2: only when the record names its purpose; from the must and must-not terms only."""
+    purpose = record.get("purpose")
+    if not isinstance(purpose, str) or not purpose.strip():
+        return None
+    musts = [t for t in terms if t["modality"] in MUSTS]
+    k = len(musts)
+    gone = [t for t in musts if t["status"] in (CHANGED, LOST)]
+    open_ = [t for t in musts if t["status"] == NOT_PROVEN]
+    kept = [t for t in musts if t["status"] == KEPT]
+    head = f"Outcome for you: {purpose.strip()}."
+    if gone:
+        how = "/".join(sorted({t["status"] for t in gone}, key=[LOST, CHANGED].index))
+        return (f"{head} Not reached as agreed: {len(gone)} of the {k} must and must-not terms it rests on "
+                f"{'was' if len(gone) == 1 else 'were'} {how}: {_names(gone)}.")
+    if open_:
+        return (f"{head} {len(kept)} of the {k} must and must-not terms it rests on arrived as agreed; "
+                f"{len(open_)} still open: {_names(open_)}.")
+    return f"{head} All {k} must and must-not terms it rests on arrived as agreed."
+
+
+def conclusions(terms: Sequence[Dict[str, Any]]) -> str:
+    """Spec 2.3: the two blocks, What you got as agreed and What was lost between agents."""
     n = len(terms)
     kept = [t for t in terms if t["status"] == KEPT]
-    gone = [t for t in terms if t["status"] in (CHANGED, LOST)]
-    unchecked = [t for t in terms if t["status"] == NOT_CHECKED]
-    got = f"<b>What you got as agreed: {len(kept)} of {_plural(n)}</b>"
-    got += (": " + "; ".join(_e(t["act"]) for t in kept) + ".") if kept else "."
-    if gone:
-        lost = (f"<b>What was lost between agents: {len(gone)} of {_plural(n)}</b>: "
-                + "; ".join(f"{_e(t['act'])}: {_e(_where(t))}" for t in gone) + ".")
+    again = [t for t in kept if t["after_hold"]]
+    if n and len(kept) == n:
+        got = [f"All {_plural(n)} arrived as agreed, each proven at the level you set."]
+    elif kept:
+        got = [f"{len(kept)} of {_plural(n)} arrived as agreed: {_e(_names(kept))}."]
     else:
-        lost = "<b>What was lost between agents: nothing</b> that code checked."
-    out = [f'<p class="got">{got}</p>', f'<p class="lost">{lost}</p>']
-    if unchecked:
-        out.append(f'<p class="note">Not checked: {_plural(len(unchecked))}: '
-                   + "; ".join(f"{_e(t['act'])} ({_e(t['reason'])})" for t in unchecked) + ".</p>")
-    purpose = record.get("purpose")
-    if isinstance(purpose, str) and purpose.strip():
-        checked = n - len(unchecked)
-        if checked == 0:
-            verdict = "Nothing owed was checked, so its outcome is not known."
-        elif gone:
-            verdict = (f"It did not arrive as agreed: {len(gone)} of {_plural(checked)} owed by a step or at the end "
-                       f"{'was' if len(gone) == 1 else 'were'} changed or lost.")
+        got = [f"None of the {_plural(n)} can be shown as arrived as agreed."]
+    if again:
+        got.append(f"{len(again)} of them only because a hold stopped a step and it ran again: "
+                   + "; ".join(f"<b>{_e(t['act'])}</b>, at hand-off {t['k']} ({_e(t['where'])})" for t in again)
+                   + ".")
+    by_k = sorted((t for t in terms if t["status"] in (LOST, CHANGED, NOT_PROVEN)),
+                  key=lambda t: ([LOST, CHANGED, NOT_PROVEN].index(t["status"]), t.get("k") or 999))
+    lost_lines, open_lines = [], []
+    for t in by_k:
+        if t["status"] == LOST:
+            what = (f"agreed {_e(t['agreed'])}; nothing arrived at {_e(_at(t))}" if t.get("k") else
+                    f"agreed {_e(t['agreed'])}; not found at the end")
+            lost_lines.append(f'<li class="lost"><b>{_e(t["act"])}:</b> {what}. {_e(_then(t))}</li>')
+        elif t["status"] == CHANGED:
+            lost_lines.append(f'<li class="changed"><b>{_e(t["act"])}:</b> agreed {_e(t["agreed"])}, arrived '
+                              f'{_e(t["arrived"])}, at {_e(_at(t))}. {_e(_then(t))}</li>')
         else:
-            verdict = f"It arrived as agreed: {len(kept)} of {_plural(checked)} owed by a step or at the end kept."
-        out.append(f'<p class="manager">For the manager: the order was to {_e(purpose.strip())}. {_e(verdict)}</p>')
-    return out
+            open_lines.append(f'<li class="np"><b>{_e(t["act"])}:</b> {_e(t["reason"])}.</li>')
+    shown = lost_lines[:6]
+    more = len(lost_lines) - len(shown)
+    lost = ['<section class="lost-h"><h2>What was lost between agents</h2><ul>']
+    if not lost_lines and not open_lines:
+        lost.append("<li>Nothing was lost between agents.</li>")
+    elif not lost_lines:
+        lost.append(f"<li>Nothing was shown lost. {_plural(len(open_lines))} could not be proven:</li>")
+    lost += shown
+    if more:
+        lost.append(f"<li>{more} more in the table below.</li>")
+    lost.append("</ul>")
+    if open_lines:
+        lost += ["<h3>Not proven, so this page cannot say</h3><ul>"] + open_lines + ["</ul>"]
+    lost.append("</section>")
+    return ('<div class="two"><section class="got"><h2>What you got as agreed</h2><ul>'
+            + "".join(f"<li>{g}</li>" for g in got) + "</ul></section>" + "".join(lost) + "</div>")
 
 
-def render(record: Dict[str, Any], terms: Sequence[Dict[str, Any]], receipts: Sequence[Dict[str, Any]] = (),
-           *, title: str = "Statement: what arrived as agreed, and what was lost") -> str:
+U, GAP, TOP, W = 28, 14, 40, 14
+X = (40, 430, 820)
+
+
+def _ribbon(x1: float, a1: float, b1: float, x2: float, a2: float, b2: float, fill: str, op: float) -> str:
+    m = (x1 + x2) / 2
+    return (f'<path d="M{x1},{a1:.1f} C{m},{a1:.1f} {m},{a2:.1f} {x2},{a2:.1f} L{x2},{b2:.1f} C{m},{b2:.1f} {m},'
+            f'{b1:.1f} {x1},{b1:.1f} Z" fill="{fill}" fill-opacity="{op}"/>')
+
+
+def sankey(terms: Sequence[Dict[str, Any]]) -> str:
+    """Spec 2.4: agreed -> owed at -> what arrived; one term the same height everywhere; patterns for lost, not
+    proven and kept after a hold; every count in text; role img with the totals."""
+    n = len(terms)
+    if not n:
+        return "<p>No terms were confirmed for this order, so nothing could be checked.</p>"
     counts = {k: sum(1 for t in terms if t["status"] == k) for k in OUTCOMES}
-    body = [f"<h1>{_e(title)}</h1>",
-            '<p class="sub">Read by code from the confirmed record and the receipt of each hand-off. No AI reader '
-            "decided any line.</p>"]
-    body += conclusions(record, terms)
-    body.append(f'<p class="sub" data-kept="{counts[KEPT]}" data-changed="{counts[CHANGED]}" '
-                f'data-lost="{counts[LOST]}" data-not-checked="{counts[NOT_CHECKED]}">'
-                + " · ".join(f"{_e(LABELS[k])}: {counts[k]}" for k in OUTCOMES) + "</p>")
-    body.append(_sankey(terms))
-    body.append("<h2>Each term</h2><table><tr><th>term</th><th>outcome</th><th>where</th><th>why</th></tr>")
+    buckets: Dict[Tuple[int, str], List[Dict[str, Any]]] = {}
     for t in terms:
-        where = "the end" if t["where"] == AT_END else (f"hand-off {t['where']}" if t["where"] else "")
-        body.append(f"<tr><td>{_e(t['act'])}<br><span class=\"note\">{_e(t['commitment_id'])}</span></td>"
-                    f"<td>{_e(LABELS[t['status']])}</td><td>{_e(where)}</td><td>{_e(t['reason'])}</td></tr>")
-    body.append("</table>")
+        buckets.setdefault(_bucket(t), []).append(t)
+    steps = sorted(buckets)
+
+    def stack(sizes: Sequence[int]) -> List[float]:
+        y, pos = float(TOP), []
+        for s in sizes:
+            pos.append(y)
+            y += s * U + GAP
+        return pos
+
+    sy = stack([len(buckets[s]) for s in steps])
+    oy = stack([counts[k] for k in OUTCOMES])
+    height = max(sy[-1] + len(buckets[steps[-1]]) * U, oy[-1] + counts[OUTCOMES[-1]] * U) + 30
+    ay = TOP + (sy[-1] + len(buckets[steps[-1]]) * U - TOP - n * U) / 2
+    c = COLOURS
+    svg = ['<defs>'
+           f'<pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">'
+           f'<rect width="8" height="8" fill="{c[LOST]}" fill-opacity=".5"/><line x1="0" y1="0" x2="0" y2="8" '
+           f'stroke="{c[LOST]}" stroke-width="3"/></pattern>'
+           f'<pattern id="dots" width="7" height="7" patternUnits="userSpaceOnUse"><rect width="7" height="7" '
+           f'fill="{c[NOT_PROVEN]}" fill-opacity=".35"/><circle cx="3.5" cy="3.5" r="1.6" fill="{c[NOT_PROVEN]}"/>'
+           f'</pattern><pattern id="stripes" width="10" height="10" patternUnits="userSpaceOnUse" '
+           f'patternTransform="rotate(-45)"><rect width="10" height="10" fill="{c[KEPT]}" fill-opacity=".55"/>'
+           f'<line x1="0" y1="0" x2="0" y2="10" stroke="#fff" stroke-width="3"/></pattern></defs>']
+    a = ay
+    for i, s in enumerate(steps):
+        m = len(buckets[s])
+        svg.append(_ribbon(X[0] + W, a, a + m * U, X[1], sy[i], sy[i] + m * U, c["agreed"], .18))
+        a += m * U
+    oin = list(oy)
+    calls = []
+    for i, s in enumerate(steps):
+        y = sy[i]
+        for k in OUTCOMES:
+            for variant in (False, True):
+                group = [t for t in buckets[s] if t["status"] == k and t["after_hold"] == variant]
+                if not group:
+                    continue
+                h = len(group) * U
+                j = OUTCOMES.index(k)
+                fill, op = {LOST: ("url(#hatch)", 1), NOT_PROVEN: ("url(#dots)", 1)}.get(k, (c[k], .55))
+                if variant:
+                    fill, op = "url(#stripes)", 1
+                    calls.append((y + h / 2, f"{len(group)} kept after a hold here"))
+                if k in (LOST, CHANGED):
+                    calls.append((y + h / 2, f"{_names(group, 2)} {k} here"))
+                svg.append(_ribbon(X[1] + W, y, y + h, X[2], oin[j], oin[j] + h, fill, op))
+                y += h
+                oin[j] += h
+    svg.append(f'<rect x="{X[0]}" y="{ay:.1f}" width="{W}" height="{n * U}" fill="{c["agreed"]}"/>')
+    svg.append(f'<text class="lab" x="{X[0]}" y="{ay - 10:.1f}"><tspan font-weight="700">{n}</tspan> '
+               f'{"term" if n == 1 else "terms"} agreed</text>')
+    for i, s in enumerate(steps):
+        m = len(buckets[s])
+        svg.append(f'<rect x="{X[1]}" y="{sy[i]:.1f}" width="{W}" height="{m * U}" fill="#3a3a3c"/>')
+        svg.append(f'<text class="lab halo" x="{X[1] - 8}" y="{sy[i] + m * U / 2 + 4:.1f}" text-anchor="end">'
+                   f'{_e(s[1])} · <tspan font-weight="700">{m}</tspan></text>')
+    for j, k in enumerate(OUTCOMES):
+        if counts[k]:
+            svg.append(f'<rect x="{X[2]}" y="{oy[j]:.1f}" width="{W}" height="{counts[k] * U}" fill="{c[k]}"/>')
+        svg.append(f'<text class="lab" x="{X[2] + W + 8}" y="{oy[j] + max(counts[k], 1) * U / 2 + 5:.1f}" '
+                   f'fill="{c[k]}"><tspan font-weight="700">{counts[k]}</tspan> {_e(LABELS[k])}</text>')
+    for y, text in calls:
+        svg.append(f'<text class="call halo" x="{X[1] + W + 8}" y="{y + 4:.1f}">{_e(text)}</text>')
+    svg.append(f'<text class="col" x="{X[0]}" y="20">AGREED</text><text class="col" x="{X[1]}" y="20" '
+               f'text-anchor="middle">OWED AT</text><text class="col" x="{X[2]}" y="20">WHAT ARRIVED</text>')
+    label = (f"{_plural(n)} agreed: " + ", ".join(f"{counts[k]} {WORDS[k]}" for k in OUTCOMES))
+    return (f'<div class="scroll" tabindex="0" aria-label="drawing, scrolls sideways on a small screen">'
+            f'<svg class="sankey" viewBox="0 0 1040 {height:.0f}" role="img" aria-label="{_e(label)}">'
+            + "".join(svg) + "</svg></div>")
+
+
+def _table(terms: Sequence[Dict[str, Any]]) -> str:
+    rows = sorted(terms, key=lambda t: [LOST, CHANGED, NOT_PROVEN, KEPT].index(t["status"]))
+    out = ["<table><tr><th>term</th><th>agreed</th><th>arrived</th><th>owed at</th><th>proven by</th>"
+           "<th>what happened</th></tr>"]
+    for t in rows:
+        word = "kept after a hold" if t["after_hold"] else WORDS[t["status"]]
+        extra = ("held once, then put right" if t["after_hold"] else
+                 ("held" if t["held"] else "written down") if t["status"] in (LOST, CHANGED) else "")
+        out.append(f'<tr><td>{_e(t["act"])} ({_e(t["modality"].lower().replace("_", " "))})</td>'
+                   f'<td>{_e(t["agreed"])}</td><td>{_e(t["arrived"])}</td><td>{_e(_at(t))}</td>'
+                   f'<td>{_e(t["proven_by"])}</td><td class="{CSS[t["status"]]}"><b>{_e(word)}</b>'
+                   f'{(" · " + _e(extra)) if extra else ""}</td></tr>')
+    out.append("</table>")
+    return "".join(out)
+
+
+def _detail(receipts: Sequence[Dict[str, Any]]) -> str:
+    order = hand_offs(receipts)
+    out = ["<h2>Each hand-off, in detail</h2>"]
+    for r in receipts:
+        since = r.get("since_confirm_s")
+        rc = r.get("receipt") or {}
+        out.append(f'<h3>Hand-off {order.index(r.get("step")) + 1} · {_e(r.get("step"))}: '
+                   f'{_e("held" if r.get("decision") == "hold" else "passed")}</h3>'
+                   f'<p class="sub">time to verdict {_e(r.get("verdict_ms"))} ms'
+                   + (f"; {_e(since)} s after the confirm" if since is not None else "")
+                   + f"; receipt {_e(rc.get('receipt_id', ''))}</p>")
+        out.append("<table><tr><th>term</th><th>field</th><th>owed</th><th>arrived</th><th>status</th>"
+                   "<th>why</th></tr>")
+        for x in rc.get("lines") or []:
+            out.append(f"<tr><td>{_e(x.get('commitment_id'))}</td><td>{_e(x.get('field'))}</td>"
+                       f"<td>{_e(_value(x.get('field', ''), x.get('owed')))}</td>"
+                       f"<td>{_e(_value(x.get('field', ''), x.get('value')))}</td><td>{_e(x.get('status'))}</td>"
+                       f"<td>{_e(x.get('reason'))}</td></tr>")
+        out.append("</table>")
+    return "".join(out)
+
+
+STYLE = """
+body{font:15px/1.5 -apple-system,"Segoe UI",Helvetica,Arial,sans-serif;color:#1d1d1f;margin:2rem auto;max-width:1040px;
+padding:0 1rem}
+h1{font-size:1.5rem;margin:0 0 .25rem}h2{font-size:1.1rem;margin:1.25rem 0 .4rem}
+.sub{color:#555;margin:0 0 1rem;font-size:.92em}
+.status{font-weight:700;margin:.25rem 0}
+.manager{background:#f5f5f7;border-left:4px solid #1d1d1f;padding:.6rem .9rem;margin:1rem 0}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:1rem;margin:1rem 0}
+.two section{border:1px solid #e5e5ea;border-radius:8px;padding:.8rem 1rem}.two h2{margin-top:0}
+.two ul{margin:.2rem 0 0;padding-left:1.1rem}.two li{margin:.3rem 0}
+.got h2{color:#1d6b2f}.lost-h h2{color:#a40e26}h3{font-size:.95rem;margin:.8rem 0 .2rem;color:#555}
+svg{width:100%;height:auto;display:block;margin:.5rem 0 1rem}
+.lab{font:13px -apple-system,"Segoe UI",Helvetica,Arial,sans-serif;fill:#1d1d1f}
+.call{font:italic 12px -apple-system,"Segoe UI",Helvetica,Arial,sans-serif;fill:#1d1d1f}
+.col{font:600 11px -apple-system,"Segoe UI",Helvetica,Arial,sans-serif;fill:#6e6e73;letter-spacing:.06em}
+.halo{paint-order:stroke;stroke:#fff;stroke-width:4px;stroke-linejoin:round}
+table{border-collapse:collapse;width:100%;font-size:13px;margin:.5rem 0 1rem}
+th,td{border-bottom:1px solid #e5e5ea;padding:.4rem .5rem;text-align:left;vertical-align:top}
+th{background:#f5f5f7}.kept{color:#1d6b2f}.changed{color:#8a5100}.lost{color:#a40e26}.np{color:#6e6e73}
+.scroll{overflow-x:auto}
+@media (max-width:640px){.two{grid-template-columns:1fr}.scroll svg{min-width:760px}table{font-size:12px}}
+"""
+
+
+def _title(record: Dict[str, Any]) -> str:
+    order = " ".join(str(record.get("order") or "").split())
+    first = order.split(". ")[0].rstrip(".")
+    return first if len(first) <= 90 else first[:87].rstrip() + "..."
+
+
+def render(record: Dict[str, Any], terms: Sequence[Dict[str, Any]], receipts: Sequence[Dict[str, Any]] = ()) -> str:
+    n = len(terms)
+    title = f"What arrived as agreed: {_title(record)}"
+    at = str(record.get("confirmed_at") or "")[:16].replace("T", " ")
+    cls, line = status_line(terms)
+    body = [f"<h1>{_e(title)}</h1>",
+            f'<p class="sub">{_plural(n)} confirmed {_e(at)} · {_plural(len(hand_offs(receipts)), "hand-off")} · '
+            "read from the record and each hand-off by code</p>",
+            f'<p class="status {cls}">{_e(line)}</p>']
+    m = manager_line(record, terms)
+    if m:
+        head, _, rest = m.partition(": ")
+        body.append(f'<p class="manager"><b>{_e(head)}:</b> {_e(rest)}</p>')
+    body.append(conclusions(terms))
+    counts = {k: sum(1 for t in terms if t["status"] == k) for k in OUTCOMES}
+    body.append(f'<p class="sub" data-kept="{counts[KEPT]}" data-changed="{counts[CHANGED]}" '
+                f'data-lost="{counts[LOST]}" data-not-proven="{counts[NOT_PROVEN]}">'
+                + " · ".join(f"{_e(LABELS[k])}: {counts[k]}" for k in OUTCOMES) + "</p>")
+    body.append(sankey(terms))
+    body.append(_table(terms))
     if receipts:
-        body.append("<h2>Hand-offs</h2><table><tr><th>hand-off</th><th>verdict</th><th>time to verdict</th>"
-                    "<th>since confirm</th><th>receipt</th></tr>")
-        for r in receipts:
-            since = r.get("since_confirm_s")
-            body.append(f"<tr><td>{_e(r.get('step'))}</td><td>{_e(r.get('decision'))}</td>"
-                        f"<td>{_e(r.get('verdict_ms'))} ms</td>"
-                        f"<td>{_e('' if since is None else f'{since} s')}</td>"
-                        f"<td>{_e((r.get('receipt') or {}).get('receipt_id', ''))}</td></tr>")
-        body.append("</table>")
-    body.append('<p class="note">Kept: the entry is there, the value matches the record, and the proof reaches the '
-                "agreed grade. Changed or lost: code found another value, or none, at the hand-off named. Not checked: "
-                "no step owed the term and no code checks it at the end; its grade waits for the judge agreed.</p>")
-    return ("<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
+        body.append(_detail(receipts))
+    body.append('<h2>How to read this page</h2><ul class="sub">'
+                "<li><b>Kept as agreed</b>: the term was owed, the entry is there, the value matches the record, the "
+                "proof reaches the agreed level.</li>"
+                "<li><b>Kept after a hold</b>: kept, but only because a hold stopped a step and the step ran again "
+                "with the agreed value.</li>"
+                "<li><b>Changed</b>: an entry arrived with a different value than the record.</li>"
+                "<li><b>Lost</b>: the term was owed at a hand-off and no entry arrived there.</li>"
+                "<li><b>Not proven</b>: no proof at the agreed level: no proof came, or a person has not answered "
+                "yet. It may still have arrived.</li></ul>")
+    return ("<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" "
+            "content=\"width=device-width, initial-scale=1\">"
             f"<title>{_e(title)}</title><style>{STYLE}</style></head><body>\n" + "\n".join(body)
             + "\n</body></html>\n")
 

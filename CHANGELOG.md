@@ -3,13 +3,14 @@
 ## 0.3.0, 2026-12-02
 
 - Each term is secured before the work starts. A term of `record.json` may carry `due`: the name of the binding step that owes it, or `end`. A step of `binding.json` may carry `name`; a step with no name is `step 1`, `step 2` and so on.
-- `as-agreed show` gives one line under each term: how it is proven, its setting and its due step. A term is proven in one of three ways. Code runs a check, or code compares the value at its key. Or an agreed judge gives a grade: a person, or the agent's own words. The last line counts the terms that have a proof route and a due step.
-- `as-agreed confirm` refuses while a MUST or MUST_NOT term has no proof route or no due step. It names each such term and what it lacks, and it writes nothing.
+- `as-agreed show` gives three lines under each term: how it is proven, which step owes it, and what happens if it is lost. A term is proven in one of three ways. Code runs a check, or code compares the value at its key. Or an agreed judge gives a grade: a person, or the agent's own words. The last line says if all terms are secured.
+- `as-agreed confirm` refuses while a MUST or MUST_NOT term has no proof route or no due step. It names each such term and what it lacks. It writes nothing.
 - A step owes only the terms whose `due` names it. A term with no `due` keeps the step's `serves` list, as in 0.2.3. A term due at the end, or owed by no step, is not checked at a hand-off. So a faithful step is no longer held for a term that a later step owes.
 - The hook writes a receipt for each checked call to `runs/<session>/receipts.jsonl`. The receipt holds only the terms that the step owes. Each line also gives the time to the verdict, in milliseconds, and the time since the person confirmed. `hook.jsonl` gives the time to the verdict too.
 - The plugin also runs the hook when Claude Code stops a turn. The hook then writes `runs/<session>/statement.html`, the Statement of the task. It does not stop the end of a turn.
-- The Statement opens with two plain lines. The first says what you got as agreed. The second says what was lost between agents, and at which hand-off. If the record has a `purpose`, one more line tells the manager if the order arrived as agreed. Below, a Sankey chart goes from the agreed terms to kept as agreed, changed, lost and not checked. The page loads nothing.
-- At the end, a term due at the end is checked by its check, if code can run it. A check that runs a command is not run by the hook. A term proven by a judge reads "not checked" until the judge grades it.
+- The Statement opens with one line on the outcome. If the record has a `purpose`, a line for the manager follows. It counts only the MUST and MUST_NOT terms. Then come two parts: what you got as agreed, and what was lost between agents, with the hand-off. A Sankey chart starts from the agreed terms and goes through the hand-off that owed each one. It ends at what arrived: kept as agreed, lost, changed or not proven. A table and each hand-off in detail follow. The page loads nothing.
+- A step that was held and then ran again with the agreed value shows as kept after a hold.
+- At the end, a term due at the end is checked by its check, if code can run it. A check that runs a command is not run by the hook. A term proven by a judge reads "not proven" until the judge grades it.
 - `as-agreed demo --outcome` runs an invented order of two steps. The confirm refuses a draft, and the person confirms the secured record once. A payment over its limit is held, and the Statement is written. The folder is kept, so you can open the page.
 - The capture example now carries a due step and a proof route for each term.
 

@@ -73,19 +73,27 @@ class SecureAndConfirm(Base):
     def test_show_lists_proof_setting_and_due_step_for_each_term(self):
         code, text = capture.show(self.folder)
         self.assertEqual(code, 0)
-        self.assertIn("proven by: code compares the value at due; setting: hold (default for a MUST term); "
-                      "due: step draft", text)
-        self.assertIn("proven by: a check code runs (path_exists); setting: hold (default for a MUST term); "
-                      "due: at the end", text)
-        self.assertIn("proven by: an agreed judge, a person's judgment, as a grade; setting: record (default); "
-                      "due: at the end (no due step)", text)
-        self.assertIn("Secured: 4 of 4 terms have a proof route; 3 of 3 must or must-not terms have a due step.", text)
+        for line in ("        Proven by:  code compares the value the step delivers with the agreed one\n"
+                     "        Owed by:    the step draft\n"
+                     "        If lost:    stop before the act (the default for a must term)",
+                     "        Proven by:  code checks that report.md exists\n"
+                     "        Owed by:    checked once, at the end (not at each hand-off)",
+                     "        Proven by:  you decide, at the end; the page will ask you\n"
+                     "        Owed by:    checked once, at the end (not at each hand-off)\n"
+                     "        If lost:    write it down and go on (the default)"):
+            self.assertIn(line, text)
+        self.assertIn("All 4 terms are secured: each one says how it is proven and which step owes it.", text)
 
     def test_a_set_setting_is_shown(self):
         rec = self.rec()
         rec["commitments"][1]["setting"] = "ask"
         self.put(rec)
-        self.assertIn("setting: ask; due: step pay", capture.show(self.folder)[1])
+        self.assertIn("Owed by:    the step pay\n        If lost:    ask you first", capture.show(self.folder)[1])
+
+    def test_the_agents_own_words_are_named_as_such(self):
+        rec = self.rec()
+        rec["commitments"][3]["acceptance_criteria"][0]["text"] = "agreed grade: the agent's own words. polite"
+        self.assertEqual(secure.plain_route(rec["commitments"][3]), "the agent's own words (stated, not checked by code)")
 
     def test_the_example_is_secured(self):
         self.assertEqual(secure.unsecured(self.rec(), self.binding()), [])
@@ -125,8 +133,10 @@ class SecureAndConfirm(Base):
         before = Path(self.folder, "record.json").read_bytes()
         code, text = capture.confirm(self.folder, tty=os.devnull)
         self.assertEqual(code, 2)
-        self.assertIn("pay-within-limit: no due step", text)
-        self.assertIn("nothing was written", text)
+        self.assertIn("1 of 4 terms are not secured yet, so the list cannot be confirmed.", text)
+        self.assertIn(" 2. MUST  pay the supplier invoice (pay-within-limit)\n        Missing: the step that owes it",
+                      text)
+        self.assertIn("Nothing is confirmed. Fix the 1 terms above, then run as-agreed confirm again.", text)
         self.assertEqual(Path(self.folder, "record.json").read_bytes(), before)
 
     def test_a_secured_record_reaches_the_name_prompt(self):
@@ -230,42 +240,58 @@ class OutcomeView(Base):
         res = outcome.classify(self.rec(), self.jsonl(os.path.join(self.run_dir(), "receipts.jsonl")), root=self.dir)
         by = {t["commitment_id"]: (t["status"], t["where"]) for t in res}
         self.assertEqual(by, {"note-due-date": ("lost", "draft"), "pay-within-limit": ("changed", "pay"),
-                              "summary-saved": ("lost", "the end"), "polite-note": ("not checked", None)})
+                              "summary-saved": ("lost", "the end"), "polite-note": ("not proven", None)})
+
+    def test_kept_after_a_hold_when_the_step_runs_again(self):
+        html = self.page("draft-faithful", "pay-widened", "pay-faithful", report=True)
+        self.assertIn("1 of them only because a hold stopped a step and it ran again: <b>pay the supplier invoice</b>, "
+                      "at hand-off 2 (pay).", html)
+        self.assertIn("kept after a hold</b> · held once, then put right", html)
+        self.assertIn("Done. 3 of 4 terms arrived as agreed; the other 1 are written below.", html)
 
     def test_kept_when_the_end_check_finds_the_file(self):
         html = self.page("draft-faithful", "pay-faithful", report=True)
         self.assertIn('data-kept="3"', html)
-        self.assertIn('data-not-checked="1"', html)
-        self.assertIn("What you got as agreed: 3 of 4 terms", html)
-        self.assertIn("What was lost between agents: nothing", html)
+        self.assertIn('data-not-proven="1"', html)
+        self.assertIn("3 of 4 terms arrived as agreed: draft the payment note with its due date, pay the supplier "
+                      "invoice, save the summary to report.md.", html)
+        self.assertIn("Nothing was shown lost. 1 term could not be proven:", html)
+        self.assertIn("keep the note polite:</b> waiting for your answer.", html)
 
     def test_the_sankey_and_the_two_conclusions(self):
         html = self.page("draft-lost", "pay-widened")
-        self.assertIn("<svg", html)
         self.assertIn('class="sankey"', html)
-        for label in ("Agreed: 4 terms", "Kept as agreed: 0", "Changed: 1", "Lost: 2", "Not checked: 1"):
+        self.assertIn('aria-label="4 terms agreed: 0 kept as agreed, 2 lost, 1 changed, 1 not proven"', html)
+        for label in ("AGREED", "OWED AT", "WHAT ARRIVED", "Hand-off 1 · draft · <tspan font-weight=\"700\">1",
+                      "Hand-off 2 · pay", "At the end · <tspan font-weight=\"700\">2",
+                      "<tspan font-weight=\"700\">0</tspan> Kept as agreed", "<tspan font-weight=\"700\">2</tspan> Lost",
+                      "url(#hatch)", "url(#dots)"):
             self.assertIn(label, html)
-        self.assertIn("What you got as agreed: 0 of 4 terms", html)
-        self.assertIn("What was lost between agents: 3 of 4 terms", html)
-        self.assertIn("pay the supplier invoice: changed at the hand-off pay", html)
-        self.assertIn("draft the payment note with its due date: lost at the hand-off draft", html)
+        self.assertIn("None of the 4 terms can be shown as arrived as agreed.", html)
+        self.assertIn("<b>pay the supplier invoice:</b> agreed at most 18,400 USD, arrived 19800, at hand-off 2 (pay). "
+                      "Held before it took effect.", html)
+        self.assertIn("<b>draft the payment note with its due date:</b> agreed 2026-12-20; nothing arrived at hand-off 1 "
+                      "(draft). Held before it took effect.", html)
+        self.assertIn("Held before the step draft took effect: draft the payment note with its due date was lost at "
+                      "hand-off 1.", html)
         self.assertLess(html.index("What you got as agreed"), html.index("<svg"))
+        self.assertLess(html.index("<svg"), html.index("Each hand-off, in detail"))
 
     def test_the_manager_line_when_the_record_names_the_purpose(self):
         html = self.page("draft-faithful", "pay-widened", report=True)
-        self.assertIn("For the manager: the order was to pay the supplier on time and within the agreed amount. "
-                      "It did not arrive as agreed: 1 of 3 terms owed by a step or at the end was changed or lost.",
+        self.assertIn("<b>Outcome for you:</b> pay the supplier on time and within the agreed amount. Not reached as "
+                      "agreed: 1 of the 3 must and must-not terms it rests on was changed: pay the supplier invoice.",
                       html)
 
     def test_no_manager_line_without_a_purpose(self):
         rec = self.rec()
         del rec["purpose"]
         self.put(rec)
-        self.assertNotIn("For the manager", self.page("draft-faithful"))
+        self.assertNotIn("Outcome for you", self.page("draft-faithful"))
 
     def test_the_page_loads_nothing(self):
         html = self.page("draft-lost", "pay-widened")
-        self.assertIsNone(re.search(r"https?://|<script|src=|<link|@import|url\(", html.replace(
+        self.assertIsNone(re.search(r"https?://|<script|src=|<link|@import|url\((?!#)", html.replace(
             'xmlns="http://www.w3.org/2000/svg"', "")))
 
     def test_values_are_escaped(self):
@@ -291,12 +317,13 @@ class ThePluginAndTheDemo(unittest.TestCase):
             with contextlib.redirect_stdout(out):
                 self.assertEqual(run_outcome_demo(work), 0)
             text = out.getvalue()
-            self.assertIn("pay-within-limit: no due step", text)
+            self.assertIn("(pay-within-limit)", text)
+            self.assertIn("Missing: the step that owes it", text)
             self.assertIn("What you got as agreed: 2 of 4 terms", text)
             self.assertIn("pay the supplier invoice, changed at the hand-off pay", text)
             page = Path(work, ".as-agreed", "runs", "example", "statement.html").read_text(encoding="utf-8")
             self.assertIn('class="sankey"', page)
-            self.assertLessEqual(len(text.splitlines()), 14)
+            self.assertLessEqual(len(text.splitlines()), 32)
         finally:
             shutil.rmtree(work)
 

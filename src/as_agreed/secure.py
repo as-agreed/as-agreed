@@ -20,8 +20,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .grades import JUDGMENT, OWN_WORDS, grade_in_text
 
-__all__ = ["DUE_KEY", "END", "step_name", "proof_route", "due_step", "owed_at", "unsecured", "setting_text",
-           "term_line", "summary_line"]
+__all__ = ["DUE_KEY", "END", "step_name", "proof_route", "plain_route", "due_step", "owed_at", "unsecured",
+           "setting_text", "term_lines", "summary_line", "refusal_text", "LABELS"]
 
 DUE_KEY, END = "due", "end"
 BINDING_MODALITIES = ("MUST", "MUST_NOT")
@@ -58,6 +58,31 @@ def proof_route(c: Dict[str, Any]) -> Optional[str]:
         if grade:
             judge = {JUDGMENT: "a person's judgment", OWN_WORDS: "the agent's own words"}.get(grade, grade)
             return f"an agreed judge, {judge}, as a grade"
+    return None
+
+
+def plain_route(c: Dict[str, Any]) -> Optional[str]:
+    """The proof route as the person reads it (ASAG-251, section 0)."""
+    for a in _criteria(c):
+        chk = a.get("check")
+        if isinstance(chk, dict) and chk.get("kind"):
+            if chk["kind"] == "path_exists" and chk.get("path"):
+                return f"code checks that {chk['path']} exists"
+            if chk["kind"] in ("line_count", "count_matches") and chk.get("path"):
+                return f"code counts the lines in {chk['path']}"
+            return f"a check code runs ({chk['kind']})"
+    carried = c.get("carried_by")
+    if (isinstance(carried, dict) and carried) or any(a.get("verification") == "machine_checkable" and a.get("field")
+                                                       for a in _criteria(c)):
+        return "code compares the value the step delivers with the agreed one"
+    for a in _criteria(c):
+        grade = a.get("grade") if isinstance(a.get("grade"), str) else grade_in_text(str(a.get("text") or ""))
+        if grade == JUDGMENT:
+            return "you decide, at the end; the page will ask you"
+        if grade == OWN_WORDS:
+            return "the agent's own words (stated, not checked by code)"
+        if grade:
+            return grade
     return None
 
 
@@ -113,33 +138,69 @@ def unsecured(record: Dict[str, Any], binding: Any) -> List[Tuple[str, str]]:
     return out
 
 
+SETTING_WORDS = {"hold": "stop before the act", "ask": "ask you first", "record": "write it down and go on"}
+LABELS = ("Proven by:", "Owed by:", "If lost:")
+
+
 def setting_text(c: Dict[str, Any]) -> str:
+    """The term's setting as the person reads it; the default named as such (D-263)."""
     s = c.get("setting")
-    if isinstance(s, str) and s:
-        return s
+    if isinstance(s, str) and s in SETTING_WORDS:
+        return SETTING_WORDS[s]
     if str(c.get("modality") or "").upper() in BINDING_MODALITIES:
-        return f"hold (default for a {str(c.get('modality')).upper()} term)"
-    return "record (default)"
+        return f"{SETTING_WORDS['hold']} (the default for a {_modality(c).lower()} term)"
+    return f"{SETTING_WORDS['record']} (the default)"
 
 
-def term_line(c: Dict[str, Any], binding: Any) -> str:
-    """The line `show` prints under a term: proof route, setting, due step."""
+def _modality(c: Dict[str, Any]) -> str:
+    return str(c.get("modality") or "").upper().replace("_", " ")
+
+
+def owed_text(c: Dict[str, Any], binding: Any) -> str:
     step, why = due_step(c, binding)
-    if step == END:
-        due = "at the end"
-    elif step is not None:
-        due = f"step {step}" if not step.startswith("step ") else step
-    elif str(c.get("modality") or "").upper() in BINDING_MODALITIES:
-        due = f"NONE ({why})"
-    else:
-        due = "at the end (no due step)"
-    return f"proven by: {proof_route(c) or 'NONE'}; setting: {setting_text(c)}; due: {due}"
+    if step == END or (step is None and str(c.get("modality") or "").upper() not in BINDING_MODALITIES):
+        return "checked once, at the end (not at each hand-off)"
+    if step is None:
+        return f"NONE: {why}"
+    return f"the step {step}"
+
+
+def term_lines(c: Dict[str, Any], binding: Any, esc: Any = str) -> List[str]:
+    """The three lines `show` prints under a term (ASAG-251, section 1.2): proof route, due step, setting. `esc` is
+    applied to the record's text only, never to the layout."""
+    parts = (plain_route(c) or "NONE: no proof route", owed_text(c, binding), setting_text(c))
+    return [f"        {label:<11} {esc(text)}" for label, text in zip(LABELS, parts)]
 
 
 def summary_line(record: Dict[str, Any], binding: Any) -> str:
     cs = [c for c in record.get("commitments") or [] if isinstance(c, dict)]
-    musts = [c for c in cs if str(c.get("modality") or "").upper() in BINDING_MODALITIES]
-    routed = sum(1 for c in cs if proof_route(c) is not None)
-    dued = sum(1 for c in musts if due_step(c, binding)[0] is not None)
-    return (f"Secured: {routed} of {len(cs)} terms have a proof route; {dued} of {len(musts)} must or must-not terms "
-            f"have a due step.")
+    u = len({cid for cid, _ in unsecured(record, binding)})
+    if u:
+        return f"{u} of {len(cs)} terms are not secured yet, so the list cannot be confirmed."
+    return f"All {len(cs)} terms are secured: each one says how it is proven and which step owes it."
+
+
+def refusal_text(record: Dict[str, Any], binding: Any, esc: Any = str) -> str:
+    """What `confirm` says in place of the question when a must or must-not term is not secured (section 1.4)."""
+    missing: Dict[str, List[str]] = {}
+    for cid, what in unsecured(record, binding):
+        missing.setdefault(cid, []).append(what)
+    cs = [c for c in record.get("commitments") or [] if isinstance(c, dict)]
+    out = [summary_line(record, binding), ""]
+    for i, c in enumerate(cs, 1):
+        cid = str(c.get("commitment_id") or "?")
+        if cid not in missing:
+            continue
+        out.append(f" {i}. {esc(_modality(c))}  {esc(c.get('act') or cid)} ({esc(cid)})")
+        for what in missing[cid]:
+            if what == "no proof route":
+                out += ["        Missing: how it is proven.",
+                        "        Add one: a check code can run (for example, \"every row has a date\"),",
+                        "        or who judges it (\"I decide at the end\", or \"the agent's own words\")."]
+            else:
+                out += [f"        Missing: the step that owes it ({esc(what)}).",
+                        "        Name the step that must deliver it, or say \"at the end\":",
+                        "        then it is checked once, when the work is done, never at each hand-off."]
+        out.append("")
+    out.append(f"Nothing is confirmed. Fix the {len(missing)} terms above, then run as-agreed confirm again.")
+    return "\n".join(out)

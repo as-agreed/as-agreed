@@ -421,7 +421,7 @@ def show_lines(rec: Dict[str, Any], where: str = "record.json", binding: Any = _
         unit = str(c.get("commitment_id") or "?")
         said, _ = _said(c)
         lines += ["", f"{_safe(unit)}  {_safe(c.get('modality') or '')}"]
-        lines.append(f"  {_safe(secure.term_line(c, None if binding is _UNSET else binding))}")
+        lines += secure.term_lines(c, None if binding is _UNSET else binding, esc=_safe)
         for key in ("commitment_id", "said"):
             lines += [f"    {mark_line(m)}" for m in by_term.get((unit, key), [])]
         for path, value in terms(c):
@@ -570,11 +570,9 @@ def confirm(folder: Optional[str] = None, tty: str = TTY) -> Tuple[int, str]:
         return 2, f"confirm: {_safe(' '.join(str(e).split()))}; nothing was written"
     if not isinstance(rec, dict):
         return 2, "confirm: record.json is not a JSON object; nothing was written"
-    missing = secure.unsecured(rec, json.loads(raw[1].decode("utf-8")))
-    if missing:  # 0.3.0: every must or must-not term is secured before the person confirms (D-395)
-        return 2, ("confirm: refused; each must or must-not term needs a proof route and a due step before it is "
-                   "confirmed: " + "; ".join(f"{_safe(u)}: {_safe(w)}" for u, w in missing)
-                   + ". Add them to record.json or binding.json, then run confirm again; nothing was written")
+    binding_now = json.loads(raw[1].decode("utf-8"))
+    if secure.unsecured(rec, binding_now):  # 0.3.0: each must or must-not term secured before the confirm (D-395)
+        return 2, secure.refusal_text(rec, binding_now, esc=_safe)
     try:
         fd = os.open(tty, os.O_RDWR | getattr(os, "O_NOCTTY", 0))
     except OSError as e:
