@@ -1,6 +1,6 @@
 # Changes
 
-## Next version (not released)
+## Not released
 
 - In a folder without a record, Claude Code shows As-Agreed and its mode. It names the next step: give your task with its limit or date.
 - With a record, it shows the same as in 0.3.2.
