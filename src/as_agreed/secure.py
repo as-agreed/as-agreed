@@ -163,6 +163,13 @@ def _only(c: Dict[str, Any], keys: set) -> Dict[str, Any]:
     return v
 
 
+def _arrives(outputs: Any, key: str) -> bool:
+    """The key holds a value in the delivery: in a mapping, or in at least one row of a list result (ASAG-310)."""
+    from .drift import MISSING, Rows, get_rows
+    v = get_rows(outputs, key)
+    return any(x is not MISSING for x in v) if isinstance(v, Rows) else v is not MISSING
+
+
 def hop_view(record: Dict[str, Any], step: Dict[str, Any], index: int, *, outputs: Optional[Dict[str, Any]] = None,
              last: bool = False, arrived: Any = (), binding: Any = None) -> Tuple[List[str], Dict[str, Any]]:
     """(the ids the step at `index` owes, the record as this hand-off is checked against it).
@@ -194,7 +201,7 @@ def hop_view(record: Dict[str, Any], step: Dict[str, Any], index: int, *, output
         if (due == name) if due is not None else (cid in serves):
             owed.append(cid)
         elif outputs is not None and (due == END or (due is None and cid not in served)) and keys:
-            here = {k for k in keys if get_path(outputs, k) is not MISSING}
+            here = {k for k in keys if _arrives(outputs, k)}
             gone = {k for k in keys - here if (cid, k) in seen_keys} if STICKY else set()
             if here or gone:
                 owed.append(cid)

@@ -601,14 +601,15 @@ def by_row(decide: Any, field: str, value: Any, agreed: Any) -> Finding:
 
 
 class Declared:
-    """What one link declares: its `commitments` records, the keys of a structured output, or nothing (prose)."""
+    """What one link declares: its `commitments` records, the keys of a structured output, the rows of a result
+    written as a list of mappings (ASAG-310: each carried key is read in each row), or nothing (prose)."""
 
     def __init__(self, outputs: Any, *, delivered: bool = False, on_missing_key: str = "dropped"):
         if on_missing_key not in MISSING_KEY_MODES:
             raise ValueError(f"on_missing_key is one of {', '.join(MISSING_KEY_MODES)}, not {on_missing_key!r}")
         self.delivered = delivered
         self.on_missing_key = on_missing_key
-        self.fields: Optional[Dict[str, Any]] = None
+        self.fields: Any = None  # a mapping, or a list of row mappings
         self.records: Optional[List[Dict[str, Any]]] = None
         if isinstance(outputs, str):
             return
@@ -620,6 +621,8 @@ class Declared:
                 if not isinstance(recs, list) or not all(isinstance(r, dict) for r in recs):
                     raise ValueError("`commitments` in a step's outputs must be a list of records (mappings)")
                 self.records = recs
+        elif isinstance(data, list) and all(isinstance(r, dict) for r in data):
+            self.fields = data
 
     def parent(self, record: Mapping, ids: Set[str]) -> Optional[str]:
         """The as-agreed commitment a record derives from, or None: it resolves to nothing.
@@ -784,7 +787,7 @@ def _one_carried(c: Commitment, path: str, value: Any) -> Finding:
 
 def _carried(c: Commitment, state: Declared) -> List[Finding]:
     """A structured output with no `commitments` key: only the fields `carried_by` names are declared."""
-    fields = state.fields or {}
+    fields = state.fields if state.fields is not None else {}
     carried = c.carried_by or {}
     out: List[Finding] = []
     for path in c.field_paths():
@@ -810,7 +813,7 @@ def _carried_present(c: Commitment, state: Declared) -> List[Finding]:
     present would mean that moving a number to another key removes its check instead of failing it, and the
     reflective retry would teach a model which key is watched.
     """
-    fields = state.fields or {}
+    fields = state.fields if state.fields is not None else {}
     also = {}
     for path, key in (c.carried_by or {}).items():
         crit = c.criterion(path.partition(".")[2]) if path.startswith("acceptance_criteria.") else None
@@ -823,7 +826,7 @@ def _carried_present(c: Commitment, state: Declared) -> List[Finding]:
 def _payload_only(c: Commitment, state: Declared) -> List[Finding]:
     """What a payload decides without any record of its own: a machine_checkable criterion by the key it names,
     and every key `carried_by` names."""
-    fields = state.fields or {}
+    fields = state.fields if state.fields is not None else {}
     out = []
     for crit in c.acceptance_criteria:
         if crit.verification == "machine_checkable":

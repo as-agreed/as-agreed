@@ -5,6 +5,7 @@
 - "Kept as agreed" counts only results. A brief to a subagent that restates the agreed values is counted apart, as "passed on". Until the results arrive, the band reads, for example, "passed on 6 · Kept as agreed 0 of 6 · held 0 · unchecked 0 · no result yet 6". A brief that changes a value is still a break.
 - Bind each result. The skill and the prompt line tell the agent to bind the write of each result file that the next step uses, and the final deliverable. Each result is checked against the record when it is written.
 - A list is checked row by row. When a carried key's path meets a list of rows, the key is read in each row. A row that breaks the term, or has no key, breaks it at that step, and the reason names the row: "row 2 of 3". A list of numbers or dates against a bound is checked value by value too. A result with no rows is not kept. A list of values against `in` or `not_in` was already checked member by member, and lists against lists item by item (0.3.3).
+- A result written as a JSON list of rows is read row by row, the same way, and is no longer refused. In Watch, a result the hook cannot read (no JSON, a single value, a list of plain values) no longer stops the step. Its terms go on the receipt as unchecked, and the agent is told how to write it. Ask me and Proactive still refuse it.
 
 Known limits:
 

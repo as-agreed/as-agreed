@@ -40,7 +40,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from .band import _AT, _own_dir, _own_file
 from .commitment import Commitment
-from .drift import FAITHFUL, MISSING, decide_value, get_path
+from .drift import FAITHFUL, MISSING, Rows, by_row, decide_value, get_rows
 
 GRADES = ("system of record", "system entry", "tool result", "the agent's own words", "a person's judgment")
 FROM_RECORD = ("obligor", "obligee", "act", "modality")
@@ -343,11 +343,14 @@ def _line(c: Commitment, path: str, values: Mapping[str, Any], evidence: Mapping
                         "no key carries this field, so no code can check it at this hop", None, ran_by)
     ev = _evidence(evidence, key)
     # the key as the check reads it, a dotted path into nested values; a flat key that holds the dot too (ASAG-300)
-    value = values[key] if key in values else get_path(values, key)
-    if value is MISSING:
+    value = values[key] if isinstance(values, Mapping) and key in values else get_rows(values, key)
+    if value is MISSING or (isinstance(value, Rows) and value and all(v is MISSING for v in value)):
         return TermLine(c.commitment_id, path, owed, None, LOST, f"owed, and its key {key} is not in the delivery",
                         ev, ran_by)
-    f = decide_value(c, path, MISSING if value is None else value)
+    # a key read through a list is decided row by row, the first breaking row named (ASAG-310)
+    f = by_row(lambda v: decide_value(c, path, MISSING if v is None else v), path, value, owed)
+    if isinstance(value, Rows):
+        value = [None if v is MISSING else v for v in value]
     if f.drift_class in FAITHFUL:
         return _party(c, TermLine(c.commitment_id, path, owed, value, KEPT, f.reason, ev, ran_by))
     if f.drift_class is None:
@@ -384,8 +387,9 @@ def read_hop(record: Any, delivery: Mapping[str, Any], *, hop: str, owed: Option
         due = [by_id[i] for i in owed]
     values = delivery.get("values") or {}
     evidence = delivery.get("evidence") or {}
-    if not isinstance(values, Mapping) or not isinstance(evidence, Mapping):
-        raise ValueError("a delivery's values and evidence are mappings")
+    rows = isinstance(values, list) and all(isinstance(r, Mapping) for r in values)  # a result as rows (ASAG-310)
+    if not (isinstance(values, Mapping) or rows) or not isinstance(evidence, Mapping):
+        raise ValueError("a delivery's values are a mapping or a list of row mappings, and its evidence a mapping")
     ran_by = delivery.get("ran_by")
     ran_by = str(ran_by) if ran_by is not None and str(ran_by).strip() else None
     named = delivery.get("delivers")

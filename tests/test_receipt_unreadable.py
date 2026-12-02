@@ -1,6 +1,6 @@
 """Every bound hand-off writes one receipt line, also when its delivery cannot be read (ASAG-295, cascade fix 7;
-CORNERSTONE.md Mechanism line 3). Invented data only. The hook's answer is unchanged: a step output that cannot be read
-is refused (exit 2), a delivery `read_hop` cannot read passes on `sets_terms` and asks on `takes_effect`; the line
+CORNERSTONE.md Mechanism line 3). Invented data only. The hook's answer is unchanged, except that since ASAG-310 a step
+output that cannot be read passes under Watch: in Ask me and Proactive it is refused (exit 2); a delivery `read_hop` cannot read passes on `sets_terms` and asks on `takes_effect`; the line
 names every owed term `unchecked`, with a reason in the hook's words and never the delivery's text."""
 import contextlib
 import io
@@ -28,7 +28,7 @@ RECORD = {"order": "invented", "commitments": [
 READABLE = json.dumps({"payment_ref": "PAY-123"})
 
 
-def run(kind, content, serves=("pay",), path="project/outbox/handoff.json"):
+def run(kind, content, serves=("pay",), path="project/outbox/handoff.json", mode="watch"):
     binding = {"steps": [{"tool": "Write", "path": "*/outbox/handoff.json", "json": "content",
                           "binding": {"serves": list(serves), "kind": kind, "author": "payer"}}],
                "baseline_minutes": None}
@@ -36,7 +36,7 @@ def run(kind, content, serves=("pay",), path="project/outbox/handoff.json"):
     try:
         a = os.path.join(d, ".as-agreed")
         os.makedirs(a)
-        for name, body in (("record.json", RECORD), ("binding.json", binding), ("mode.json", {"mode": "watch"})):
+        for name, body in (("record.json", RECORD), ("binding.json", binding), ("mode.json", {"mode": mode})):
             with open(os.path.join(a, name), "w") as f:
                 json.dump(body, f)
         ev = {"session_id": "s", "hook_event_name": "PreToolUse", "tool_name": "Write",
@@ -62,9 +62,9 @@ def pairs(row):
 
 
 class UnreadableDeliveryWritesOneLine(unittest.TestCase):
-    def check(self, kind, content, code, answer, decision):
-        _, _, readable = run(kind, READABLE)
-        got_code, got_answer, rows = run(kind, content)
+    def check(self, kind, content, code, answer, decision, mode="watch"):
+        _, _, readable = run(kind, READABLE, mode=mode)
+        got_code, got_answer, rows = run(kind, content, mode=mode)
         self.assertEqual((got_code, got_answer), (code, answer), "the hook's answer is unchanged")
         self.assertEqual(len(rows), 1, "one line per bound hand-off")
         row = rows[0]
@@ -81,10 +81,16 @@ class UnreadableDeliveryWritesOneLine(unittest.TestCase):
         self.assertNotIn(SECRET, json.dumps(row))
 
     def test_e1_not_json_is_refused_and_written(self):
-        self.check("sets_terms", f"not json {SECRET}", 2, "deny", ("refused",))
+        for mode in ("ask", "proactive"):
+            self.check("sets_terms", f"not json {SECRET}", 2, "deny", ("refused",), mode=mode)
 
     def test_e2_values_not_a_mapping_is_refused_and_written(self):
-        self.check("sets_terms", json.dumps({"values": SECRET}), 2, "deny", ("refused",))
+        for mode in ("ask", "proactive"):
+            self.check("sets_terms", json.dumps({"values": SECRET}), 2, "deny", ("refused",), mode=mode)
+
+    def test_e1_e2_under_watch_pass_and_are_written_unchecked(self):  # ASAG-310: Watch stops no step it cannot read
+        for content in (f"not json {SECRET}", json.dumps({"values": SECRET})):
+            self.check("sets_terms", content, 0, "allow", ("pass", "watch"))
 
     def test_e3_evidence_unreadable_on_sets_terms_passes_and_is_written(self):
         self.check("sets_terms", json.dumps({"values": {"payment_ref": "PAY-123"}, "evidence": SECRET}), 0, "allow",

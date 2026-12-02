@@ -127,12 +127,22 @@ class TheHook(unittest.TestCase):
         ev["tool_input"]["file_path"] = "project//outbox/./payment.json"
         self.assertTrue(self.denied(self.call(ev))[0])
 
-    def test_a_step_that_cannot_be_checked_does_not_run(self):
-        for content in ("not json", json.dumps([{"amount": 19800}]), "19800", "null"):
-            ev = event("faithful")
-            ev["tool_input"]["content"] = content
-            self.assertIsNone(self.call(ev, code=2))
-            self.assertIn("could not check this call", self.err)
+    def test_a_step_that_cannot_be_checked_does_not_run(self):  # in Ask me and Proactive; Watch lets it run (ASAG-310)
+        for mode in ("ask", "proactive"):
+            with open(os.path.join(self.folder, "mode.json"), "w") as f:
+                json.dump({"mode": mode}, f)
+            for content in ("not json", json.dumps([19800]), "19800", "null"):
+                ev = event("faithful")
+                ev["tool_input"]["content"] = content
+                self.assertIsNone(self.call(ev, code=2))
+                self.assertIn("could not check this call", self.err)
+
+    def test_a_list_of_rows_is_checked_not_refused(self):  # ASAG-310: a result as rows is read row by row
+        ev = event("faithful")
+        ev["tool_input"]["content"] = json.dumps([{"amount": 19800}])
+        answer = self.call(ev)
+        self.assertEqual(answer["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertIn("row 1 of 1", answer["hookSpecificOutput"]["permissionDecisionReason"])
 
     def test_a_project_without_the_folder_is_left_alone(self):
         shutil.rmtree(self.folder)

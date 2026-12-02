@@ -228,6 +228,8 @@ def _outputs(step: Dict[str, Any], tool_input: Dict[str, Any]) -> Dict[str, Any]
             out = _embedded(raw)
             if out is None:
                 raise ProsePrompt(f"the text of {step['json']!r} is prose and holds no JSON object with the carried keys")
+    if isinstance(out, list) and all(isinstance(r, dict) for r in out):  # a result as rows, read row by row (ASAG-310)
+        return {"values": _undotted(out)}
     if not isinstance(out, dict):
         raise ValueError(f"the step's output is a {type(out).__name__}, not a mapping of keys")
     delivery = delivery_of(_undotted(out))
@@ -388,6 +390,10 @@ def _checked(event: Dict[str, Any], root: str, call: int, rows_out: Optional[Lis
         if isinstance(e, ProsePrompt) and tool in HANDOFF_TOOLS:  # a prose hand-off runs, its terms unchecked
             return "pass", [f"{secure.step_name(step, index)}: the prompt holds no JSON object with the carried keys, "
                             f"so its owed terms are written unchecked; end the prompt with a ```json block of them"], []
+        if mode.read(folder) == "watch":  # Watch stops no step it cannot read (ASAG-310); Ask me and Proactive refuse
+            return "pass", [f"{secure.step_name(step, index)}: the result could not be read ({e}), so its owed terms "
+                            f"are written unchecked; write it as a JSON object or a list of JSON objects with the "
+                            f"carried keys"], []
         raise
     outputs = delivery["values"]  # the decision reads the values only, so a plain output reads as before (ASAG-290)
     steps = conf.get("steps") or []
