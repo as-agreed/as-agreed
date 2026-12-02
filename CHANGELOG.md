@@ -1,5 +1,16 @@
 # Changes
 
+## 0.3.2, 2026-12-02
+
+- Some terms are due at the end, or owed by no step. Code now compares their value, as at a named step. Each needs a key that carries its value.
+- A step whose delivery holds some of those keys owes the term. Code compares the value at those keys only. A key that is not in that delivery is not read there.
+- The last step of the binding owes each such term that no step has delivered yet. So a lost MUST term is a break at the last step, before it takes effect. The mode says what the break does.
+- A step without the keys does not owe the term. A term with a named step is checked as in 0.3.0.
+- `as-agreed show` says so under such a term. It is compared where a step gives it, or at the last step.
+- `carried_by` can be a list of `field` and `key` pairs. It now counts as a proof route, as the mapping does.
+- A delivery key with a dot in it, such as a file name, no longer stops the hook. The dot is shown as a one-dot leader, and the call is checked.
+- The capture example's booking now carries the deposit date, which is due at the end.
+
 ## 0.3.1, 2026-12-02
 
 - You choose what the hook does when a call breaks a term. There are three modes, one per record. What counts as a break is the same as in 0.3.0.

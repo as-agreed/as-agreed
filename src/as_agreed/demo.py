@@ -350,7 +350,7 @@ def run_capture_demo(quiet: bool = False) -> int:
         call = {"session_id": "demo", "tool_name": "Write",
                 "tool_input": {"file_path": "project/outbox/booking.json",
                                "content": json.dumps({"guests": 14, "arrive": "2031-03-12", "leave": "2031-03-14",
-                                                      "total": 9200})}}
+                                                      "total": 9200, "deposit_by": "2031-02-20"})}}
         passed, pass_lines, _ = decide(call, work)
         kept = re.search(r"(\d+ of \d+) binding terms", pass_lines[0] if pass_lines else "")
         say(f"4. A booking within the terms: {passed}, {kept.group(1) if kept else 'no'} terms kept.")

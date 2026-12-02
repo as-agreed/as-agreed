@@ -48,7 +48,7 @@ def booking(total=9200, guests=14):
     return {"session_id": "t", "tool_name": "Write",
             "tool_input": {"file_path": "project/outbox/booking.json",
                            "content": json.dumps({"guests": guests, "arrive": "2031-03-12", "leave": "2031-03-14",
-                                                  "total": total})}}
+                                                  "total": total, "deposit_by": "2031-02-20"})}}
 
 
 def bash(command):
@@ -290,7 +290,7 @@ class TheHookAfterCapture(Project):
         self.confirmed()
         decision, lines, _ = self.call(booking())
         self.assertEqual(decision, "pass", lines)
-        self.assertTrue(lines[0].startswith("Kept as agreed: 4 of 4 binding terms"), lines[0])
+        self.assertTrue(lines[0].startswith("Kept as agreed: 5 of 5 binding terms"), lines[0])
         decision, lines, held = self.call(booking(total=9800))
         self.assertEqual(decision, "hold", lines)
         self.assertEqual(held, ["spend limit.spend WIDENED"])

@@ -181,7 +181,21 @@ def _outputs(step: Dict[str, Any], tool_input: Dict[str, Any]) -> Dict[str, Any]
         out = json.loads(raw)
     if not isinstance(out, dict):
         raise ValueError(f"the step's output is a {type(out).__name__}, not a mapping of keys")
-    return out
+    return _undotted(out)
+
+
+ONE_DOT = "\u2024"  # a dot in a delivery key (a file name, a version) shown as a one-dot leader (ASAG-263)
+
+
+def _undotted(value: Any) -> Any:
+    """The delivery with each dot inside a key replaced by a one-dot leader, values kept. Dots join nested keys, so no
+    carried key reaches a key that holds one, and the serialiser refuses it: without this the hook exited 2 and the
+    call could not be checked (ASAG-263)."""
+    if isinstance(value, dict):
+        return {(k.replace(".", ONE_DOT) if isinstance(k, str) else k): _undotted(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_undotted(v) for v in value]
+    return value
 
 
 def _with_arrived(rows: List[Dict[str, Any]], outputs: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -261,15 +275,18 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
                            f"in their own terminal"], []
     import as_agreed.sdk as ab
     from .hold import Policy, flag
+    # 0.3.0: the step owes the terms whose due step it is (or, with no `due`, its serves list); a term due at the end
+    # with a carried key is compared by value where its key arrives, and at the last step when it never arrived
+    # (secure.py; D-398, ASAG-262)
+    outputs = _outputs(step, tool_input)
+    steps = conf.get("steps") or []
+    owed, rec = secure.hop_view(rec, step, index, outputs=outputs, last=index == len(steps) - 1, binding=conf,
+                                arrived=_arrived(root, event.get("session_id"), found, rec))
     agreed = ab.register(str(rec.get("order") or ""),
                          [ab.Commitment.from_mapping(engine_view(c)) for c in rec["commitments"]],
                          adapter=ab.memory_adapter(), source=f"{where}record.json")
-    # 0.3.0: the step owes the terms whose due step it is (or, with no `due`, its serves list); a term due at the end
-    # is never owed at a hand-off (secure.py)
-    owed = secure.owed_at(rec, step, index)
     binding = dict(step.get("binding") or {}, serves=owed)
     link = f"{tool}#{call}@1"
-    outputs = _outputs(step, tool_input)
     if info is not None:
         info.update(step=secure.step_name(step, index), owed=owed, outputs=outputs, record=rec)
     verdicts = ab.check(outputs, agreed, delivered=binding.get("kind") == "takes_effect",
@@ -362,6 +379,31 @@ def _switches_mode(tool: str, tool_input: Dict[str, Any], path: str, folder: str
     if tool in WRITE_TOOLS and path and _same(path, os.path.join(folder, mode.FILE)):
         return True
     return mode.agent_switches(tool_input, folder)
+
+
+def _arrived(root: str, session: Any, found: Located, rec: Optional[Dict[str, Any]] = None) -> set:
+    """What earlier hand-offs of this task delivered a value for, read from their receipts (ASAG-262): each term's id,
+    and (id, key) for each key that arrived; none when there are none yet or they cannot be read."""
+    from .band import _Run, _own_file
+    record = None if found.how == "project" else str(found.folder)
+    try:
+        with _Run(root, session, make=False, record=record) as run, \
+                os.fdopen(_own_file(run, "receipts.jsonl", os.O_RDONLY), encoding="utf-8") as f:
+            rows = [json.loads(x) for x in f if x.strip()]
+    except (OSError, ValueError):
+        return set()
+    keys = {str(c.get("commitment_id")): secure.field_keys(c) for c in (rec or {}).get("commitments") or []
+            if isinstance(c, dict)}
+    out: set = set()
+    for r in rows:
+        for x in ((r.get("receipt") or {}).get("lines") or []) if isinstance(r, dict) else []:
+            if isinstance(x, dict) and (x.get("value") is not None or x.get("status") in ("kept", "changed")):
+                cid = str(x.get("commitment_id"))
+                out.add(cid)
+                key = keys.get(cid, {}).get(str(x.get("field")))
+                if key:
+                    out.add((cid, key))
+    return out
 
 
 CONFIRM_IS_THE_PERSONS = ("as-agreed: only the person runs as-agreed confirm, in their own terminal; an agent's call "

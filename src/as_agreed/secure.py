@@ -5,8 +5,11 @@ checked only once the work is over. A step with no `name` is named `step <n>`, c
 the engine never does (`capture.engine_view` drops it), so a record's 0.1.x and 0.2.x checks are unchanged.
 
 What a step owes (`owed_at`): every term whose `due` names it, and, for a term with no `due`, the step's own `serves`
-list, as in 0.1.0 to 0.2.3. A term due at the end, or served by no step, is never owed at a hand-off; the outcome
-view checks it at the end (`outcome.py`).
+list, as in 0.1.0 to 0.2.3. A term due at the end, or served by no step, is compared by value at the end, the same
+compare as at a named step (D-398, ASAG-262): when it has a key that carries its value (`carried_by`), it is owed at
+each hand-off whose delivery holds that key, and at the binding's last step when no hand-off delivered it yet, so a
+lost must term holds before the effect. A hand-off that does not carry the key does not owe it. A term due at the end
+with no carried key is checked at the end by its criterion's `check` (`outcome.py`).
 
 A term's proof route (`proof_route`): a check code runs (a criterion's `check`), code comparing the value at the key
 that carries it (`carried_by`), or an agreed judge given as a grade (a criterion's agreed grade: a person, the agent's
@@ -20,7 +23,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .grades import JUDGMENT, OWN_WORDS, grade_in_text
 
-__all__ = ["DUE_KEY", "END", "step_name", "proof_route", "plain_route", "due_step", "owed_at", "unsecured",
+__all__ = ["DUE_KEY", "END", "step_name", "carried_keys", "field_keys", "hop_view", "STICKY", "proof_route", "plain_route", "due_step", "owed_at", "unsecured",
            "setting_text", "term_lines", "summary_line", "refusal_text", "LABELS"]
 
 DUE_KEY, END = "due", "end"
@@ -42,14 +45,26 @@ def _criteria(c: Dict[str, Any]) -> List[Dict[str, Any]]:
     return [a for a in c.get("acceptance_criteria") or [] if isinstance(a, dict)]
 
 
+def carried_keys(c: Dict[str, Any]) -> List[str]:
+    """The output keys that carry the term's value: `carried_by` as a mapping of field to key, or as the list of
+    `{field, key}` that `commitment.py` writes (ASAG-261)."""
+    carried = c.get("carried_by")
+    if isinstance(carried, dict):
+        keys = [str(v) for v in carried.values() if v]
+    elif isinstance(carried, list):
+        keys = [str(e["key"]) for e in carried if isinstance(e, dict) and e.get("key")]
+    else:
+        keys = []
+    return sorted(set(keys))
+
+
 def proof_route(c: Dict[str, Any]) -> Optional[str]:
     """How the term is proven, in plain words, or None."""
     for a in _criteria(c):
         if isinstance(a.get("check"), dict) and a["check"].get("kind"):
             return f"a check code runs ({a['check']['kind']})"
-    carried = c.get("carried_by")
-    if isinstance(carried, dict) and carried:
-        return "code compares the value at " + ", ".join(sorted({str(v) for v in carried.values()}))
+    if carried_keys(c):
+        return "code compares the value at " + ", ".join(carried_keys(c))
     for a in _criteria(c):
         if a.get("verification") == "machine_checkable" and a.get("field"):
             return f"code compares the value at {a['field']}"
@@ -71,8 +86,7 @@ def plain_route(c: Dict[str, Any]) -> Optional[str]:
             if chk["kind"] in ("line_count", "count_matches") and chk.get("path"):
                 return f"code counts the lines in {chk['path']}"
             return f"a check code runs ({chk['kind']})"
-    carried = c.get("carried_by")
-    if (isinstance(carried, dict) and carried) or any(a.get("verification") == "machine_checkable" and a.get("field")
+    if carried_keys(c) or any(a.get("verification") == "machine_checkable" and a.get("field")
                                                        for a in _criteria(c)):
         return "code compares the value the step delivers with the agreed one"
     for a in _criteria(c):
@@ -107,20 +121,95 @@ def due_step(c: Dict[str, Any], binding: Any) -> Tuple[Optional[str], Optional[s
     return None, "no due step"
 
 
-def owed_at(record: Dict[str, Any], step: Dict[str, Any], index: int) -> List[str]:
-    """The ids the step at `index` owes: `due` names it, or, with no `due`, the step's `serves` names it."""
+def _served(record: Dict[str, Any], binding: Any) -> set:
+    return {str(x) for s in _steps(binding) if isinstance(s.get("binding"), dict)
+            and isinstance(s["binding"].get("serves"), list) for x in s["binding"]["serves"]}
+
+
+STICKY = False  # arm B of ASAG-262 (D-400): a key that arrived at an earlier hand-off and is missing now is a loss
+
+
+def field_keys(c: Dict[str, Any]) -> Dict[str, str]:
+    """Each field the engine compares by a key, mapped to that key: `carried_by` in either form, and each
+    machine-checkable criterion with no `check` by its `field`."""
+    carried = c.get("carried_by")
+    out: Dict[str, str] = {}
+    if isinstance(carried, dict):
+        out.update({str(f): str(k) for f, k in carried.items() if k})
+    elif isinstance(carried, list):
+        out.update({str(e["field"]): str(e["key"]) for e in carried
+                    if isinstance(e, dict) and e.get("field") and e.get("key")})
+    for a in _criteria(c):
+        if (a.get("verification") == "machine_checkable" and a.get("field") and a.get("criterion_id")
+                and not isinstance(a.get("check"), dict)):  # a criterion with a check is proven by it, at the end
+            out[f"acceptance_criteria.{a['criterion_id']}"] = str(a["field"])
+    return out
+
+
+def _only(c: Dict[str, Any], keys: set) -> Dict[str, Any]:
+    """The term as the engine reads it at one hand-off: compared only on `keys`."""
+    v = dict(c)
+    if c.get("carried_by"):
+        carried = {f: k for f, k in field_keys(c).items() if not f.startswith("acceptance_criteria.")}
+        v["carried_by"] = {f: k for f, k in carried.items() if k in keys}
+        for f in (f for f, k in carried.items() if k not in keys):  # a field whose key did not arrive: not read here
+            head, _, tail = f.partition(".")
+            if tail and isinstance(v.get(head), dict):
+                v[head] = {x: y for x, y in v[head].items() if x != tail} or None
+            elif not tail:
+                v.pop(head, None)
+    v["acceptance_criteria"] = [a for a in _criteria(c) if a.get("verification") != "machine_checkable"
+                                or str(a.get("field")) in keys]
+    return v
+
+
+def hop_view(record: Dict[str, Any], step: Dict[str, Any], index: int, *, outputs: Optional[Dict[str, Any]] = None,
+             last: bool = False, arrived: Any = (), binding: Any = None) -> Tuple[List[str], Dict[str, Any]]:
+    """(the ids the step at `index` owes, the record as this hand-off is checked against it).
+
+    A step owes each term whose `due` names it, or, with no `due`, that its `serves` names: in full, as in 0.3.0.
+    With `outputs` (the step's delivery), a term due at the end, or served by no step of `binding`, that has a key
+    (D-398, D-400):
+    - at a hand-off whose delivery holds some of its keys, it is owed and compared on those keys only (ASAG-269);
+    - with `STICKY`, also on each key an earlier hand-off delivered that is missing now: a loss;
+    - at the binding's `last` step, a term no hand-off delivered yet is owed in full, so a lost must term holds
+      before the effect.
+    `arrived`: what earlier hand-offs of this task delivered, as ids or (id, key) pairs."""
+    from .drift import MISSING, get_path
     name = step_name(step, index)
     b = step.get("binding") if isinstance(step.get("binding"), dict) else {}
     serves = [str(x) for x in b.get("serves") or []] if isinstance(b.get("serves"), list) else []
-    out = []
+    served = _served(record, binding) | set(serves)
+    seen = {x if isinstance(x, str) else str(x[0]) for x in arrived}
+    seen_keys = {(str(x[0]), str(x[1])) for x in arrived if not isinstance(x, str)}
+    owed, view = [], dict(record)
+    terms = []
     for c in record.get("commitments") or []:
         if not isinstance(c, dict):
+            terms.append(c)
             continue
         cid = str(c.get("commitment_id"))
         due = c.get(DUE_KEY)
+        keys = set(field_keys(c).values())
         if (due == name) if due is not None else (cid in serves):
-            out.append(cid)
-    return out
+            owed.append(cid)
+        elif outputs is not None and (due == END or (due is None and cid not in served)) and keys:
+            here = {k for k in keys if get_path(outputs, k) is not MISSING}
+            gone = {k for k in keys - here if (cid, k) in seen_keys} if STICKY else set()
+            if here or gone:
+                owed.append(cid)
+                c = _only(c, here | gone)
+            elif last and cid not in seen:
+                owed.append(cid)
+        terms.append(c)
+    view["commitments"] = terms
+    return owed, view
+
+
+def owed_at(record: Dict[str, Any], step: Dict[str, Any], index: int, *, outputs: Optional[Dict[str, Any]] = None,
+            last: bool = False, arrived: Any = (), binding: Any = None) -> List[str]:
+    """The ids the step at `index` owes (`hop_view`)."""
+    return hop_view(record, step, index, outputs=outputs, last=last, arrived=arrived, binding=binding)[0]
 
 
 def unsecured(record: Dict[str, Any], binding: Any) -> List[Tuple[str, str]]:
@@ -159,6 +248,8 @@ def _modality(c: Dict[str, Any]) -> str:
 def owed_text(c: Dict[str, Any], binding: Any) -> str:
     step, why = due_step(c, binding)
     if step == END or (step is None and str(c.get("modality") or "").upper() not in BINDING_MODALITIES):
+        if carried_keys(c):
+            return "the end: compared where a step delivers it, and at the last step at the latest"
         return "checked once, at the end (not at each hand-off)"
     if step is None:
         return f"NONE: {why}"
@@ -200,7 +291,7 @@ def refusal_text(record: Dict[str, Any], binding: Any, esc: Any = str) -> str:
             else:
                 out += [f"        Missing: the step that owes it ({esc(what)}).",
                         "        Name the step that must deliver it, or say \"at the end\":",
-                        "        then it is checked once, when the work is done, never at each hand-off."]
+                        "        then it is checked when the work is done, or where a step delivers its value."]
         out.append("")
     out.append(f"Nothing is confirmed. Fix the {len(missing)} terms above, then run as-agreed confirm again.")
     return "\n".join(out)

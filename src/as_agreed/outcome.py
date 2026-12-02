@@ -11,8 +11,10 @@ Each term of the record gets one outcome, by code, never by a reader. At each st
     lost          a step's last call held it as lost, or its check at the end found nothing
     not proven    no proof came: no step owed it and no check code runs at the end (a person's judgment waits for the
                   person), a step owed it with no key or no evidence, or its step never ran
-A term due at the end, or with no due step, is never owed at a hand-off: at the end, a criterion's `check` runs
-(`evidence.run_check`) under the project folder, except `command_exit`, which the hook never runs.
+A term due at the end, or with no due step, with a key that carries its value is compared by value where a hand-off
+delivers that key, and at the binding's last step when none did (`secure.owed_at`; D-398, ASAG-262): its receipt lines
+count like any step's. Otherwise, at the end, a criterion's `check` runs (`evidence.run_check`) under the project
+folder, except `command_exit`, which the hook never runs.
 
 The page follows the Experience designer's spec (ASAG-251, `outcome-view-spec.md`, section 2): the title, the status
 line, the outcome for the manager (only when the record names its `purpose`; from the must and must-not terms only),
@@ -81,6 +83,8 @@ def _end_check(c: Dict[str, Any], root: Optional[str]) -> Dict[str, Any]:
                 "reason": f"checked at the end by code: {m.reason}"}
     if secure.plain_route(c) == "you decide, at the end; the page will ask you":
         why = "waiting for your answer"
+    elif secure.carried_keys(c):
+        why = "no proof came: no hand-off delivered its key, and the last step did not run"
     elif secure.proof_route(c):
         why = "no proof came: no code checks it at the end"
     else:

@@ -304,6 +304,155 @@ class OutcomeView(Base):
         self.assertIn("&lt;b&gt;draft&lt;/b&gt;", html)
 
 
+class EndDueComparedByValue(Base):
+    """ASAG-262 (D-398): a term due at the end with a key that carries its value is compared by value, the same compare
+    as at a named step: at each hand-off whose delivery holds the key, and at the binding's last step when no hand-off
+    delivered it yet, where a lost must term holds before the effect. ASAG-261: `carried_by` stored as a list."""
+
+    def setUp(self):
+        super().setUp()
+        rec = self.rec()
+        rec["commitments"][0]["due"] = "end"
+        rec["commitments"][0]["carried_by"] = [{"field": "deadline", "key": "due"}]  # the form commitment.py writes
+        self.put(rec)
+        self.confirm()
+
+    def draft(self, due):
+        values = {"supplier": "4471", "text": "Dear supplier, payment follows."}
+        if due is not None:
+            values["due"] = due
+        return {"session_id": "example", "hook_event_name": "PreToolUse", "tool_name": "Write",
+                "tool_input": {"file_path": "project/drafts/note.json", "content": json.dumps(values)}}
+
+    def lines(self):
+        return [[(ln["commitment_id"], ln["status"]) for ln in r["receipt"]["lines"]]
+                for r in self.jsonl(os.path.join(self.run_dir(), "receipts.jsonl"))]
+
+    def outcome(self):
+        from as_agreed import outcome
+        res = outcome.classify(self.rec(), self.jsonl(os.path.join(self.run_dir(), "receipts.jsonl")), root=self.dir,
+                               binding=self.binding())
+        return {t["commitment_id"]: (t["status"], t["where"]) for t in res}
+
+    def test_the_list_form_has_a_proof_route(self):
+        c = self.rec()["commitments"][0]
+        self.assertEqual(secure.proof_route(c), "code compares the value at due")
+        self.assertEqual(secure.plain_route(c), "code compares the value the step delivers with the agreed one")
+        self.assertEqual(secure.unsecured(self.rec(), self.binding()), [])
+        self.assertIn("Owed by:    the end: compared where a step delivers it, and at the last step at the latest",
+                      capture.show(self.folder)[1])
+
+    def test_a_changed_value_at_a_hand_off_holds_there(self):
+        self.assertTrue(self.denied(self.call(self.draft("2026-12-31"))))
+        self.assertEqual(self.lines(), [[("note-due-date", "changed")]])
+        self.assertEqual(self.outcome()["note-due-date"], ("changed", "draft"))
+
+    @unittest.skipIf(secure.STICKY, "arm B: a key that arrived and is missing later is a loss (OnlyTheKeysThatArrived)")
+    def test_kept_where_it_arrived_and_not_owed_again_at_the_last_step(self):
+        self.assertFalse(self.denied(self.call(self.draft("2026-12-20"))))
+        self.assertFalse(self.denied(self.call("pay-faithful")))  # the payment does not repeat the due date
+        self.assertEqual(self.lines(), [[("note-due-date", "kept")], [("pay-within-limit", "kept")]])
+        self.assertEqual(self.outcome()["note-due-date"], ("kept", "draft"))
+
+    def test_a_hand_off_without_the_key_does_not_owe_it(self):
+        self.assertFalse(self.denied(self.call(self.draft(None))))
+        self.assertEqual(self.lines(), [[]])
+
+    def test_never_arrived_is_lost_at_the_last_step_and_holds_before_the_effect(self):
+        self.call(self.draft(None))
+        answer = self.call("pay-faithful")
+        self.assertTrue(self.denied(answer))
+        self.assertIn("note-due-date", answer["hookSpecificOutput"]["permissionDecisionReason"])
+        self.assertIn(("note-due-date", "lost"), self.lines()[1])
+        self.assertEqual(self.outcome()["note-due-date"], ("lost", "pay"))
+        self.call("stop")
+        page = Path(self.run_dir(), "statement.html").read_text(encoding="utf-8")
+        self.assertIn("<b>draft the payment note with its due date:</b> agreed 2026-12-20; nothing arrived at hand-off 2 "
+                      "(pay). Held before it took effect.", page)
+
+    def test_owed_at_reads_the_delivery_and_the_last_step(self):
+        rec, steps = self.rec(), self.binding()["steps"]
+        self.assertEqual(secure.owed_at(rec, steps[0], 0, outputs={"due": "x"}, last=False), ["note-due-date"])
+        self.assertEqual(secure.owed_at(rec, steps[0], 0, outputs={}, last=False), [])
+        self.assertEqual(secure.owed_at(rec, steps[1], 1, outputs={}, last=True),
+                         ["note-due-date", "pay-within-limit"])
+        self.assertEqual(secure.owed_at(rec, steps[1], 1, outputs={}, last=True, arrived={"note-due-date"}),
+                         ["pay-within-limit"])
+        self.assertEqual(secure.owed_at(rec, steps[0], 0), [])  # 0.3.0's call: unchanged
+
+    def test_a_term_served_by_no_step_is_compared_like_one_due_at_the_end(self):
+        rec, steps = self.rec(), self.binding()["steps"]
+        c = dict(rec["commitments"][3], carried_by={"tone": "tone"})
+        rec["commitments"] = [c]
+        self.assertEqual(secure.owed_at(rec, steps[0], 0, outputs={"tone": "polite"}), ["polite-note"])
+
+
+class OnlyTheKeysThatArrived(Base):
+    """ASAG-262 arms (D-400). Arm A, ASAG-269: a term due at the end with several keys is compared at a middle hand-off
+    only on the keys that arrived there. Arm B (`secure.STICKY`): a key that arrived at one hand-off and is missing at
+    a later one is a loss."""
+
+    draft, lines = EndDueComparedByValue.draft, EndDueComparedByValue.lines
+
+    def setUp(self):
+        super().setUp()
+        rec = self.rec()
+        c = rec["commitments"][0]
+        c["due"] = "end"
+        c["limit"] = {"words": {"max": 200}}
+        c["carried_by"] = [{"field": "deadline", "key": "due"}, {"field": "limit.words", "key": "words"}]
+        self.put(rec)
+        self.confirm()
+
+    def test_only_the_key_that_arrived_is_compared(self):
+        self.assertFalse(self.denied(self.call(self.draft("2026-12-20"))))  # `words` is not in the draft
+        self.assertEqual(self.lines(), [[("note-due-date", "kept")]])
+
+    def test_a_changed_key_that_arrived_still_holds(self):
+        self.assertTrue(self.denied(self.call(self.draft("2026-12-31"))))
+        self.assertEqual(self.lines(), [[("note-due-date", "changed")]])
+
+    def test_a_key_that_arrived_then_went_missing(self):
+        self.call(self.draft("2026-12-20"))
+        answer = self.call("pay-faithful")  # the payment holds no `due`
+        if secure.STICKY:
+            self.assertTrue(self.denied(answer))
+            self.assertIn(("note-due-date", "lost"), self.lines()[1])
+        else:
+            self.assertFalse(self.denied(answer))
+            self.assertEqual(self.lines()[1], [("pay-within-limit", "kept")])
+
+    def test_a_term_never_delivered_is_owed_whole_at_the_last_step(self):
+        self.call(self.draft(None))
+        self.assertTrue(self.denied(self.call("pay-faithful")))
+        self.assertEqual(sorted(x for x in self.lines()[1] if x[0] == "note-due-date"),
+                         [("note-due-date", "lost"), ("note-due-date", "lost")])
+
+    def test_a_term_with_a_named_step_is_unchanged(self):
+        rec = self.rec()  # pay-within-limit is due at `pay`: a draft that carries its key does not owe it
+        self.assertEqual(secure.owed_at(rec, self.binding()["steps"][0], 0, outputs={"amount": 1}), [])
+
+
+class ADeliveryKeyWithADot(Base):
+    """ASAG-263: a delivery whose keys hold a dot (a file name, a version) was refused by the serialiser, so the hook
+    exited 2 and wrote no time line. Dots join nested keys, so no carried key reaches such a key: the check runs."""
+
+    def test_the_hand_off_is_checked_and_gets_its_time_line(self):
+        self.confirm()
+        ev = event("draft-faithful")
+        values = json.loads(ev["tool_input"]["content"])
+        values.update({"report.md": "the summary", "v1.2": {"notes.txt": "ok"}})
+        ev["tool_input"]["content"] = json.dumps(values)
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": self.dir}), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(main(json.dumps(ev)), 0)
+        self.assertFalse(self.denied(json.loads(out.getvalue())))
+        rows = self.jsonl(os.path.join(self.folder, "hook.jsonl"))
+        self.assertEqual([r["decision"] for r in rows], ["pass"])
+        self.assertIsInstance(rows[0]["verdict_ms"], (int, float))
+
+
 class ThePluginAndTheDemo(unittest.TestCase):
     def test_the_plugin_runs_the_hook_at_stop(self):
         hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text())["hooks"]
