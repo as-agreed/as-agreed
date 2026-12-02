@@ -29,6 +29,7 @@ The hook checks a tool call only when the folder where Claude Code starts has `.
 - In `said`, give each term the person's words for it. Copy the words exactly from the order. Give no words to a term that the person did not say.
 - In `carried_by`, give a key only to a value that the call uses, for example the amount that it pays. Do not copy the words of the order into the output: a copied value counts as kept and checks nothing.
 - Use only what the person gives. If a value is not clear, stop and tell the person. Do not add a value.
+- Ask about an unclear or missing term with Claude Code's question tool, AskUserQuestion: at most 4 questions at a time, each with 2 to 4 options and room for the person's own words, the most important terms first. Only the person's words go into `said`: the answer they click or type, never an option they did not pick.
 - Do not write `confirmed_by`, `confirmed_at` or a hash. The person's confirm writes them.
 
 ## 2. Write the binding: `.as-agreed/binding.json`

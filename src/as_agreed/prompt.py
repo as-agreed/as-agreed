@@ -14,7 +14,9 @@ from .locate import locate
 
 LINE = ("As-Agreed: this folder has no confirmed record. If this order has must terms (a limit, a date, an amount, "
         "a must-not), draft the record with the as-agreed skill, naming the step that owes each must term, before the "
-        "first tool call that does the work. Other skills may run first; the record comes before the work.")
+        "first tool call that does the work. Other skills may run first; the record comes before the work. Ask about an "
+        "unclear or missing term with the AskUserQuestion tool: at most 4 questions at a time, each with 2 to 4 options "
+        "and room for the person's own words, the most important terms first.")
 
 
 def confirmed(start: str) -> bool:

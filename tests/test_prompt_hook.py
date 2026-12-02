@@ -95,5 +95,25 @@ class PromptHook(unittest.TestCase):
         self.assertEqual(commands, ['sh "${CLAUDE_PLUGIN_ROOT}/hooks/prompt-submit.sh"'])
 
 
+class QuestionsByClick(unittest.TestCase):
+    """ASAG-307: an unclear or missing term is asked with Claude Code's question tool, at most 4 at a time, each with
+    2 to 4 options and room for the person's own words, the most important first; only the person's words go to `said`."""
+
+    def check(self, text):
+        for part in ("AskUserQuestion", "at most 4", "2 to 4 options", "own words", "most important"):
+            self.assertIn(part, text)
+
+    def test_the_prompt_line_asks_by_click(self):
+        p = subprocess.run([sys.executable, "-c", "from as_agreed.prompt import LINE; print(LINE)"],
+                           capture_output=True, text=True, cwd=str(ROOT / "src"), timeout=30)
+        self.check(p.stdout)
+
+    def test_the_skill_asks_by_click_and_keeps_said_to_the_persons_words(self):
+        text = (ROOT / "skills" / "as-agreed" / "SKILL.md").read_text(encoding="utf-8")
+        rule = next((line for line in text.splitlines() if "AskUserQuestion" in line), "")
+        self.check(rule)
+        self.assertIn("`said`", rule)
+
+
 if __name__ == "__main__":
     unittest.main()
