@@ -20,7 +20,7 @@
 - `carried_by` can be a list of `field` and `key` pairs. It now counts as a proof route, as the mapping does.
 - A delivery key with a dot in it, such as a file name, no longer stops the hook. The dot is shown as a one-dot leader, and the call is checked.
 - The capture example's booking now carries the deposit date, which is due at the end.
-- 0.3.0 was not published on its own. It ships inside 0.3.1.
+- 0.3.0 was not published on its own. It ships inside 0.3.1, and so do the fixes of 0.2.4.
 
 ## 0.3.0, 2026-12-02 (ships inside 0.3.1)
 
@@ -35,6 +35,13 @@
 - At the end, a term due at the end is checked by its check, if code can run it. A check that runs a command is not run by the hook. A term proven by a judge reads "not proven" until the judge grades it.
 - `as-agreed demo --outcome` runs an invented order of two steps. The confirm refuses a draft, and the person confirms the secured record once. A payment over its limit is held, and the Statement is written. The folder is kept, so you can open the page.
 - The capture example now carries a due step and a proof route for each term.
+
+## 0.2.4, 2026-12-02 (ships inside 0.3.1 if not published before it)
+
+- `docs/WORDLIST.md` no longer bans "cascade": it names the programme and its research question. "cascading failure" stays banned, and a cascade is stated as a finding only after a registered test shows it.
+- `as-agreed conformance --help` no longer says the adapters are still to come. `langgraph` runs where langgraph is installed. The Temporal adapter ships too, and its suite runs from `tests/test_adapter_temporal.py`.
+- `as-agreed hook --help` gives the exit code. The hook exits 0 when it stops a call, because the stop is in the JSON it prints. It exits 2 only when it cannot find the record or check the call. `as-agreed statement` stops on any exit other than 0.
+- The hook no longer says "Kept as agreed" for a call it did not compare. A term may list values that must not be used (`not_in`), such as a command or a file. The hook compares each value whole. A longer form of the command is not on the list. Nor is the file by another path, or a call that has nothing to do with the term. Code cannot tell these apart. The hook now says "Not compared" for such a call and names the term. The Board counts the term as unchecked. The call with the exact value is still stopped. This is only for a command or a file path. A list on another field, such as a currency, is compared as before.
 
 ## 0.2.3, 2026-12-01
 

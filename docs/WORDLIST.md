@@ -25,11 +25,11 @@ Every general word below is on that list, except four basic words that the list 
 
 ## Banned
 
-Banned: meaning, semantic, understanding, intent, true_intent, real_intent, cascading, cascade, control plane
+Banned: meaning, semantic, understanding, intent, true_intent, real_intent, cascading failure, control plane
 Banned: holds a step, hold a step, holds the step, reconcile, reconciliation, must-travel, as-briefed, as-delivered
 Banned: restoration, seam, hub, spoke, hop, correction gap, answered rate, intact, substituted, guarantee
 
-"Intent" stands only in code, as `intent_record`. "Cascade" names the project and its history, never a finding.
+"Intent" stands only in code, as `intent_record`. "Cascade" is the programme's name, lineage and research question; never "cascading failures", and a cascade is stated as our finding only after a registered test shows it.
 
 ## General words
 
