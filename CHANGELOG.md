@@ -1,20 +1,25 @@
 # Changes
 
-## 0.3.2.dev2, 2026-12-02 (local build, not a release)
+## 0.3.2, 2026-12-02
 
-- A hand-off to a subagent is checked when its prompt is plain words. The hook reads the `json` block at the end of the prompt. A prompt with no block runs, and its terms read not checked.
-- A step for the tool `Task` also binds the tool `Agent`, and the other way round. Claude Code now calls this tool `Agent`.
+- You confirm the terms with one Allow click in Claude Code. While the record is not confirmed, Claude Code asks you at the agent's first checked call. It also asks when the agent runs `as-agreed show`. The question shows what `as-agreed show` prints.
+- Allow writes the confirm after that same call ran, and only if the record and the binding are still what you were shown. Deny writes nothing, and the call does not run.
+- `as-agreed confirm` in your own terminal works as before. The agent still cannot confirm.
+- Confirm refuses a record with a MUST or MUST_NOT term that has no proof route or no step that owes it. It names what each term lacks. A confirmed record that has not changed keeps its first confirm.
+- The hook reads the text a checked step leaves. A line that states another value for a term is shown on that step's receipt.
+- The hook grades the proof that a step hands over. The grade is shown on the receipt.
+- Watch is the default mode, and it stops nothing. The Statement uses the mode of the record.
+- Each checked hand-off writes one line on the receipt. A delivery that cannot be read writes its terms as not checked, with the reason.
+- A list of records is compared item by item. A record with its keys in another order is not a change.
+- A hand-off to a subagent is checked when its prompt is in plain words. End the prompt with a `json` block that holds the key of each term. A prompt with no block runs, and its terms read not proven.
+- A step for the tool `Task` also checks the tool `Agent`. Claude Code now uses the name `Agent`.
 - `as-agreed show` says "step 1", not "the step step 1".
-- The cascade fixes of steps 0 to 8 (ASAG-277 to ASAG-300), on top of 0.3.1.
-- You confirm the record inside Claude Code. While it is not confirmed, Claude Code asks you at the agent's first checked call. It also asks when the agent runs `as-agreed show`. The question shows what `as-agreed show` prints.
-- Allow confirms the record and its binding, and lets the call run. The hook writes `confirmed_by`, `confirmed_at` and the two hashes, as `as-agreed confirm` does. The name is your account name, with "(Allow in Claude Code)".
-- Deny writes nothing. The record stays unconfirmed, and the call does not run. The next checked call asks again.
-- The confirm is written only after that same call ran. The record and the binding must still be what you were shown. A record changed in between is not confirmed.
-- A call that breaks a term is not asked. It is stopped, with the reason, and the record stays unconfirmed.
-- A record with a MUST or MUST_NOT term that has no proof route or no due step is not asked. The hook names what each term lacks, as `as-agreed confirm` does.
-- The agent still cannot confirm. The hook stops its call that runs confirm, and its file tool that writes `confirmed_by`, `confirmed_at` or a hash.
-- `as-agreed confirm` in your own terminal works as before. Claude Code may give the hook no id for the call. The hook then stops the call, as in 0.3.1.
 - The plugin now runs the hook after each tool call, too. In a project with a record, this is where the confirm is written. It writes nothing else.
+
+Known limits:
+
+- A term due at the end is checked at the end. To have it checked at a step, name the step that owes it.
+- A step may not hand over the proof of a criterion. Then the criterion reads short. In Ask me or Proactive, a step that takes effect then asks you.
 
 ## 0.3.1, 2026-12-02
 
