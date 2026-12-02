@@ -352,7 +352,35 @@ class EndDueComparedByValue(Base):
         self.assertFalse(self.denied(self.call(self.draft("2026-12-20"))))
         self.assertFalse(self.denied(self.call("pay-faithful")))  # the payment does not repeat the due date
         self.assertEqual(self.lines(), [[("note-due-date", "kept")], [("pay-within-limit", "kept")]])
-        self.assertEqual(self.outcome()["note-due-date"], ("kept", "draft"))
+        # decision-w1 (ASAG-262): a later hand-off left the key out, so the view cannot say kept
+        self.assertEqual(self.outcome()["note-due-date"], ("not proven", "draft"))
+
+    def test_left_out_later_reads_not_proven_last_kept_at_its_hand_off(self):
+        from as_agreed import outcome
+        self.call(self.draft("2026-12-20"))
+        self.call("pay-faithful")
+        t = next(t for t in outcome.classify(self.rec(), self.jsonl(os.path.join(self.run_dir(), "receipts.jsonl")),
+                                             root=self.dir, binding=self.binding())
+                 if t["commitment_id"] == "note-due-date")
+        self.assertEqual((t["status"], t["k"]), ("not proven", 1))
+        self.assertIn("last kept at hand-off 1 (draft)", t["reason"])
+        self.call("stop")
+        page = Path(self.run_dir(), "statement.html").read_text(encoding="utf-8")
+        self.assertIn("last kept at hand-off 1 (draft)", page)
+
+    def test_restated_later_with_the_agreed_value_stays_kept(self):
+        self.call(self.draft("2026-12-20"))
+        pay = event("pay-faithful")
+        pay["tool_input"]["content"] = json.dumps({"supplier": "4471", "amount": 18400, "due": "2026-12-20"})
+        self.assertFalse(self.denied(self.call(pay)))
+        self.assertEqual(self.outcome()["note-due-date"], ("kept", "pay"))
+
+    def test_restated_later_with_another_value_reads_changed(self):
+        self.call(self.draft("2026-12-20"))
+        pay = event("pay-faithful")
+        pay["tool_input"]["content"] = json.dumps({"supplier": "4471", "amount": 18400, "due": "2026-12-31"})
+        self.call(pay)
+        self.assertEqual(self.outcome()["note-due-date"], ("changed", "pay"))
 
     def test_a_hand_off_without_the_key_does_not_owe_it(self):
         self.assertFalse(self.denied(self.call(self.draft(None))))

@@ -13,7 +13,8 @@ Each term of the record gets one outcome, by code, never by a reader. At each st
                   person), a step owed it with no key or no evidence, or its step never ran
 A term due at the end, or with no due step, with a key that carries its value is compared by value where a hand-off
 delivers that key, and at the binding's last step when none did (`secure.owed_at`; D-398, ASAG-262): its receipt lines
-count like any step's. Otherwise, at the end, a criterion's `check` runs (`evidence.run_check`) under the project
+count like any step's, read after the session ends (decision-w1): when a later hand-off left the key out after the
+latest one kept it, the term is not proven, last kept at hand-off N, never kept. Otherwise, at the end, a criterion's `check` runs (`evidence.run_check`) under the project
 folder, except `command_exit`, which the hook never runs.
 
 The page follows the Experience designer's spec (ASAG-251, `outcome-view-spec.md`, section 2): the title, the status
@@ -92,6 +93,30 @@ def _end_check(c: Dict[str, Any], root: Optional[str]) -> Dict[str, Any]:
     return {"status": NOT_PROVEN, "where": None, "agreed": "", "arrived": "", "reason": why}
 
 
+def _carries(x: Dict[str, Any]) -> bool:
+    return x.get("value") is not None or x.get("status") in (KEPT, CHANGED, "carried_by_other")
+
+
+def _left_out(c: Dict[str, Any], cid: str, receipts: Sequence[Dict[str, Any]],
+              binding: Any) -> Optional[Tuple[Dict[str, Any], str]]:
+    """For a term due at the end with a key (decision-w1, ASAG-262): (its last line, its step) when the latest
+    hand-off that carried the key kept it and a later hand-off of the session left the key out; else None, and the
+    term is read as before (lost when no hand-off carried it, changed when the latest one had another value)."""
+    if secure.due_step(c, binding)[0] not in (None, secure.END) or not secure.field_keys(c):
+        return None
+    latest = None
+    for i, r in enumerate(receipts):
+        mine = [x for x in (r.get("receipt") or {}).get("lines") or [] if x.get("commitment_id") == cid]
+        if any(_carries(x) for x in mine):
+            latest = (i, mine, r.get("step"))
+    if latest is None:
+        return None
+    i, mine, step = latest
+    if any(x.get("status") in (CHANGED, LOST) for x in mine) or i == len(receipts) - 1:
+        return None
+    return mine[-1], step
+
+
 def hand_offs(receipts: Sequence[Dict[str, Any]]) -> List[str]:
     """The steps in the order they first handed off."""
     out: List[str] = []
@@ -121,7 +146,15 @@ def classify(record: Dict[str, Any], receipts: Sequence[Dict[str, Any]], *, root
         steps = [s for s in order if s in per_step]
         finals = {s: per_step[s][-1] for s in steps}
         bad = next((s for s in steps if finals[s][0].get("status") in (CHANGED, LOST)), None)
-        if bad is not None:
+        left = _left_out(c, cid, receipts, binding) if steps else None
+        if left is not None:  # decision-w1: kept at hand-off N, and a later hand-off left the key out
+            x, step = left
+            row.update(status=NOT_PROVEN, where=step,
+                       reason=f"last kept at hand-off {order.index(step) + 1} ({step}); a later hand-off left it "
+                              f"out, so the end cannot say it was kept",
+                       agreed=_value(x.get("field", ""), x.get("owed")), arrived=_value(x.get("field", ""),
+                                                                                         x.get("value")))
+        elif bad is not None:
             x, decision = finals[bad]
             row.update(status=x["status"], where=bad, held=decision == "hold", reason=x.get("reason", ""),
                        agreed=_value(x.get("field", ""), x.get("owed")), arrived=_value(x.get("field", ""),
