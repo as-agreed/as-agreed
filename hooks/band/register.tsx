@@ -158,6 +158,7 @@ export const register: Register = on => {
     const width = e.surface === 'terminal' ? e.props.bodyColumns : undefined
     const [kept, held, unchecked, through] = b.labels
     const [modeLabel, redone] = b.labels_mode ?? [MODES.watch]
+    const [passedOn, noResult] = b.labels_passed ?? []
     const board = () => openBoard($).catch(() => $.ui.toast('as-agreed: could not open the Board page'))
     // a click on the mode moves it on: Proactive, Ask me, Watch, Proactive; the band shows the new mode at once
     const cycle = () =>
@@ -180,6 +181,7 @@ export const register: Register = on => {
         <Box flexDirection="row" alignItems="center" gap={2}>
           <Button key="mode" plain label={modeLabel} onPress={cycle} />
           {redone !== undefined && <Text bold>{redone}</Text>}
+          {passedOn !== undefined && <Text dimColor>{passedOn}</Text>}
           {kept !== undefined && (
             <Text bold color={b.terms > 0 ? 'success' : undefined}>
               {kept}
@@ -195,6 +197,7 @@ export const register: Register = on => {
               {unchecked}
             </Text>
           )}
+          {noResult !== undefined && <Text bold>{noResult}</Text>}
           {through !== undefined && (
             <Text bold color="error">
               {through}

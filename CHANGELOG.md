@@ -1,5 +1,17 @@
 # Changes
 
+## Next patch, not released
+
+- "Kept as agreed" counts only results. A brief to a subagent that restates the agreed values is counted apart, as "passed on". Until the results arrive, the band reads, for example, "passed on 6 · Kept as agreed 0 of 6 · held 0 · unchecked 0 · no result yet 6". A brief that changes a value is still a break.
+- Bind each result. The skill and the prompt line tell the agent to bind the write of each result file that the next step uses, and the final deliverable. Each result is checked against the record when it is written.
+- A list is checked row by row. When a carried key's path meets a list of rows, the key is read in each row. A row that breaks the term, or has no key, breaks it at that step, and the reason names the row: "row 2 of 3". A list of numbers or dates against a bound is checked value by value too. A result with no rows is not kept. A list of values against `in` or `not_in` was already checked member by member, and lists against lists item by item (0.3.3).
+
+Known limits:
+
+- A result file is bound as `takes_effect`. In Ask me or Proactive, proof below its agreed grade then asks you, even though a file can be rewritten.
+- Only the first row that breaks a term is named. The other rows are not listed.
+- The band module's new labels were tested in Python and by the module's own fixtures, not in the live app.
+
 ## 0.3.4, 2026-12-03
 
 - You confirm once. The agent may start several calls at once before your confirm, for example five subagents. Claude Code then asks you at the first call. The other calls stop and wait for your answer. The agent repeats them after it. When the agent runs `as-agreed show`, it asks you too.

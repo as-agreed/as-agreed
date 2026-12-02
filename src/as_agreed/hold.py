@@ -227,11 +227,18 @@ class Tally:
     where: str
     untyped: List[Tuple[str, str]] = field(default_factory=list)  # binding fields no link declared: not checked by code
     unrestated: List[Dict[str, Any]] = field(default_factory=list)  # untyped terms, any modality: unit, modality, act, held
+    passed: List[Tuple[str, str]] = field(default_factory=list)   # passed on as agreed in a brief (never kept by that)
+    waiting: List[Tuple[str, str]] = field(default_factory=list)  # passed on, and no result checked yet
 
 
 # Code decides these fields only where a link declares them; the lab's chains never do, and 672 of 816 terms per set
 # were these fields, unchecked, in the headline (the data lab's third miss of 0.1.0).
 UNTYPED_FIELDS = ("obligor", "obligee", "act", "modality")
+
+
+def _brief(r: Mapping[str, Any]) -> bool:
+    """A verdict found at a brief (`sets_terms`): it shows what was passed on, not what arrived."""
+    return r.get("state") == "as_briefed"
 
 
 def term_name(r: Mapping[str, Any]) -> str:
@@ -305,7 +312,12 @@ def tally(rows: Iterable[Mapping[str, Any]]) -> Tally:
     def stopped_after(key: Tuple[str, str], r: Mapping[str, Any]) -> bool:
         return r.get("link") in stopped or last_stop > at[key]
 
-    kept = [k for k, r in last.items() if _rank(r) == 0]
+    # kept means a result (ASAG-310): a brief that restates the agreed value passes it on, and only a delivered result
+    # counts as kept; a break stays a break wherever it is found
+    kept = [k for k, r in last.items() if _rank(r) == 0 and not _brief(r)]
+    waiting = [k for k, r in last.items() if _rank(r) == 0 and _brief(r)]
+    passed_on = [k for k in last if any(r.get("must") and (r.get("unit"), r.get("field")) == k and _brief(r)
+                                     and _rank(r) == 0 for _, r in verdicts)]
     held = [r for k, r in last.items() if _rank(r) == 2 and stopped_after(k, r)]
     through = [r for k, r in last.items() if _rank(r) == 2 and not stopped_after(k, r)]
     open_ = [r for r in last.values() if _rank(r) == 1]
@@ -330,7 +342,7 @@ def tally(rows: Iterable[Mapping[str, Any]]) -> Tally:
                      and (gate[-1].get("policy") or {}).get("on_undecided") == "hold")
         unrestated.append({"unit": unit, "modality": end.get("unit_class"), "held": held_here,
                            "act": (commitments.get(unit) or {}).get("act") or end.get("subject") or ""})
-    return Tally(last, kept, held, through, open_, saved, stake, where, list(untyped), unrestated)
+    return Tally(last, kept, held, through, open_, saved, stake, where, list(untyped), unrestated, passed_on, waiting)
 
 
 def _untyped_lines(t: Tally) -> List[str]:
@@ -370,7 +382,8 @@ def flag(rows: Iterable[Mapping[str, Any]], baseline_minutes: Optional[float] = 
         lines = [f"Kept as agreed: {len(kept)} of {len(last)} binding terms, checked at {t.where}; "
                  f"{len(held)} held{named(held) if held else (f' ({hold_note})' if hold_note else '')}; "
                  + (f"{len(through)} changed and not held{named(through)}; " if through else "")
-                 + f"{len(open_)} unchecked"]
+                 + f"{len(open_)} unchecked"
+                 + (f"; {len(t.waiting)} passed on in a brief, no result yet" if t.waiting else "")]
     else:
         lines = ["Kept as agreed: no binding term was checked in this run" + (f"; {hold_note}" if hold_note else "")]
     lines.append(f"{len(saved)} of {len(last)} terms kept that would have been lost"

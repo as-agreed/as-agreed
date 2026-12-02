@@ -52,11 +52,17 @@ def state(rows: Iterable[Mapping[str, Any]], mode: Optional[str] = None) -> Dict
         if through:  # a term lost that no hold stopped: shown only when there is one, with the call it first came at
             at = sorted(_call_of(r.get("link")) for r in t.through if _call_of(r.get("link")) is not None)
             labels.append(f"changed and not held {through}" + (f", first at call {at[0]}" if at else ""))
+    # a brief passes the terms on; kept counts only results (ASAG-310), so the band says both
+    passed, waiting = len(t.passed), len(t.waiting)
+    labels_passed = ([f"passed on {passed}"] + ([f"no result yet {waiting}"] if waiting else [])) if passed else []
     lost = t.held + t.through
     why = term_name(lost[0]) if lost else (f"{open_} term{'s' if open_ != 1 else ''} "
-                                           f"wait{'' if open_ != 1 else 's'} for your read" if open_ else "")
+                                           f"wait{'' if open_ != 1 else 's'} for your read" if open_ else
+                                           f"{waiting} term{'s' if waiting != 1 else ''} passed on in a brief, "
+                                           f"no result yet" if waiting else "")
     return {"labels": labels, "terms": n, "kept": kept, "held": held, "changed_not_held": through,
-            "unchecked": open_, "why": why, **shown}
+            "unchecked": open_, "why": why, "passed_on": passed, "no_result": waiting,
+            "labels_passed": labels_passed, **shown}
 
 
 def _call_of(link: Any) -> Optional[int]:
@@ -128,6 +134,7 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
     held = {id(r) for r in t.held}
     through = {id(r) for r in t.through}
     open_ = {id(r) for r in t.open_}
+    waiting = set(t.waiting)
     e = lambda s: html.escape(str(s), quote=True)  # noqa: E731
     body = []
     for key, r in t.last.items():
@@ -140,6 +147,8 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
             result = f"Lost, not held: {cls}; the step went on. {reason}"
         elif id(r) in open_:
             result = f"Unchecked: code could not decide; waits for your read. {reason}"
+        elif key in waiting:
+            result = "Passed on in a brief; no result yet"
         elif key in t.saved:
             result = "Kept, after a hold stopped an earlier try"
         else:
@@ -152,17 +161,18 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
     if lost_n:
         names = ", ".join(f"{r['unit']} {r['field']}" for r in t.held + t.through)
         stake = f"{lost_n} term{'s' if lost_n != 1 else ''} lost in this task: {names}."
-    elif s["unchecked"]:
+    elif s["unchecked"] or s["no_result"]:
         stake = f"No term was lost that code can show. {s['why'].capitalize()}."
     elif s["terms"]:
         stake = "Nothing was lost in this task."
     else:
         stake = "No binding term was checked in this task yet."
-    seals = []
+    seals = [f'<span class="seal">{e(label)}</span>' for label in s["labels_passed"][:1]]
     for i, label in enumerate(s["labels"]):
         kind = "ok" if i == 0 else "lost" if (label.startswith("held") and s["held"]) or label.startswith("changed") \
             else ""
         seals.append(f'<span class="seal {kind}">{e(label)}</span>')
+    seals += [f'<span class="seal">{e(label)}</span>' for label in s["labels_passed"][1:]]
     when = now or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     flag_lines = "".join(f"<br>{e(line)}" for line in flag(rows)) if s["terms"] else ""
     task = f"Task {e(title)}" if title else "This task"

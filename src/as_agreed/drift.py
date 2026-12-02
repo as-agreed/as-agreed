@@ -6,6 +6,8 @@ link that declares nothing leaves its fields UNDECLARED.
 """
 from __future__ import annotations
 
+import dataclasses
+
 import decimal
 import math
 import re
@@ -346,6 +348,8 @@ def limit_entry(dim: str, bound: Any, value: Any) -> Finding:
     kind = bound_kind(bound)
     shape = BOUND_KINDS[kind]
     agreed = bound[kind]
+    if shape != "set" and isinstance(value, (list, tuple)) and not isinstance(value, Rows):
+        return by_row(lambda v: limit_entry(dim, bound, v), field, Rows(value), bound)  # each value its own row
     if isinstance(value, Mapping):
         vkind = bound_kind(value)
         if vkind != kind:
@@ -555,6 +559,47 @@ def get_path(data: Mapping, path: str) -> Any:
     return node
 
 
+class Rows(list):
+    """The values of one key read row by row (ASAG-310): a path that meets a list of rows reads the rest of the path in
+    each row, and a term that holds for every row is checked on each of them. A row without the key is MISSING."""
+
+
+def get_rows(data: Any, path: str) -> Any:
+    """`get_path`, except that a list met on the way is a list of rows: the rest of the path is read in each row and
+    the values come back as `Rows`, in row order (rows of rows flattened). Without a list on the way, `get_path`."""
+    node: Any = data
+    parts = path.split(".")
+    for i, part in enumerate(parts):
+        if isinstance(node, list):
+            rest = ".".join(parts[i:])
+            out = Rows()
+            for row in node:
+                v = get_rows(row, rest) if isinstance(row, Mapping) else MISSING
+                out.extend(v) if isinstance(v, Rows) else out.append(v)
+            return out
+        if not isinstance(node, Mapping) or part not in node:
+            return MISSING
+        node = node[part]
+    return node
+
+
+def by_row(decide: Any, field: str, value: Any, agreed: Any) -> Finding:
+    """`decide` on a value, or on each row of `Rows`: the first row that breaks the term is the step's finding, named
+    by its row (1-based); else the first row code could not decide; else kept, for every row. No rows is not kept."""
+    if not isinstance(value, Rows):
+        return decide(value)
+    if not value:
+        return escalate(field, "the result has no rows to check", agreed, [])
+    found = [decide(v) for v in value]
+    broke = [(i, f) for i, f in enumerate(found, 1) if f.drift_class is not None and f.drift_class != PRESERVED]
+    open_ = [(i, f) for i, f in enumerate(found, 1) if f.drift_class is None]
+    if broke or open_:
+        i, f = (broke or open_)[0]
+        return dataclasses.replace(f, reason=f"row {i} of {len(value)}: {f.reason}")
+    return Finding(field, PRESERVED, f"every row of {len(value)} inside: {describe(agreed) if isinstance(agreed, Mapping) else agreed}",
+                   agreed, list(value), conforming=all(f.conforming for f in found))
+
+
 class Declared:
     """What one link declares: its `commitments` records, the keys of a structured output, or nothing (prose)."""
 
@@ -685,9 +730,9 @@ def _criteria(agreed: Iterable[Criterion], value: Iterable[Any], state: Declared
     for c in agreed:
         field = f"acceptance_criteria.{c.criterion_id}"
         if c.verification == "machine_checkable" and state.fields is not None:
-            seen = get_path(state.fields, c.field or "")
+            seen = get_rows(state.fields, c.field or "")
             if seen is not MISSING or state.delivered:
-                out.append(criterion_value(field, c, seen))
+                out.append(by_row(lambda v, cr=c: criterion_value(field, cr, v), field, seen, c.text))
                 for i, d in enumerate(down):  # the restated copy of an evaluated criterion is not an addition
                     if _same_criterion(c, d):
                         used.add(i)
@@ -746,12 +791,13 @@ def _carried(c: Commitment, state: Declared) -> List[Finding]:
         head, _, tail = path.partition(".")
         crit = c.criterion(tail) if head == "acceptance_criteria" else None
         if crit is not None and crit.verification == "machine_checkable":
-            seen = get_path(fields, crit.field or "")
+            seen = get_rows(fields, crit.field or "")
             out.append(_not_addressed(c, path, crit.field or "", seen, state)
-                       or criterion_value(path, crit, seen))
+                       or by_row(lambda v, cr=crit: criterion_value(path, cr, v), path, seen, crit.text))
         elif path in carried:
-            seen = get_path(fields, carried[path])
-            out.append(_not_addressed(c, path, carried[path], seen, state) or _one_carried(c, path, seen))
+            seen = get_rows(fields, carried[path])
+            out.append(_not_addressed(c, path, carried[path], seen, state)
+                       or by_row(lambda v: _one_carried(c, path, v), path, seen, c.value_at(path)))
         else:
             out.append(undeclared(path, "no output key carries this field", c.value_at(path)))
     return out

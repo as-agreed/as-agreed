@@ -54,6 +54,19 @@ When you give work to a subagent, bind that call too. Use the tool `Agent`, and 
 
 Write the prompt in plain words. End it with a `json` block that has the key of each term this step serves, for example `{"amount": 4200, "pay_by": "2026-12-15"}`. The hook checks the values in that block. A prompt with no block is not stopped. Then the receipt marks each term of the step as not checked.
 
+A brief only passes the terms on. The band counts its values as "passed on", never as "Kept as agreed": a value copied into a prompt shows that it was passed on, not that a result meets it.
+
+Bind each result. Bind the write of each result file that the next step uses, and the write of the final deliverable, with `kind` `takes_effect`, its `path`, `json`, and in `serves` the terms its rows must meet:
+
+```json
+{"tool": "Write", "path": "*/results/grants.json", "json": "content",
+ "binding": {"serves": ["shortlist"], "kind": "takes_effect", "author": "researcher"}}
+```
+
+"Kept as agreed" counts only these results. Each one is checked against the record when it is written, not against the brief.
+
+A result with a list is checked row by row. For a term that holds for every item, give `carried_by` the path to the key inside each row, for example `{"limit.amount": "grants.amount"}` for `{"grants": [{"amount": 6000}, {"amount": 5000}]}`. The hook checks the key in each row. A row that breaks the term, or has no key, breaks it at that step, and the reason names the row. In a brief, the same path holds the bound once: `{"grants": {"amount": {"min": 5000}}}`.
+
 ## 3. Show the record to the person, then let the person confirm it
 
 Run `as-agreed show`. It prints each term with its value and the person's words, and each step of the binding. It marks five things:

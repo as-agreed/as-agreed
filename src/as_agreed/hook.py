@@ -424,7 +424,8 @@ def _checked(event: Dict[str, Any], root: str, call: int, rows_out: Optional[Lis
             rows_out.extend(_with_arrived(rows, outputs))
             rows_out.append(_mode_row(current, "pass", step_name, link))
         from .hold import tally
-        if uncompared and not tally(rows).kept:
+        t = tally(rows)
+        if uncompared and not (t.kept or t.passed):
             lines = ["Not compared: " + "; ".join(uncompared) + ". A list of values that must not be used is compared "
                      "whole, so a call whose value is not on it is neither kept nor held; read it yourself"]
         elif uncompared:  # the hook prints the first line only, so the term it did not compare is named there
