@@ -196,6 +196,25 @@ def _with_arrived(rows: List[Dict[str, Any]], outputs: Dict[str, Any]) -> List[D
     return out
 
 
+def _not_compared(rows: List[Dict[str, Any]], commitments: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """A text value that is not on a term's `not_in` list was not compared: the list is matched whole, so a longer form
+    of a listed command, a listed file by another path, and an unrelated call all read as off the list. Each such kept
+    verdict becomes undecided (counted unchecked, never kept), with the term named (ASAG-234 K4, for ASAG-196)."""
+    from .drift import ESCALATED, FAITHFUL
+    lists = {(c.get("commitment_id"), f"limit.{name}") for c in commitments if isinstance(c, dict)
+             for name, bound in ((c.get("limit") or {}).items() if isinstance(c.get("limit"), dict) else ())
+             if isinstance(bound, dict) and isinstance(bound.get("not_in"), list) and bound["not_in"]
+             and all(isinstance(x, str) for x in bound["not_in"])}
+    out, names = [], []
+    for r in rows:
+        if r.get("kind") == "verdict" and (r.get("unit"), r.get("field")) in lists and r.get("drift_class") in FAITHFUL:
+            r = dict(r, drift_class=None, undecided=ESCALATED,
+                     reason="the value is not on the list of values that must not be used; the list is compared whole")
+            names.append(f"{r['unit']} {r['field']}")
+        out.append(r)
+    return out, names
+
+
 def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[List[Dict[str, Any]]] = None,
            found: Optional[Located] = None) -> Tuple[str, List[str], List[str]]:
     """('unbound' | 'pass' | 'hold' | 'refused', lines, held) for one PreToolUse event in project `root`.
@@ -262,10 +281,15 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
     # a change or a loss decided by code holds; what code cannot decide is recorded, not held (context.md)
     h = ab.hold(verdicts, agreed, policy=Policy("commit", "hold", on_undecided="record"), link=link)
     rows = agreed.adapter.records(agreed.adapter.run_id) + [v.record() for v in verdicts] + [h.record()]
+    rows, uncompared = _not_compared(rows, rec["commitments"])
     lines = flag(rows, conf.get("baseline_minutes"))
     if rows_out is not None:
         rows_out.extend(_with_arrived(rows, outputs))
     if h.passed:
+        from .hold import tally
+        if uncompared and not tally(rows).kept:
+            lines = ["Not compared: " + "; ".join(uncompared) + ". A list of values that must not be used is compared "
+                     "whole, so a call whose value is not on it is neither kept nor held; read it yourself"]
         return "pass", lines, []
     from .hold import holds
     held = [f"{v.unit} {v.field} {v.drift_class}" for v in verdicts if holds(v)]
