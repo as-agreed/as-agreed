@@ -33,6 +33,16 @@
             "timeout": 30
           }
         ]
+      },
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/approved.sh\"",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "Stop": [

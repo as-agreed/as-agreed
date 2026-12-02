@@ -6,12 +6,17 @@
 - Bind each result. The skill and the prompt line tell the agent to bind the write of each result file that the next step uses, and the final deliverable. Each result is checked against the record when it is written.
 - A list is checked row by row. When a carried key's path meets a list of rows, the key is read in each row. A row that breaks the term, or has no key, breaks it at that step, and the reason names the row: "row 2 of 3". A list of numbers or dates against a bound is checked value by value too. A result with no rows is not kept. A list of values against `in` or `not_in` was already checked member by member, and lists against lists item by item (0.3.3).
 - A result written as a JSON list of rows is read row by row, the same way, and is no longer refused. In Watch, a result the hook cannot read (no JSON, a single value, a list of plain values) no longer stops the step. Its terms go on the receipt as unchecked, and the agent is told how to write it. Ask me and Proactive still refuse it.
+- What you approved is kept, on this machine only. The plugin keeps each prompt you give, and each question the agent asked you with the answer you clicked or typed, in the project's `.as-agreed/approved.jsonl` (only you can read it, and `.as-agreed/.gitignore` names it). Answers are no longer kept once you confirm; a new prompt is, for the next confirm. Nothing is sent anywhere.
+- The confirm shows what did not make it into the record. `as-agreed show` and the confirm question list, at the top, each item you approved with a number, a date, a limit or a must word, in English or Russian, that no term's words quote: "approved, not in the record". The items a term quotes are listed with that term. Code only shows them: you decide, and nothing is stopped by this.
+- The skill and the prompt line ask the agent for one term for each approved item that must hold, with your words in `said`, and to tell you "not checkable by code, you judge at the end" for an item that cannot be a value.
 
 Known limits:
 
 - A result file is bound as `takes_effect`. In Ask me or Proactive, proof below its agreed grade then asks you, even though a file can be rewritten.
 - Only the first row that breaks a term is named. The other rows are not listed.
 - The band module's new labels were tested in Python and by the module's own fixtures, not in the live app.
+- The shape of a clicked answer (AskUserQuestion's `answers`, keyed by the question) was read from the documented form, not from a live session. With no answers found, nothing is kept.
+- An item is cut at a line, a sentence end, a semicolon or a comma. Two must terms inside one cut item, one quoted, show as quoted unless the other holds a number.
 
 ## 0.3.4, 2026-12-03
 

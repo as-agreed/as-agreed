@@ -23,6 +23,7 @@ The hook checks a tool call only when the folder where Claude Code starts has `.
 ```
 
 - Write one commitment for each item that must occur. A commitment must have `act`, `obligor`, `obligee` and `modality`.
+- Draft one term for each item the person approved that must hold: each number, date, amount, limit, and each must or must-not, in the order and in each answer they clicked or typed. Quote their words for it in `said`. For an item that cannot be a value, tell the person: "not checkable by code, you judge at the end". The confirm lists each approved item with a must word or a number that no `said` quotes, as "approved, not in the record".
 - Write each number as a limit with a direction: `max`, `min`, `until`, `from`, `in` or `not_in`.
 - `in` and `not_in` take a list, for example `{"in": ["CA", "FL"]}`.
 - Write a date as `YYYY-MM-DD`. Give a date limit as `until` or `from`, for example `{"until": "2026-12-10"}`.

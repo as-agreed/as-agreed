@@ -532,6 +532,10 @@ def confirm_text(folder: str) -> Tuple[int, str]:
     plural = lambda n, w: f"{n} {w}{'s' if n != 1 else ''}"  # noqa: E731
     lines = [f'as-agreed: confirm what was agreed in the folder "{_safe(name)}": {plural(len(cs), "term")}, '
              f'{plural(len(found), "mark")}', ""]
+    from .approved import lines as approved_lines, project_dir
+    top, quoted = approved_lines(f, rec, _safe, project_dir())
+    if top:
+        lines += top + [""]
     b = None if binding is None else binding
     for i, c in enumerate(cs, 1):
         values = [f"{_safe(p)} {_safe(_value_text(p, v))}" for p, v in terms(c)
@@ -539,6 +543,8 @@ def confirm_text(folder: str) -> Tuple[int, str]:
         lines.append(f" {i}. {_safe(secure._modality(c))} {_safe(c.get('act') or c.get('commitment_id') or '?')}: "
                      f"{'; '.join(values) or 'no value'} · owed by {_safe(secure.owed_text(c, b))} · proven by "
                      f"{_safe(secure.plain_route(c) or 'NONE: no proof route')}")
+    if quoted:
+        lines += [""] + quoted
     if found:
         lines += ["", f"Read {'this mark' if len(found) == 1 else 'these marks'} before you confirm:"]
         lines += [f" - {_safe(m.unit)} {_safe(m.path)}: {_safe(m.text)}" for m in found]
@@ -592,6 +598,13 @@ def show(folder: Optional[str] = None) -> Tuple[int, str]:
         return 2, "show: record.json is not a JSON object"
     where = os.path.relpath(os.path.join(f, "record.json"))
     lines = show_lines(rec, where, _read_binding(f))
+    from .approved import lines as approved_lines, project_dir
+    top, quoted = approved_lines(f, rec, _safe, project_dir())
+    if top or quoted:
+        at = 2
+        while at < len(lines) and lines[at].startswith("    "):
+            at += 1  # after the order and its marks
+        lines[at:at] = [""] + top + ([""] if top and quoted else []) + quoted
     gone = stale(f, rec)
     if gone:
         lines.append(f"{gone} changed after the person confirmed it: the hook stops every call until they confirm "

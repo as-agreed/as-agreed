@@ -1,8 +1,9 @@
 """The plugin's UserPromptSubmit hook (ASAG-306): the record is drafted at the order, even when other skills load.
 
 In a folder with no confirmed record, it prints one line for the agent's context of this turn: if the order has must
-terms, draft the record with the `as-agreed` skill before the work. With a confirmed record it prints nothing. It never
-reads the prompt (the plugin's command gives it no stdin), opens no network connection, and always exits 0.
+terms, draft the record with the `as-agreed` skill before the work. With a confirmed record it prints nothing. Since
+ASAG-316 it keeps the prompt in the project's `.as-agreed/approved.jsonl` (as_agreed/approved.py), so the confirm can
+show what was approved and is not in the record. It opens no network connection and always exits 0.
 """
 from __future__ import annotations
 
@@ -14,7 +15,9 @@ from .locate import locate
 
 LINE = ("As-Agreed: this folder has no confirmed record. If this order has must terms (a limit, a date, an amount, "
         "a must-not), draft the record with the as-agreed skill, naming the step that owes each must term, before the "
-        "first tool call that does the work. Other skills may run first; the record comes before the work. Ask about an "
+        "first tool call that does the work. Draft one term for each item the person approved that must hold, in the "
+        "order and in each answer, quote their words in `said`, and for an item that cannot be a value say \"not "
+        "checkable by code, you judge at the end\". Other skills may run first; the record comes before the work. Ask about an "
         "unclear or missing term with the AskUserQuestion tool: at most 4 questions at a time, each with 2 to 4 options "
         "and room for the person's own words, the most important terms first. Get the person's confirm with one call, "
         "`as-agreed show`, before any parallel work: several calls at once are not asked one by one. "
@@ -35,7 +38,12 @@ def confirmed(start: str) -> bool:
     return isinstance(rec, dict) and bool(str(rec.get("confirmed_by") or "").strip())
 
 
-def main() -> int:
+def main(stdin: str = "") -> int:
+    try:
+        from .approved import keep_prompt, project_dir
+        keep_prompt(json.loads(stdin or "{}"), project_dir())
+    except Exception:  # noqa: BLE001: keeping the person's words never stops a prompt
+        pass
     try:
         if confirmed(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()):
             return 0
@@ -46,4 +54,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.stdin.read()))
