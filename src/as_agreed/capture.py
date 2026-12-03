@@ -46,6 +46,7 @@ from .quantity import figures
 
 CONFIRM_FIELDS = ("confirmed_by", "confirmed_at", "confirmed_sha256", "binding_sha256")
 HASH_FIELDS = ("confirmed_sha256", "binding_sha256")
+CONFIRMED_COPY = "confirmed-copy.json"  # what the last confirm wrote, for the marks of a re-confirm (ASAG-318)
 CAPTURE_KEYS = ("said", "due")  # read by capture and secure.py, never by the engine
 TTY = "/dev/tty"
 NOT_IN_ORDER, MISMATCH, NO_WORDS = "not in the order", "does not match its words", "no words"
@@ -517,6 +518,52 @@ def show_lines(rec: Dict[str, Any], where: str = "record.json", binding: Any = _
     return lines
 
 
+def changed_lines(folder: str, rec: Dict[str, Any], binding: Any) -> List[str]:
+    """ASAG-318: for a record or binding changed after its confirm, the lines a re-confirm shows first: each term
+    changed, added or removed since, with its old and new values, and whether the binding changed. They come from the
+    copy the confirm wrote, read only when its hashes match the ones in record.json; otherwise every term is new."""
+    gone = stale(folder, rec)
+    if not gone:
+        return []
+    head = f"as-agreed: {gone} changed since the person confirmed it"
+    try:
+        old = _load(folder, CONFIRMED_COPY)
+        before, was = old["record"], old["binding"]
+        ok = (isinstance(before, dict) and before.get("confirmed_sha256") == rec.get("confirmed_sha256")
+              == record_sha256(before) and binding_sha256(was) == rec.get("binding_sha256"))
+    except (OSError, ValueError, KeyError, TypeError):
+        ok = False
+    if not ok:
+        return [f"{head}; the terms confirmed before cannot be read, so read every term below as new."]
+    if before.get("confirmed_at"):
+        head += f" at {_safe(before['confirmed_at'])}"
+    by_id = lambda r: {str(c.get("commitment_id")): c for c in r.get("commitments") or []  # noqa: E731
+                       if isinstance(c, dict)}
+    then, now = by_id(before), by_id(rec)
+    out = []
+    for cid in list(then) + [c for c in now if c not in then]:
+        if cid not in now:
+            out.append(f" - removed {_safe(cid)}")
+        elif cid not in then:
+            out.append(f" - added {_safe(cid)}")
+        elif then[cid] != now[cid]:
+            a, b = dict(terms(then[cid])), dict(terms(now[cid]))
+            diffs = [f"{_safe(p)} {_safe(_value_text(p, a[p])) if p in a else '(none)'} -> "
+                     f"{_safe(_value_text(p, b[p])) if p in b else '(none)'}"
+                     for p in list(a) + [p for p in b if p not in a] if a.get(p) != b.get(p)]
+            out.append(f" - changed {_safe(cid)}: {'; '.join(diffs) or 'a field code does not print'}")
+    others = sorted(k for k in set(before) | set(rec)
+                    if k not in ("commitments",) + CONFIRM_FIELDS and before.get(k) != rec.get(k))
+    if others:
+        out.append(f" - changed outside the terms: {_safe(', '.join(others))}")
+    if binding_sha256(was) != binding_sha256(binding):
+        steps = lambda b: [canonical_sha256(x) for x in (b or {}).get("steps") or []] if isinstance(b, dict) else []  # noqa: E731
+        s0, s1 = steps(was), steps(binding)
+        out.append(f" - the binding changed: {len([x for x in s1 if x not in s0])} step(s) added or changed, "
+                   f"{len([x for x in s0 if x not in s1])} removed or changed")
+    return [head + ":"] + (out or [" - no term changed"])
+
+
 ORDER_SHOWN = 200  # characters of the order the confirm dialog shows; `as-agreed show` prints it whole
 
 
@@ -544,6 +591,9 @@ def confirm_text(folder: str) -> Tuple[int, str]:
     top, quoted = approved_lines(rec, _safe, project_dir())
     if top:
         lines += top + [""]
+    changed = changed_lines(f, rec, binding)
+    if changed:  # a re-confirm: what changed since the person's last confirm, first of all (ASAG-318)
+        lines += changed + [""]
     if filled:  # after what was approved and not recorded, which stays first (ASAG-316)
         lines += secure.filled_lines(filled, esc=_safe) + [""]
     b = None if binding is None else binding
@@ -632,9 +682,9 @@ def _confirmed(rec: Dict[str, Any], binding: Any, name: str, now: Optional[datet
     return out
 
 
-def _write(folder: str, rec: Dict[str, Any]) -> None:
-    """record.json replaced in one step: a new file beside it, then a rename (never written through a link)."""
-    path = os.path.join(folder, "record.json")
+def _write(folder: str, rec: Dict[str, Any], name: str = "record.json") -> None:
+    """record.json (or `name`) replaced in one step: a new file beside it, then a rename (never through a link)."""
+    path = os.path.join(folder, name)
     try:
         mode = os.stat(path).st_mode & 0o777
     except OSError:
@@ -682,6 +732,10 @@ def write_confirm(folder: str, name: str, expect: Optional[Tuple[bytes, bytes]] 
         raise ValueError(refused)
     out = _confirmed(rec, binding, name)
     _write(folder, out)
+    try:  # the copy only marks what changed at the next confirm; its hashes are checked before it is read
+        _write(folder, {"record": out, "binding": binding}, CONFIRMED_COPY)
+    except OSError:
+        pass
     return out
 
 

@@ -21,7 +21,9 @@ LINE = ("As-Agreed: this folder has no confirmed record. If this order has must 
         "unclear or missing term with the AskUserQuestion tool: at most 4 questions at a time, each with 2 to 4 options "
         "and room for the person's own words, the most important terms first. Get the person's confirm with one call, "
         "`as-agreed show`, before any parallel work: several calls at once are not asked one by one. Run `as-agreed "
-        "show` first, complete each term it marks MISSING, and only then ask for the confirm. "
+        "show` first, complete each term it marks MISSING, and only then ask for the confirm: draft, show, complete "
+        "every MISSING term, then ask once. Do not change the record or the binding after the person allowed it, "
+        "unless the person asks. "
         "A brief only passes the terms on: bind each step whose result the next step uses, and the final deliverable, "
         "as the write of its result file, so each result is checked against the record.")
 

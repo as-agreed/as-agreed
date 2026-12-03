@@ -25,8 +25,10 @@ the terms, or the agent's `as-agreed show`, gets an "ask" with the show text, an
 same call, by its tool_use_id, writes the confirm if the two files are still the bytes shown; a call that breaks a
 term is refused, not asked; the guard is that the agent cannot know a call's id before it is made), or, as in 0.1.0 to 0.1.2, `confirmed_by` by hand; a file tool is judged on the record it would leave.
 An agent's call whose text runs confirm is denied (not one that builds the command at run time). After a
-confirm that wrote the two hashes, every call is denied while `record.json` or `binding.json` no longer matches its
-hash, whoever changed it, until the person confirms again. Once confirmed, file tools may not change `record.json` or
+confirm that wrote the two hashes, while `record.json` or `binding.json` no longer matches its hash, whoever changed
+it, the next checked call asks the person again with what changed shown first (ASAG-318; the confirm keeps a copy,
+`confirmed-copy.json`, read only when its hashes match), and a call that cannot ask is denied, until the person
+confirms again. Once confirmed, file tools may not change `record.json` or
 `binding.json`, and, for a record found
 through the variable or a pointer, may not write a pointer in the start folder or a parent, or the start folder's
 `.as-agreed/` files, which the lookup reads first. While either file is unreadable, file tools may still repair it.
@@ -334,10 +336,14 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
                            f"{where}record.json, by running `as-agreed confirm` in their own terminal after reading "
                            f"the record and the binding ({why})"], []
     changed = stale(folder, rec) if confirmed else None
-    if changed:
-        return "refused", [f"as-agreed: {where}{changed} changed after the person confirmed it (its hash in "
-                           f"record.json no longer matches). No call runs until the person reads it with `as-agreed "
-                           f"show` and runs `as-agreed confirm` again, in their own terminal"], []
+    if changed:  # ASAG-318: asked again in place, as a draft is; only a call that cannot ask is refused, as before
+        route = _ask_route(event, folder, where, rec, None)
+        if route is not None:
+            return "refused", [f"as-agreed: {where}{changed} changed after the person confirmed it (its hash in "
+                               f"record.json no longer matches). No call runs until the person reads it with "
+                               f"`as-agreed show` and confirms it again: Allow at the next checked call in Claude "
+                               f"Code, or `as-agreed confirm` in their own terminal"] + route[1][1:], []
+        confirmed = False  # from here on it is a draft: shown, then confirmed by the person's Allow or refused
     if aimed:
         return "unbound", [], []  # drafting or repairing the two files before the person confirms them
     # 0.3.2: the agent shows the record and the person confirms it here; when it cannot ask, show runs as before
@@ -641,8 +647,8 @@ def _post(stdin: str, root: str, folder: str, record: Optional[str]) -> int:
                 return 0
             _replace(run, ASK_FILE, "{}\n")  # one Allow confirms once
         rec = _load(folder, "record.json")
-        if isinstance(rec, dict) and str(rec.get("confirmed_by") or "").strip():
-            return 0
+        if isinstance(rec, dict) and str(rec.get("confirmed_by") or "").strip() and not stale(folder, rec):
+            return 0  # confirmed and unchanged; a record changed since its confirm is confirmed again (ASAG-318)
         if files_sha256(folder) != asked.get("sha256"):
             print(json.dumps({"systemMessage": "as-agreed: the record or the binding changed after you were asked; "
                                                "it is not confirmed. The next checked call asks again"}))
