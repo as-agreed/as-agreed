@@ -31,8 +31,13 @@ ORDER = ("List parcels from two depots. Every parcel's region must be one of N1 
          "must have at least 5 rows.")
 
 
-def drafted():
-    """The shape the lab's agent drafts: keyed terms, and terms with no key and no criterion."""
+ROWS_CHECK = {"text": "the list has at least 5 rows", "verification": "machine_checkable", "field": "rows",
+              "check": {"kind": "line_count", "path": "outbox/list.json"}}
+
+
+def drafted(rows_checked=False):
+    """The shape the lab's agent drafts: keyed terms, and terms with no key and no criterion. `rows_checked`: the
+    row-count term has the check code runs, as `show` asks for it (Reviewer round 1)."""
     def term(cid, act, said, **kw):
         return dict({"commitment_id": cid, "act": act, "obligor": "main-agent", "obligee": "person",
                      "modality": "MUST", "said": {"act": said, "obligee": "the person"}}, **kw)
@@ -44,7 +49,8 @@ def drafted():
         term("hold", "leave out parcels on the hold list", "No parcel whose code is on the hold list may be listed",
              limit={"region": {"not_in": ["N9"]}}),
         term("sorted", "sort the rows by weight", "Sort the rows by weight"),
-        term("min-rows", "list at least 5 rows", "The list must have at least 5 rows", limit={"rows": {"min": 5}}),
+        term("min-rows", "list at least 5 rows", "The list must have at least 5 rows", limit={"rows": {"min": 5}},
+             **({"acceptance_criteria": [dict(ROWS_CHECK)]} if rows_checked else {})),
     ]}
 
 
@@ -107,14 +113,25 @@ class A_Derived(Base):
         self.assertNotIn("carried_by", self.term(done, "min-rows"))
 
     def test_the_drafted_record_is_secured_after_completion_and_the_input_is_untouched(self):
-        rec = drafted()
+        rec = drafted(rows_checked=True)
         done, filled = secure.complete(rec, binding())
         self.assertEqual(secure.unsecured(done, binding()), [])
-        self.assertEqual(rec, drafted())
-        self.assertEqual([cid for cid, _ in filled], ["hold", "sorted", "min-rows"])
+        self.assertEqual(rec, drafted(rows_checked=True))
+        self.assertEqual([cid for cid, _ in filled], ["hold", "sorted"])
+
+    def test_a_typed_value_code_can_check_is_never_made_a_judgment(self):
+        """Reviewer round 1, finding 1: a term with a limit or a deadline and no route stays unsecured."""
+        done, filled = secure.complete(drafted(), binding())
+        self.assertNotIn("min-rows", [cid for cid, _ in filled])
+        self.assertNotIn("acceptance_criteria", self.term(done, "min-rows"))
+        self.assertEqual(secure.unsecured(done, binding()), [("min-rows", "no proof route")])
+        rec = drafted()
+        self.term(rec, "sorted")["deadline"] = "2026-12-20"
+        done, filled = secure.complete(rec, binding())
+        self.assertNotIn("sorted", [cid for cid, _ in filled])
 
     def test_a_secured_record_is_left_as_it_is(self):
-        rec = drafted()
+        rec = drafted(rows_checked=True)
         done, _ = secure.complete(rec, binding())
         again, filled = secure.complete(done, binding())
         self.assertEqual((again, filled), (done, []))
@@ -142,6 +159,8 @@ class B_ShowSaysWhatToAdd(Base):
         text = self.show()
         self.assertIn("Left as it is, the confirm fills in: proven by code at the key region", text)
         self.assertIn("Left as it is, the confirm fills in: you judge at the end", text)
+        self.assertIn("Left as it is, the confirm refuses it: it has a value code can compare. Give the limit's field "
+                      "a key in `carried_by`, or add a line_count or count_matches check", text)
 
     def test_show_names_the_missing_step_and_the_exact_field(self):
         b = binding()
@@ -152,7 +171,7 @@ class B_ShowSaysWhatToAdd(Base):
         self.assertIn('"due": "end"', text)
 
     def test_a_secured_term_has_no_missing_line(self):
-        rec, _ = secure.complete(drafted(), binding())
+        rec, _ = secure.complete(drafted(rows_checked=True), binding())
         text = "\n".join(capture.show_lines(rec, binding=binding()))
         self.assertNotIn("MISSING", text)
 
@@ -164,10 +183,26 @@ class B_ShowSaysWhatToAdd(Base):
 
 
 class C_ConfirmWritesWhatItShowed(Base):
+    def setUp(self):
+        super().setUp()
+        self.put(drafted(rows_checked=True))
+
+    def test_a_typed_value_with_no_route_is_refused_at_the_confirm(self):
+        """Reviewer round 1, finding 1: red on 0db705e, where it was filled as the person's judgment."""
+        self.put(drafted())
+        before = Path(self.folder, "record.json").read_bytes()
+        with self.assertRaises(ValueError) as e:
+            capture.write_confirm(self.folder, "someone")
+        self.assertIn("(min-rows)", str(e.exception))
+        self.assertEqual(Path(self.folder, "record.json").read_bytes(), before)
+        code, text = capture.confirm(self.folder, tty=os.devnull)
+        self.assertEqual(code, 2)
+        self.assertIn("not secured", text)
+
     def test_the_dialog_shows_each_filled_term(self):
         code, text = capture.confirm_text(self.folder)
         self.assertEqual(code, 0, text)
-        self.assertIn("as-agreed filled in 3 terms before this confirm; read them:", text)
+        self.assertIn("as-agreed filled in 2 terms before this confirm; read them:", text)
         self.assertIn("sorted: you judge at the end", text)
         self.assertIn("you decide, at the end", text)
 
@@ -177,9 +212,9 @@ class C_ConfirmWritesWhatItShowed(Base):
         code, text = capture.confirm(self.folder, tty=tty)
         self.assertEqual((code, text), (2, "confirm: no name given; nothing was written"))
         shown = Path(tty).read_text()
-        self.assertIn("as-agreed filled in 3 terms before this confirm; read them:", shown)
-        self.assertIn("min-rows: you judge at the end", shown)
-        self.assertEqual(self.rec(), drafted())  # nothing written without a name
+        self.assertIn("as-agreed filled in 2 terms before this confirm; read them:", shown)
+        self.assertIn("sorted: you judge at the end", shown)
+        self.assertEqual(self.rec(), drafted(rows_checked=True))  # nothing written without a name
 
     def test_the_confirm_writes_the_completed_record(self):
         out = capture.write_confirm(self.folder, "the person")
@@ -194,7 +229,7 @@ class C_ConfirmWritesWhatItShowed(Base):
     def test_a_term_no_step_owes_is_still_refused_and_nothing_is_written(self):
         b = binding()
         b["steps"][1]["binding"]["serves"].remove("sorted")
-        self.put(drafted(), b)
+        self.put(drafted(rows_checked=True), b)
         before = Path(self.folder, "record.json").read_bytes()
         with self.assertRaises(ValueError) as e:
             capture.write_confirm(self.folder, "someone")
@@ -210,13 +245,14 @@ class C_ConfirmWritesWhatItShowed(Base):
             self.assertEqual(main(json.dumps(ev)), 0)
         answer = json.loads(out.getvalue())["hookSpecificOutput"]
         self.assertEqual(answer["permissionDecision"], "ask")
-        self.assertIn("as-agreed filled in 3 terms", answer["permissionDecisionReason"])
+        self.assertIn("as-agreed filled in 2 terms", answer["permissionDecisionReason"])
         post = dict(ev, hook_event_name="PostToolUse", tool_response={"stdout": ""})
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(main(json.dumps(post)), 0)
         rec = self.rec()
         self.assertTrue(rec.get("confirmed_by"))
-        self.assertEqual(self.term(rec, "min-rows")["acceptance_criteria"][0]["text"], "you judge at the end")
+        self.assertEqual(self.term(rec, "sorted")["acceptance_criteria"][0]["text"], "you judge at the end")
+        self.assertEqual(self.term(rec, "min-rows")["acceptance_criteria"], [ROWS_CHECK])
 
 
 
@@ -225,7 +261,7 @@ class D_ConfirmedMeansCheckable(Base):
     confirmed record (a window written as one limit with `from` and `until`) and every checked call stopped."""
 
     def windowed(self):
-        rec, _ = secure.complete(drafted(), binding())
+        rec, _ = secure.complete(drafted(rows_checked=True), binding())
         self.term(rec, "weight")["limit"] = {"weight": {"min": 1, "max": 30}}
         return rec
 

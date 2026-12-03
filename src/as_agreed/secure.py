@@ -325,6 +325,8 @@ def refusal_text(record: Dict[str, Any], binding: Any, esc: Any = str) -> str:
 
 
 JUDGE_AT_END = "you judge at the end"
+TYPED_REFUSED = ("the confirm refuses it: it has a value code can compare. Give the limit's field a key in "
+                 "`carried_by`, or add a line_count or count_matches check")
 ONE_BOUND = 'One bound per limit: write a window as two terms, one with "from" and one with "until".'
 
 
@@ -339,6 +341,8 @@ def _derived(c: Dict[str, Any], carried: set) -> Tuple[Optional[Dict[str, Any]],
         old = c.get("carried_by") if isinstance(c.get("carried_by"), dict) else {}
         out["carried_by"] = dict(old, **{f"limit.{k}": k for k in keys})
         return out, f"proven by code at the key {', '.join(keys)}, which the result already carries"
+    if limit or c.get("deadline"):  # a value code can compare is never made a judgment (Reviewer round 1)
+        return None, TYPED_REFUSED
     out["acceptance_criteria"] = _criteria(c) + [{"text": JUDGE_AT_END, "verification": "human_judged",
                                                   "grade": JUDGMENT}]
     return out, f"{JUDGE_AT_END} (code has no check for it)"
@@ -346,6 +350,9 @@ def _derived(c: Dict[str, Any], carried: set) -> Tuple[Optional[Dict[str, Any]],
 
 def complete(record: Dict[str, Any], binding: Any) -> Tuple[Dict[str, Any], List[Tuple[str, str]]]:
     """(the record with each must or must-not term's missing proof route filled in, [(id, what was filled)]).
+    The route filled: a key the result already carries for another term, when the term's limit is on that key; else,
+    only for a term with no value code can compare (no limit, no deadline), "you judge at the end", the person's own
+    check. A term with a limit or a deadline and no route is left as it is, so the confirm refuses it.
     The owing step is never filled: with no `due`, it is already the steps that serve the term (`due_step`), and a
     term no step serves stays unsecured. The record passed in is not changed. A confirmed record is left as it is."""
     if not isinstance(record, dict) or str(record.get("confirmed_by") or "").strip():
@@ -394,7 +401,8 @@ def missing_lines(c: Dict[str, Any], record: Dict[str, Any], binding: Any, esc: 
                 '          "acceptance_criteria": [{"text": "<what code checks>", "verification": "machine_checkable", '
                 '"field": "<key>", "check": {"kind": "..."}}]',
                 '          "acceptance_criteria": [{"text": "you judge at the end", "grade": "a person\'s judgment"}]',
-                f"          Left as it is, the confirm fills in: {esc(what)}."]
+                (f"          Left as it is, {esc(what)}." if what == TYPED_REFUSED
+                 else f"          Left as it is, the confirm fills in: {esc(what)}.")]
     step, _ = due_step(c, binding)
     if step is None:
         names = [step_name(s, i) for i, s in enumerate(_steps(binding))]
