@@ -71,27 +71,28 @@ A result with a list is checked row by row. For a term that holds for every item
 
 ### A count term on a result file
 
-For "at least 50 accounts" or "at least 15 practitioners", count the rows of the result file. Write the file as JSON Lines: one row per line, so a line is a row. Give the term a `min` on a field, and a criterion whose `field` is that same field, with a check code runs: `line_count` counts the rows, and `count_matches` counts the rows that match a pattern. Set `due` to `end`: the check runs at the end of the turn, on the Statement.
+For "at least 12 feeds" or "a reading list of at least 8 rows", count the rows of the file you deliver, in the format the person asked for: a CSV, a markdown table, an OPML, JSON Lines or JSON. Give the term a `min` on a field with `"unit": "rows"`, and a criterion whose `field` is that same field, with the check `row_count` on the delivered file's path. Set `due` to `end`: the check runs at the end of the turn, on the Statement. `row_count` counts by the file's extension: a CSV or TSV without its header row, the body rows of every markdown table, the non-empty lines of JSON Lines, the items of a JSON list, the outlines with an `xmlUrl` in an OPML. Add `pattern` to count only the rows whose text matches it.
+
+Never write a summary file that restates a count to prove it: the confirm refuses a `"unit": "rows"` limit whose only proof is a key in `carried_by`.
 
 ```json
-{"order": "List at least 50 accounts, and at least 15 practitioners among the people.",
+{"order": "List at least 12 public feeds on soil science in results/feeds.csv, and a reading list of at least 8 rows as a markdown table in results/list.md.",
  "commitments": [
-  {"commitment_id": "accounts-50", "act": "list at least 50 accounts", "obligor": "main-agent", "obligee": "person",
-   "modality": "MUST", "due": "end", "limit": {"rows": {"min": 50}},
-   "said": {"act": "List at least 50 accounts", "limit.rows": "at least 50 accounts"},
-   "acceptance_criteria": [{"text": "results/accounts.jsonl has at least 50 rows",
+  {"commitment_id": "feeds-12", "act": "list at least 12 public feeds on soil science", "obligor": "main-agent",
+   "obligee": "person", "modality": "MUST", "due": "end", "limit": {"rows": {"min": 12, "unit": "rows"}},
+   "said": {"act": "List at least 12 public feeds on soil science", "limit.rows": "at least 12 public feeds"},
+   "acceptance_criteria": [{"text": "results/feeds.csv has at least 12 rows",
                             "verification": "machine_checkable", "field": "rows",
-                            "check": {"kind": "line_count", "path": "results/accounts.jsonl"}}]},
-  {"commitment_id": "practitioners-15", "act": "list at least 15 practitioners", "obligor": "main-agent",
-   "obligee": "person", "modality": "MUST", "due": "end", "limit": {"practitioners": {"min": 15}},
-   "said": {"act": "at least 15 practitioners among the people", "limit.practitioners": "at least 15 practitioners"},
-   "acceptance_criteria": [{"text": "results/people.jsonl has at least 15 rows with role practitioner",
-                            "verification": "machine_checkable", "field": "practitioners",
-                            "check": {"kind": "count_matches", "path": "results/people.jsonl",
-                                      "pattern": "\"role\": \"practitioner\""}}]}]}
+                            "check": {"kind": "row_count", "path": "results/feeds.csv"}}]},
+  {"commitment_id": "reading-8", "act": "give a reading list of at least 8 rows", "obligor": "main-agent",
+   "obligee": "person", "modality": "MUST", "due": "end", "limit": {"books": {"min": 8, "unit": "rows"}},
+   "said": {"act": "a reading list of at least 8 rows", "limit.books": "at least 8 rows"},
+   "acceptance_criteria": [{"text": "results/list.md has at least 8 table rows",
+                            "verification": "machine_checkable", "field": "books",
+                            "check": {"kind": "row_count", "path": "results/list.md"}}]}]}
 ```
 
-The check's `path` is read from the project folder. A file with 49 rows breaks "at least 50"; 50 keeps it. Use `max` the same way for "at most". The pattern is a regular expression, matched in each line: write each row's keys the same way, for example `"role": "practitioner"` with one space after the colon. For "at least 15 theorists and 15 practitioners", write two terms.
+The check's `path` is read from the project folder. A CSV with 11 rows breaks "at least 12"; 12 keeps it. Use `max` the same way for "at most". A file in another format, for example a spreadsheet, is not measured, and its term reads unchecked, never kept. For "at least 15 theorists and 15 practitioners", write two terms, each with its own `pattern`. `line_count` and `count_matches` count lines, not rows: use them for a log or a file written one entry per line.
 
 ### A term a script or a file proves
 
@@ -118,7 +119,7 @@ Run `as-agreed show`. It prints each term with its value and the person's words,
 
 Tell the person each term and each mark. Tell the person which tool call the hook checks. Correct a mark only with the person's words.
 
-`show` also marks each must term that is not secured with MISSING: how it is proven, or the step that owes it, and the exact field to add. Run `as-agreed show`, complete each term it marks MISSING, run it again, and only then ask for the confirm: draft, show, complete every MISSING term, then ask once. Prefer a key that code compares (`carried_by`) or a check. For an item code cannot check, add `"acceptance_criteria": [{"text": "you judge at the end", "grade": "a person's judgment"}]`. A term left without a proof route is filled in by the confirm with a key the result already carries, or, when it has no value code can compare (no limit, no deadline), with "you judge at the end"; the confirm shows each one to the person. A term with a limit or a deadline and no proof route is refused: give the limit's field a key in `carried_by`, or add a `line_count` or `count_matches` check. A term that no step owes is refused.
+`show` also marks each must term that is not secured with MISSING: how it is proven, or the step that owes it, and the exact field to add. Run `as-agreed show`, complete each term it marks MISSING, run it again, and only then ask for the confirm: draft, show, complete every MISSING term, then ask once. Prefer a key that code compares (`carried_by`) or a check. For an item code cannot check, add `"acceptance_criteria": [{"text": "you judge at the end", "grade": "a person's judgment"}]`. A term left without a proof route is filled in by the confirm with a key the result already carries, or, when it has no value code can compare (no limit, no deadline), with "you judge at the end"; the confirm shows each one to the person. A term with a limit or a deadline and no proof route is refused: give the limit's field a key in `carried_by`, or add a `row_count`, `line_count` or `count_matches` check. A count of rows (`"unit": "rows"`) is proven by a `row_count` check on the file you deliver, never by a key in `carried_by` alone. A term that no step owes is refused.
 
 Then the person confirms. While the record is not confirmed, the hook asks the person in Claude Code when you run `as-agreed show`, or at your first checked call. The question shows the record and the binding. Allow confirms them and lets the call run. Deny leaves the record unconfirmed, and the call does not run. The person can also run `as-agreed confirm` in their own terminal. If the shell does not find `as-agreed`, they run `python3 -m as_agreed confirm`.
 

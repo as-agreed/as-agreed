@@ -1,4 +1,4 @@
-"""ASAG-326 item 7: the skill's example of a count term on a result file is what the code accepts and checks.
+"""ASAG-326 item 7 (example rewritten by ASAG-344: rows of the delivered file, not JSON Lines): the skill's example of a count term on a result file is what the code accepts and checks.
 
 The example is read from `skills/as-agreed/SKILL.md` itself, so the page cannot drift from the code: its record
 passes the confirm's check (`secure.unsecured`), and at the end a result file below the minimum breaks the term while
@@ -36,6 +36,7 @@ def example():
 
 
 class TheSkillsCountExample(unittest.TestCase):
+    """ASAG-344: the example counts the rows of the delivered files (a CSV and a markdown table) with row_count."""
 
     def setUp(self):
         self.rec = example()
@@ -46,39 +47,36 @@ class TheSkillsCountExample(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.dir)
 
-    def rows(self, name, rows):
-        with open(os.path.join(self.dir, "results", name), "w", encoding="utf-8") as f:
-            f.write("".join(json.dumps(r) + "\n" for r in rows))
+    def rows(self, path, n):
+        full = os.path.join(self.dir, path)
+        if path.endswith(".csv"):
+            text = "title,url\n" + "".join(f"t{i},https://e{i}.example.org\n" for i in range(n))
+        else:
+            text = "| title | url |\n|---|---|\n" + "".join(f"| t{i} | https://e{i}.example.org |\n" for i in range(n))
+        with open(full, "w", encoding="utf-8") as f:
+            f.write(text)
 
-    def test_the_example_holds_a_count_and_a_count_of_rows_that_meet_a_condition(self):
+    def test_the_example_counts_rows_on_each_delivered_file(self):
         kinds = sorted(a["check"]["kind"] for c in self.terms.values() for a in c["acceptance_criteria"])
-        self.assertEqual(kinds, ["count_matches", "line_count"])
+        self.assertEqual(kinds, ["row_count", "row_count"])
         for c in self.terms.values():
-            self.assertIn("min", next(iter(c["limit"].values())))
+            bound = next(iter(c["limit"].values()))
+            self.assertIn("min", bound)
+            self.assertEqual(bound["unit"], "rows")
 
     def test_the_confirm_accepts_the_example(self):
         self.assertEqual(secure.unsecured(self.rec, {"steps": []}), [])
         for c in self.terms.values():
-            self.assertEqual(secure.plain_route(c).split(" in ")[0], "code counts the lines")
+            self.assertEqual(secure.plain_route(c).split(" of ")[0], "code counts the rows")
 
     def test_a_result_below_the_minimum_breaks_and_one_at_it_keeps(self):
-        count = next(c for c in self.terms.values() if c["acceptance_criteria"][0]["check"]["kind"] == "line_count")
-        n = count["limit"][next(iter(count["limit"]))]["min"]
-        path = os.path.basename(count["acceptance_criteria"][0]["check"]["path"])
-        self.rows(path, [{"name": f"a{i}"} for i in range(n - 1)])
-        self.assertEqual(outcome._end_check(count, self.dir)["status"], LOST)
-        self.rows(path, [{"name": f"a{i}"} for i in range(n)])
-        self.assertEqual(outcome._end_check(count, self.dir)["status"], KEPT)
-
-    def test_rows_that_meet_the_condition_are_counted_apart(self):
-        cond = next(c for c in self.terms.values() if c["acceptance_criteria"][0]["check"]["kind"] == "count_matches")
-        n = cond["limit"][next(iter(cond["limit"]))]["min"]
-        path = os.path.basename(cond["acceptance_criteria"][0]["check"]["path"])
-        others = [{"name": f"t{i}", "role": "theorist"} for i in range(n + 5)]
-        self.rows(path, others + [{"name": f"p{i}", "role": "practitioner"} for i in range(n - 1)])
-        self.assertEqual(outcome._end_check(cond, self.dir)["status"], LOST)
-        self.rows(path, others + [{"name": f"p{i}", "role": "practitioner"} for i in range(n)])
-        self.assertEqual(outcome._end_check(cond, self.dir)["status"], KEPT)
+        for c in self.terms.values():
+            n = c["limit"][next(iter(c["limit"]))]["min"]
+            path = c["acceptance_criteria"][0]["check"]["path"]
+            self.rows(path, n - 1)
+            self.assertEqual(outcome._end_check(c, self.dir)["status"], LOST, path)
+            self.rows(path, n)
+            self.assertEqual(outcome._end_check(c, self.dir)["status"], KEPT, path)
 
 
 class ACheckAgainstItsBound(unittest.TestCase):

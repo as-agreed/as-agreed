@@ -87,15 +87,12 @@ def _end_check(c: Dict[str, Any], root: Optional[str]) -> Dict[str, Any]:
         want = a.get("equals", True)
         found = json.dumps(m.value, default=str)
         bound = _bound(c, a) if "equals" not in a else None
+        # a check that ran is a tool result (grade.py); the reason names the file, its format and the count (ASAG-344)
+        ran = {"where": AT_END, "agreed": agreed, "arrived": found, "grade": "tool result", "measured": True,
+               "reason": f"checked at the end by code: {m.reason}"}
         if bound is not None:  # a count against the term's min or max for the criterion's field (ASAG-326)
-            ok = _within(m.value, bound)
-            return {"status": KEPT if ok else LOST, "where": AT_END, "agreed": agreed, "arrived": found,
-                    "reason": f"checked at the end by code: {m.reason}"}
-        if same(m.value, want):
-            return {"status": KEPT, "where": AT_END, "agreed": agreed, "arrived": found,
-                    "reason": f"checked at the end by code: {m.reason}"}
-        return {"status": LOST, "where": AT_END, "agreed": agreed, "arrived": found,
-                "reason": f"checked at the end by code: {m.reason}"}
+            return dict(ran, status=KEPT if _within(m.value, bound) else LOST)
+        return dict(ran, status=KEPT if same(m.value, want) else LOST)
     if secure.plain_route(c) == "you decide, at the end; the page will ask you":
         why = "waiting for your answer"
     elif secure.carried_keys(c):
@@ -325,6 +322,7 @@ def conclusions(terms: Sequence[Dict[str, Any]]) -> str:
     for t in by_k:
         if t["status"] == LOST:
             what = (f"agreed {_e(t['agreed'])}; nothing arrived at {_e(_at(t))}" if t.get("k") else
+                    f"agreed {_e(t['agreed'])}; {_e(t['reason'])}" if t.get("measured") else
                     f"agreed {_e(t['agreed'])}; not found at the end")
             lost_lines.append(f'<li class="lost"><b>{_e(t["act"])}:</b> {what}. {_e(_then(t))}</li>')
         elif t["status"] == CHANGED:
@@ -604,6 +602,11 @@ def write_session(root: str, session: Any, folder: str, record: Optional[str] = 
     if not rows:
         return None
     terms = classify(rec, rows, root=root, binding=binding)
+    from .band import run_rows, state
+    ledger = run_rows(root, session, record=record)
     with _Run(root, session, make=True, record=record) as run:
         _replace(run, PAGE, render(rec, terms, rows))
+        if ledger:  # the turn is over: the band reads each term's outcome, and nothing is not due yet (ASAG-344)
+            _replace(run, "band.json", json.dumps(state(ledger, record=rec, binding=binding, end=terms),
+                                                  ensure_ascii=False) + "\n")
     return os.path.join(run_folder(root, session, record), PAGE)

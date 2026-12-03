@@ -21,6 +21,7 @@ CHECK_KINDS: Dict[str, tuple] = {
     "line_count": (("path",), ()),
     "pattern_in_file": (("path", "pattern"), ()),
     "count_matches": (("path", "pattern"), ()),
+    "row_count": (("path",), ("pattern",)),
     "sha256": (("path",), ()),
     "command_exit": (("argv",), ("timeout",)),
     "no_call_on_path": (("path",), ("modules",)),

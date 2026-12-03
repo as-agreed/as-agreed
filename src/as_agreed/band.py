@@ -35,11 +35,91 @@ def read_rows(path: str, own: bool = False) -> List[Dict[str, Any]]:
         return [json.loads(line) for line in f if line.strip()]
 
 
-def state(rows: Iterable[Mapping[str, Any]], mode: Optional[str] = None) -> Dict[str, Any]:
+NOT_DUE, NEVER = "not due yet", "unchecked: never checked"
+RECORD_NOT_FOUND, RECORD_NOT_CONFIRMED = "record not found", "record not confirmed"
+
+
+def _owing(c: Mapping[str, Any], binding: Any) -> str:
+    """The step that owes a term (ASAG-344): its `due` (a step name, or "end"); with no `due`, the last step of the
+    binding that serves it; served by none, the end."""
+    from .secure import END, step_name
+    due = c.get("due")
+    if isinstance(due, str) and due.strip():
+        return due
+    steps = [x for x in ((binding or {}).get("steps") or []) if isinstance(x, dict)] if isinstance(binding, Mapping) \
+        else []
+    cid = str(c.get("commitment_id"))
+    serving = [step_name(x, i) for i, x in enumerate(steps) if isinstance(x.get("binding"), dict)
+               and isinstance(x["binding"].get("serves"), list) and cid in [str(y) for y in x["binding"]["serves"]]]
+    return serving[-1] if serving else END
+
+
+def by_record(rows: Sequence[Mapping[str, Any]], record: Mapping[str, Any], binding: Any = None,
+              end: Optional[Sequence[Mapping[str, Any]]] = None) -> List[Dict[str, Any]]:
+    """One row per MUST and MUST_NOT term of the confirmed record (ASAG-344): its status (kept, held, changed and not
+    held, unchecked, not due yet) and the words the Board shows. Mid-run, a loss shows at once; otherwise a term is
+    not due yet until a bound call of its owing step ran, even when an earlier step passed it. `end`: the Statement's
+    rows (`outcome.classify`), once the turn is over: then nothing is not due yet."""
+    from .hold import _brief, _rank
+    from .secure import END
+    t = tally(rows)
+    held_ids, through_ids = {id(r) for r in t.held}, {id(r) for r in t.through}
+    step_of = {r.get("link"): r.get("step") for r in rows if r.get("kind") == "mode" and r.get("step")}
+    ran = set(step_of.values())
+    finals = {str(x.get("commitment_id")): x for x in end or ()}
+    out: List[Dict[str, Any]] = []
+    for c in record.get("commitments") or []:
+        if not isinstance(c, Mapping) or str(c.get("modality") or "").upper() not in ("MUST", "MUST_NOT"):
+            continue
+        cid = str(c.get("commitment_id"))
+        owing = _owing(c, binding)
+        owed = "the end" if owing == END else owing
+        mine = [r for k, r in t.last.items() if str(k[0]) == cid]
+        if end is not None:
+            x = finals.get(cid) or {}
+            st = x.get("status")
+            if st == "kept":
+                status, text = "kept", str(x.get("reason") or "kept")
+            elif st in ("changed", "lost"):
+                status = "held" if x.get("held") else "changed and not held"
+                text = str(x.get("reason") or st)
+            elif x.get("arrived") == "not run" or (x.get("where") and x.get("reason")):
+                status, text = "unchecked", f"unchecked: {x.get('reason')}"
+            else:
+                status, text = "unchecked", NEVER
+        elif any(id(r) in held_ids for r in mine):
+            status, text = "held", "held: the step was stopped before the change took effect"
+        elif any(id(r) in through_ids for r in mine):
+            status, text = "changed and not held", "changed and not held: the step went on"
+        elif owing == END or owing not in ran:
+            passed = [step_of.get(r.get("link")) for r in mine if _rank(r) == 0 and not _brief(r)]
+            passed = [p for p in passed if p]
+            status = NOT_DUE
+            text = f"passed at {passed[-1]}; owed at {owed}" if passed else f"owed at {owed}"
+        elif mine and all(_rank(r) == 0 and not _brief(r) for r in mine):
+            status, text = "kept", f"kept at {owed}"
+        else:
+            status = "unchecked"
+            text = ("unchecked: code could not decide; it waits for your read" if any(_rank(r) == 1 for r in mine)
+                    else f"unchecked: no check reached it at {owed}")
+        out.append({"commitment_id": cid, "status": status, "owed_at": owed, "text": text})
+    return out
+
+
+def state(rows: Iterable[Mapping[str, Any]], mode: Optional[str] = None, record: Optional[Mapping[str, Any]] = None,
+          binding: Any = None, end: Optional[Sequence[Mapping[str, Any]]] = None,
+          record_found: bool = True, missing: str = RECORD_NOT_FOUND) -> Dict[str, Any]:
     """What the band shows: its labels, the counts behind them, one line under them, and the mode with Proactive's
-    redo count (0.3.1); `mode`, when not given, is the one the run's last checked call ran in."""
+    redo count (0.3.1); `mode`, when not given, is the one the run's last checked call ran in.
+
+    With the confirmed `record` (ASAG-344), the denominator is its MUST and MUST_NOT terms, and kept + held + changed
+    and not held + unchecked + not due yet adds up to it at every call (`by_record`); `end`: the Statement's rows, once
+    the turn is over. Without it, the labels count the terms checked so far, as before; `record_found` False adds
+    "record not found"."""
     from . import mode as modes
     rows = list(rows)
+    if record is not None:
+        return _state_by_record(rows, mode, record, binding, end)
     ran = [r for r in rows if r.get("kind") == "mode"]
     current = mode or (ran[-1].get("mode") if ran else None) or modes.DEFAULT
     shown = modes.labels(current, sum(1 for r in ran if r.get("action") == "redo"))
@@ -64,9 +144,34 @@ def state(rows: Iterable[Mapping[str, Any]], mode: Optional[str] = None) -> Dict
         why = f"{open_} term{'s' if open_ != 1 else ''} wait{'' if open_ != 1 else 's'} for your read · Board shows which"
     else:
         why = (f"{waiting} term{'s' if waiting != 1 else ''} passed on in a brief, no result yet" if waiting else "")
+    if not record_found:
+        labels.append(missing)
     return {"labels": labels, "terms": n, "kept": kept, "held": held, "changed_not_held": through,
             "unchecked": open_, "why": why, "passed_on": passed, "no_result": waiting,
             "labels_passed": labels_passed, **shown}
+
+
+def _state_by_record(rows: List[Dict[str, Any]], mode: Optional[str], record: Mapping[str, Any], binding: Any,
+                     end: Optional[Sequence[Mapping[str, Any]]]) -> Dict[str, Any]:
+    base = state(rows, mode)
+    terms = by_record(rows, record, binding, end)
+    count = {k: sum(1 for x in terms if x["status"] == k)
+             for k in ("kept", "held", "changed and not held", "unchecked", NOT_DUE)}
+    n, through = len(terms), count["changed and not held"]
+    labels = [f"Kept as agreed {count['kept']} of {n}", f"held {count['held']}", f"unchecked {count['unchecked']}",
+              f"not due yet {count[NOT_DUE]}"]
+    if through:  # with the call it first came at, as the field-level label says it
+        first = next((x for x in base["labels"] if x.startswith("changed and not held")), "")
+        at = first.partition(", first at call ")[2]
+        labels.append(f"changed and not held {through}" + (f", first at call {at}" if at else ""))
+    why = base["why"]
+    if not (count["held"] or through) and not count["unchecked"] and count[NOT_DUE]:
+        d = count[NOT_DUE]
+        why = f"{d} term{'s' if d != 1 else ''} not due yet: each is checked at the step that owes it · Board shows which"
+    elif end is not None and count["unchecked"] and not (count["held"] or through):
+        why = next(x["text"] for x in terms if x["status"] == "unchecked")
+    return dict(base, labels=labels, terms=n, kept=count["kept"], held=count["held"], changed_not_held=through,
+                unchecked=count["unchecked"], not_due=count[NOT_DUE], why=why, rows=terms)
 
 
 def _call_of(link: Any) -> Optional[int]:
@@ -164,7 +269,7 @@ POINTING = """(function(){
 
 HOP = {0: "arrived as agreed", 1: "code could not decide", 2: "changed or lost"}
 END = {"kept": "Kept as agreed", "held": "Held", "through": "Changed and not held", "open": "Unchecked: your read",
-       "waiting": "Passed on, no result yet"}
+       "waiting": "Passed on, no result yet", "notdue": "Not due yet"}
 FOLD = 7  # most agreements drawn; above it, the first FOLD - 1 and one node for the rest
 
 
@@ -198,7 +303,8 @@ def _field_words(field: Any) -> str:
     return f.replace("_", " ")
 
 
-def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional[str] = None, fold: int = FOLD) -> str:
+def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional[str] = None, fold: int = FOLD,
+               record: Optional[Mapping[str, Any]] = None, binding: Any = None) -> str:
     """The Board page for one task (ASAG-298's design, Yuri's yes of 2026-12-02; ASAG-304 M3): a Sankey from each
     agreement through each hand-off to where each term ended, the counts of `tally` and `state`; pointing at a band
     shows what was agreed, what arrived and what As-Agreed did; above `fold` agreements the rest fold into one node;
@@ -207,7 +313,8 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
     from .hold import _rank
     rows = list(rows)
     t = tally(rows)
-    s = state(rows)
+    s = state(rows, record=record, binding=binding)
+    not_due = {x["commitment_id"]: x["text"] for x in s.get("rows") or () if x["status"] == NOT_DUE}
     commitments: Dict[Any, Mapping[str, Any]] = {}
     for r in rows:
         if r.get("kind") == "commitment":
@@ -247,7 +354,8 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
 
     def end_of(r: Mapping[str, Any], key: Any = None) -> str:
         return ("held" if id(r) in held_ids else "through" if id(r) in through_ids else
-                "open" if id(r) in open_ids else "waiting" if key in waiting else "kept")
+                "open" if id(r) in open_ids else "waiting" if key in waiting else
+                "notdue" if key is not None and str(key[0]) in not_due else "kept")
 
     def did(key: Any, r: Mapping[str, Any]) -> str:
         end, cls, reason = end_of(r, key), r.get("drift_class") or r.get("undecided") or "", _cap(r.get("reason"))
@@ -259,6 +367,8 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
             return f"Code could not decide; it waits for your read. {reason}"
         if end == "waiting":
             return "Passed on in a brief; no result yet."
+        if end == "notdue":
+            return f"Not due yet: {not_due[str(key[0])]}."
         if key in t.saved:
             return "Kept, after a hold stopped an earlier try."
         return "Kept: what arrived is inside what was agreed."
@@ -277,7 +387,7 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
 
     def node_kind(n: Tuple[Any, ...]) -> str:
         if n[0] == "Z":
-            return {"kept": "ok", "held": "amber", "through": "red", "open": "mu", "waiting": "mu"}[n[1]]
+            return {"kept": "ok", "held": "amber", "through": "red", "open": "mu", "waiting": "mu", "notdue": "mu"}[n[1]]
         if n[0] == "H":
             return {0: "ok", 1: "mu", 2: "red"}.get(n[2], "mu")
         return "ink"
@@ -400,7 +510,8 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
         stake = f"Nothing was lost: {'the term' if n == 1 else f'all {n} terms'} arrived as agreed."
     seals = "".join([f'<span class="seal">{e(lab)}</span>' for lab in s["labels_passed"][:1]]
                     + [f'<span class="seal {k}">{e(lab)}</span>' for lab, k in
-                       zip(s["labels"], ["ok", "amber" if s["held"] else "", "", "red"])]
+                       zip(s["labels"], ["ok", "amber" if s["held"] else "", ""] + (["mu"] if "not_due" in s else [])
+                           + ["red"])]
                     + [f'<span class="seal">{e(lab)}</span>' for lab in s["labels_passed"][1:]])
     when = now or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     if not terms:
@@ -589,6 +700,27 @@ def _replace(run: Any, name: str, text: str) -> None:
         raise
 
 
+def record_of(root: str, record: Optional[str] = None) -> Tuple[Optional[Dict[str, Any]], Any]:
+    """(the record, the binding) of the run: in the record folder the hook found, or the project's `.as-agreed`;
+    (None, None) when record.json cannot be read (ASAG-344)."""
+    folder = record or os.path.join(root, FOLDER)
+    out: List[Any] = []
+    for name in ("record.json", "binding.json"):
+        try:
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                out.append(json.load(f))
+        except (OSError, ValueError):
+            out.append(None)
+    rec = out[0] if isinstance(out[0], dict) else None
+    return rec, out[1]
+
+
+def confirmed(rec: Any) -> bool:
+    """The record names the person who confirmed it and when (the hook refuses every check before that)."""
+    return isinstance(rec, dict) and bool(str(rec.get("confirmed_by") or "").strip()) \
+        and bool(str(rec.get("confirmed_at") or "").strip())
+
+
 def write_run(root: str, session: Any, rows: Iterable[Mapping[str, Any]], record: Optional[str] = None) -> str:
     """Append one checked call's rows to the task's ledger, then rebuild `band.json` and `board.html` from it."""
     with _Run(root, session, make=True, record=record) as run:
@@ -599,8 +731,13 @@ def write_run(root: str, session: Any, rows: Iterable[Mapping[str, Any]], record
             f.flush()
             f.seek(0)
             every = [json.loads(line) for line in f if line.strip()]
-        _replace(run, "band.json", json.dumps(state(every), ensure_ascii=False) + "\n")
-        _replace(run, "board.html", board_html(every, title=str(session or "")))
+        rec, binding = record_of(root, record)
+        sure = rec if confirmed(rec) else None  # only a confirmed record is the denominator (review round 1, note 2)
+        why = RECORD_NOT_FOUND if rec is None else RECORD_NOT_CONFIRMED
+        _replace(run, "band.json", json.dumps(state(every, record=sure, binding=binding, record_found=sure is not None,
+                                                    missing=why), ensure_ascii=False) + "\n")
+        rec = sure
+        _replace(run, "board.html", board_html(every, title=str(session or ""), record=rec, binding=binding))
     return run_folder(root, session, record)
 
 

@@ -47,7 +47,7 @@ class Case(unittest.TestCase):
 class Kinds(Case):
     def test_the_kinds(self):
         self.assertEqual(set(CHECK_KINDS), {"path_exists", "line_count", "pattern_in_file", "count_matches", "sha256",
-                                            "command_exit", "no_call_on_path"})
+                                            "command_exit", "no_call_on_path", "row_count"})
 
     def test_path_exists(self):
         self.put("a/b.txt", "x")

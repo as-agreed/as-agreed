@@ -7,6 +7,13 @@ and returns a `Measure`; a measure that ran is a tool result. Kinds:
     pattern_in_file  {path, pattern}    -> true when a line matches the pattern
     count_matches    {path, pattern}    -> the number of lines that match
     sha256           {path}             -> the file's sha256, in hex
+    row_count        {path, pattern?}   -> the number of rows, read in the file's own format by its extension
+                                           (ASAG-344): .csv and .tsv (header row excluded, rows with a non-empty
+                                           cell), .md (the body rows of every pipe table), .jsonl (non-empty lines),
+                                           .json (a top-level list, or the one list an object holds), .opml (the
+                                           outline elements with an xmlUrl, by a linear pattern, no XML parser);
+                                           with `pattern`, only the rows whose text matches. Any other extension
+                                           is not measured
     command_exit     {argv, timeout?}   -> the exit code, through the `run_command(argv, cwd, timeout)` the caller
                                            gives; the library starts no program itself
     no_call_on_path  {path, modules?}   -> true when no file under path imports a network module or a model client
@@ -23,7 +30,9 @@ Standard library only; no network.
 from __future__ import annotations
 
 import ast
+import csv
 import hashlib
+import io
 import json
 import os
 import re
@@ -406,6 +415,8 @@ def run_check(check: Any, *, root: Optional[str], run_command: Optional[Runner] 
     if kind == "sha256":
         h = hashlib.sha256(data).hexdigest()
         return Measure(kind, True, h, f"sha256 of {c['path']} is {h}")
+    if kind == "row_count":
+        return _row_count(data, c["path"], c.get("pattern"))
     lines = data.decode("utf-8", errors="replace").splitlines()
     if kind == "line_count":
         return Measure(kind, True, len(lines), f"{c['path']} has {len(lines)} lines")
@@ -414,6 +425,91 @@ def run_check(check: Any, *, root: Optional[str], run_command: Optional[Runner] 
     if kind == "pattern_in_file":
         return Measure(kind, True, n > 0, f"{n} line(s) of {c['path']} match {c['pattern']!r}")
     return Measure(kind, True, n, f"{n} line(s) of {c['path']} match {c['pattern']!r}")
+
+
+ROW_FORMATS = {".csv": "csv", ".tsv": "tsv", ".md": "markdown table", ".markdown": "markdown table",
+               ".jsonl": "json lines", ".ndjson": "json lines", ".json": "json", ".opml": "opml"}
+_MD_CELL = re.compile(r":?-+:?")
+# one `<outline` start tag: its name, then any characters but `<` and `>`. A tag with no `>` stops at the next `<`, so
+# no part of the text is scanned twice (review of ASAG-344, round 1, finding 1)
+_OUTLINE = re.compile(r"<outline\b[^<>]*>", re.I)
+
+
+def _md_separator(line: str) -> bool:
+    """A markdown table's `|---|:--:|` line, read by splitting, not by one pattern: each cell, stripped, is dashes with
+    an optional colon at either end. Linear in the line's length (review round 1, finding 1)."""
+    t = line.strip()
+    if "-" not in t:
+        return False
+    t = t[1:] if t.startswith("|") else t
+    t = t[:-1] if t.endswith("|") else t
+    return all(_MD_CELL.fullmatch(cell.strip()) for cell in t.split("|"))
+_XML_URL = re.compile(r"\sxmlurl\s*=", re.I)
+
+
+def _rows_of(text: str, fmt: str) -> Tuple[Optional[List[str]], str]:
+    """(the rows' text, the format's note) or (None, why it is not measured)."""
+    if fmt in ("csv", "tsv"):
+        try:
+            rows = list(csv.reader(io.StringIO(text, newline=""), delimiter="," if fmt == "csv" else "\t"))
+        except csv.Error as e:
+            return None, f"it is not read as {fmt}: {e}"
+        body = [r for r in rows[1:] if any(cell.strip() for cell in r)]
+        return ["\t".join(r) for r in body], f"{fmt}, header excluded"
+    if fmt == "markdown table":
+        lines, out, i = text.splitlines(), [], 0
+        while i < len(lines):
+            if lines[i].lstrip().startswith("|") and i + 1 < len(lines) and _md_separator(lines[i + 1]):
+                i += 2
+                while i < len(lines) and lines[i].lstrip().startswith("|"):
+                    out.append(lines[i])
+                    i += 1
+                continue
+            i += 1
+        return out, "markdown table, header and separator excluded"
+    if fmt == "json lines":
+        out = []
+        for n, line in enumerate(text.splitlines(), 1):
+            if not line.strip():
+                continue
+            try:
+                json.loads(line)
+            except ValueError:
+                return None, f"line {n} is not JSON"
+            out.append(line)
+        return out, "json lines"
+    if fmt == "json":
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return None, "it is not JSON"
+        if isinstance(data, dict):
+            lists = [v for v in data.values() if isinstance(v, list)]
+            if len(lists) != 1:
+                return None, f"its object holds {len(lists)} lists, not one"
+            data = lists[0]
+        if not isinstance(data, list):
+            return None, "it holds no list"
+        return [json.dumps(x, ensure_ascii=False, sort_keys=True) for x in data], "json list"
+    tags = [m.group(0) for m in _OUTLINE.finditer(text)]
+    return [t for t in tags if _XML_URL.search(t)], "opml, outlines with xmlUrl"
+
+
+def _row_count(data: bytes, path: str, pattern: Optional[str]) -> Measure:
+    """The rows of a file, by its extension (ASAG-344). The reason carries the path, the format and the count, never
+    a row's text."""
+    ext = os.path.splitext(path)[1].lower()
+    fmt = ROW_FORMATS.get(ext)
+    if fmt is None:
+        return Measure("row_count", False, None, f"row_count does not read {ext or 'a file with no extension'}")
+    rows, note = _rows_of(data.decode("utf-8", errors="replace"), fmt)
+    if rows is None:
+        return Measure("row_count", False, None, f"{path} is not measured: {note}")
+    if pattern is not None:
+        pat = re.compile(pattern)
+        n = sum(1 for r in rows if pat.search(r))
+        return Measure("row_count", True, n, f"{path} has {n} rows that match {pattern!r} ({note})")
+    return Measure("row_count", True, len(rows), f"{path} has {len(rows)} rows ({note})")
 
 
 def _as_number(value: Any) -> Optional[Any]:
