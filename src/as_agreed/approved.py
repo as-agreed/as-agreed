@@ -56,13 +56,18 @@ _BLOCKS = re.compile(r"<(system-reminder|command-message|local-command-stdout|lo
                      r"</\1\s*>", re.S | re.I)
 _MARKERS = re.compile(r"</?(?:pasted_content|pasted-content|command-name|command-args|user-prompt-submit-hook)\b[^>]*>",
                       re.I)
-_WORD = re.compile(r"[^\W\d_]{4,}")
+_WORD = re.compile(r"[^\W\d_]{3,}")
 _STOP = frozenset("""that this with from have will your what which when where there their them they then than into
 also only some such just more most less very about after before over under these those were been being would should
 could shall must every each within until till never limit maximum minimum exactly required require
 это этот эта эти того тому чтобы если тоже также нужно надо можно есть быть будет когда где или как так все всех
 всё только каждый каждая каждую каждого каждой минимум максимум более менее больше меньше позднее позже раньше
-нельзя никогда должен должна должно должны обязательно срок сроки года году year years""".split())
+нельзя никогда должен должна должно должны обязательно срок сроки года году year years
+the and for are but not you all any can her was one our out has had his how its may new now old see two way who
+did get let per own off yet nor few via each its per than much many less most any lot
+для как что все под над при без или его она они это так уже еще ещё мне нам вам вас нас год раз тот той""".split())
+_MORE_LESS = re.compile(r"\b(?:more|greater|higher|less|fewer|lower)\s+than\b|(?<![^\W_])(?:больше|меньше|выше|ниже)(?![^\W_])", re.I)
+_NEGATION = re.compile(r"\b(?:never|not|no|don't|cannot|can't|mustn't)\b|(?<![^\W_])(?:нельзя|никогда|не)(?![^\W_])", re.I)
 _MIN_CUE = re.compile(r"\b(?:at\s+least|minimum|min|no\s+less\s+than|not\s+less\s+than|from)\b|"
                       r"(?<![^\W_])(?:не\s+менее|не\s+меньше|минимум\w*|от|не\s+раньше)(?![^\W_])", re.I)
 _MAX_CUE = re.compile(r"\b(?:at\s+most|maximum|max|no\s+more\s+than|not\s+more\s+than|up\s+to|within|before|"
@@ -313,19 +318,44 @@ def _numbers(text: str) -> List[str]:
     return [_num(m.group()) for m in NUMBER.finditer(text)]
 
 
-def _stems(text: str) -> List[str]:
-    """The item's key words, each by its first five letters (so a word's endings in English or Russian still meet):
-    words of four letters or more that are neither a must cue nor a common word."""
+def _stem_spans(text: str) -> List[Tuple[str, int, int]]:
+    """The item's key words, each by its first five letters (so a word's endings in English or Russian still meet),
+    with where it stands: words of three letters or more (send-back 1: "pay" is a key word) that are neither a must
+    cue nor a common word."""
     out = []
     for m in _WORD.finditer(text):
         w = m.group().lower()
         if w not in _STOP and not CUE.fullmatch(w):
-            out.append(w[:5])
+            out.append((w[:5], m.start(), m.end()))
+    return out
+
+
+def _stems(text: str) -> List[str]:
+    return [st for st, _, _ in _stem_spans(text)]
+
+
+def _by_number(text: str) -> List[Tuple[str, set]]:
+    """Each number of the item with the key words that stand nearer to it than to any other number of the item
+    (send-back 1): the words that say what the number counts."""
+    spans = [(m.start(), m.end(), _num(m.group())) for m in NUMBER.finditer(text)]
+    out: List[Tuple[str, set]] = [(n, set()) for _, _, n in spans]
+    if not spans:
+        return out
+    for st, ws, we in _stem_spans(text):
+        dist = [(ns - we if we <= ns else ws - ne) for ns, ne, _ in spans]
+        out[dist.index(min(dist))][1].add(st)
     return out
 
 
 def _directions(text: str) -> set:
-    return {d for d, cue in (("min", _MIN_CUE), ("max", _MAX_CUE)) if cue.search(text)}
+    """min and max, by the item's cues; "more than" reads as a maximum after a must-not word ("never pay more than
+    500"), as a minimum without one; "less than" the other way round (send-back 1)."""
+    out = {d for d, cue in (("min", _MIN_CUE), ("max", _MAX_CUE)) if cue.search(text)}
+    for m in _MORE_LESS.finditer(text):
+        more = m.group().lower().split()[0] in ("more", "greater", "higher", "больше", "выше")
+        negated = bool(_NEGATION.search(text[:m.start()]))
+        out.add("max" if more == negated else "min")
+    return out
 
 
 def _strings(value: Any) -> Iterable[str]:
@@ -386,29 +416,26 @@ def _terms(rec: Dict[str, Any]) -> List[_Term]:
 
 
 def _carried(it: Item, terms: List[_Term]) -> Optional[str]:
-    """The terms that carry every number, every key word and each limit's direction of the item, named in the
-    record's order; None when no term or set of terms does, or the item has no number and no key word."""
-    numbers, stems, dirs = set(_numbers(it.text)), set(_stems(it.text)), _directions(it.text)
-    if not numbers and not stems:
-        return None
-    for t in terms:  # one term that carries it all, first
-        if numbers <= t.numbers and stems <= t.stems and dirs <= t.directions:
-            return t.unit
-    useful = [t for t in terms if (numbers & t.numbers) or (stems & t.stems)]
-    if not useful or not numbers <= set().union(*(t.numbers for t in useful)) \
-            or not stems <= set().union(*(t.stems for t in useful)):
-        return None
-    # each number with its limit's direction: a number carried only by a term of the other direction is not carried
-    if dirs and not all(any(n in t.numbers and dirs & t.directions for t in useful) for n in numbers):
-        return None
-    chosen, left_n, left_s = [], set(numbers), set(stems)
-    for t in sorted(useful, key=lambda t: -len((left_n & t.numbers) | (left_s & t.stems))):
-        if (left_n & t.numbers) or (left_s & t.stems):
-            chosen.append(t)
-            left_n -= t.numbers
-            left_s -= t.stems
+    """The terms that carry the item, named in the record's order; None when none do. Each number of the item is
+    carried by one term that carries that number, every key word next to it (`_by_number`) and the item's limit
+    direction; several numbers may be carried by several terms (A1). An item with no number is carried by one term
+    that carries every key word and the direction. An item with no number and no key word is never carried."""
+    dirs = _directions(it.text)
+    parts = _by_number(it.text)
+    if not parts:
+        stems = set(_stems(it.text))
+        if not stems:
+            return None
+        parts = [(None, stems)]
+    chosen = set()
+    for n, stems in parts:
+        t = next((t for t in terms if (n is None or n in t.numbers) and stems <= t.stems and dirs <= t.directions),
+                 None)
+        if t is None:
+            return None
+        chosen.add(t.unit)
     order = [t.unit for t in terms]
-    return ", ".join(sorted({t.unit for t in chosen}, key=order.index))
+    return ", ".join(sorted(chosen, key=order.index))
 
 
 def coverage(rec: Dict[str, Any], kept: List[Item]) -> Tuple[List[Item], List[Tuple[Item, str, str]]]:
@@ -446,16 +473,24 @@ def coverage(rec: Dict[str, Any], kept: List[Item]) -> Tuple[List[Item], List[Tu
 
 def replaced(missing: List[Item], kept: List[Item]) -> Tuple[List[Item], List[Tuple[Item, str]]]:
     """The missing items a later word of the person changed, each with the kind of that word (ASAG-327): a later
-    answer to the same question with another answer, or a later prompt that shares a key word with the item and
-    gives another number where the item gives one, in the same direction. The rest stay missing. Inside the hook's
-    time: each key word looks at its newest REPLACE_LOOK prompt items only."""
-    feats: Dict[int, Tuple[set, set]] = {}
+    answer to the same question with another answer, or a later prompt that gives another number with a key word
+    that stands next to a number of the item, in the same direction; an item or prompt with no direction is never
+    replaced (send-back 1). The rest stay missing. Inside the hook's time: each key word looks at its newest
+    REPLACE_LOOK prompt items only."""
+    feats: Dict[int, Tuple[set, set, List[Tuple[str, set]]]] = {}
 
-    def feat(it: Item) -> Tuple[set, set]:
+    def feat(it: Item) -> Tuple[set, set, List[Tuple[str, set]]]:
         key = id(it)
         if key not in feats:
-            feats[key] = (set(_numbers(it.text)), _directions(it.text))
+            feats[key] = (set(_numbers(it.text)), _directions(it.text), _by_number(it.text))
         return feats[key]
+
+    def changes(o: Item, it: Item) -> bool:
+        numbers, dirs, parts = feat(it)
+        other, odirs, oparts = feat(o)
+        if not dirs or odirs != dirs:
+            return False
+        return any(n not in other and m != n and stems & ostems for n, stems in parts for m, ostems in oparts)
 
     later: Dict[str, List[Item]] = {}
     last_answer: Dict[str, Item] = {}
@@ -473,14 +508,13 @@ def replaced(missing: List[Item], kept: List[Item]) -> Tuple[List[Item], List[Tu
             if newest is not None and newest.entry > it.entry and newest.text.lower() != it.text.lower():
                 out.append((it, "answer"))
                 continue
-        numbers, dirs = feat(it)
+        numbers = feat(it)[0]
         hit = False
         for st in set(_stems(it.text)) if numbers else ():
             for o in reversed(later.get(st, [])[-REPLACE_LOOK:]):
                 if o.entry <= it.entry:
                     break
-                other, odirs = feat(o)
-                if other and not numbers <= other and odirs == dirs:
+                if changes(o, it):
                     hit = True
                     break
             if hit:

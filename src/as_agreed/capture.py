@@ -172,9 +172,9 @@ def runs_show(tool_input: Any) -> bool:
     return isinstance(command, str) and bool(_RUNS_SHOW.search(command))
 
 
-_SHOW_ALONE = re.compile(r"[ \t]*(?:cd[ \t]+(?:'[^'\n]*'|\"[^\"\n]*\"|[^\s;&|<>`$()]+)[ \t]*&&[ \t]*)?"
+_SHOW_ALONE = re.compile(r"[ \t]*(?:cd[ \t]+(?:'[^'\n]*'|\"[^\"\n$`\\]*\"|[^\s;&|<>`$()]+)[ \t]*&&[ \t]*)?"
                          r"(?:[\w./-]*python3?(?:\.\d+)?[ \t]+-m[ \t]+as_agreed(?:\.__main__)?|[\w./-]*as-agreed)"
-                         r"(?:[ \t]+-[\w-]+)*[ \t]+show(?:[ \t]+(?:'[^'\n]*'|\"[^\"\n]*\"|[^\s;&|<>`$()]+))*[ \t]*\n?")
+                         r"(?:[ \t]+-[\w-]+)*[ \t]+show(?:[ \t]+(?:'[^'\n]*'|\"[^\"\n$`\\]*\"|[^\s;&|<>`$()]+))*[ \t]*\n?")
 
 
 def shows_alone(tool_input: Any) -> bool:

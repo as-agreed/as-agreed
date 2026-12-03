@@ -25,7 +25,7 @@ from test_approved import Base, answer_event, prompt_event, term  # noqa: E402
 
 RU_FIRST = ('Собери список конференций по робототехнике. Минимум 3 источника на каждую.\n'
             '<pasted_content id="p-7f3a91">\n'
-            'Конференции 2027 года: подача до 2027-02-15.\n'
+            'Список с сайта: подача до 2027-02-15.\n'
             '</pasted_content id="p-7f3a91">')
 RU_LATER = "Минимум 5 источников на каждую конференцию."
 RU_Q = [{"question": "Сколько конференций и до какой даты?", "header": "Объём", "multiSelect": False,
@@ -48,7 +48,7 @@ class Scaffolding(unittest.TestCase):
     def test_paste_markers_are_not_items_and_the_pasted_text_stays(self):
         got = [it.text for it in approved.items([{"kind": "prompt", "text": RU_FIRST}])]
         self.assertFalse([t for t in got if "pasted_content" in t], got)
-        self.assertIn("Конференции 2027 года: подача до 2027-02-15.", got)
+        self.assertIn("Список с сайта: подача до 2027-02-15.", got)
 
     def test_other_scaffolding_is_dropped(self):
         text = ("<command-name>/discuss</command-name>\n<command-message>discuss is running 2 steps</command-message>\n"

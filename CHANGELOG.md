@@ -12,14 +12,14 @@
 - "At least 50 rows" is checked. A `line_count` or `count_matches` check whose field has a `min` or `max` in the term's limit is compared with that bound at the end. Before, it was compared with true, so 50 rows against "at least 50" read lost. A criterion with its own `equals` is compared as before.
 - The skill shows how to write a count term on a result file: a minimum on the number of rows, and a minimum on the rows that meet a condition. A test reads the example from the skill and runs it against the code.
 - "Approved, not in the record" lists only what is really missing. Claude Code's own markers around pasted text, and its other text around your words (reminders, command lines), are no longer counted as things you approved; the pasted text inside them still is.
-- An item no term quotes is "covered by" the terms that carry every number and every key word of it, in the same direction (a minimum, a maximum, a deadline), and the confirm names those terms. Before, it read "approved, not in the record".
-- An item you changed later reads "replaced by your later answer", or "replaced by your later prompt": a later answer to the same question, or a later prompt with a key word of the item and another number in the same direction.
+- An item no term quotes is "covered by" a term when that term carries each number of the item together with the words next to that number, in the same direction (a minimum, a maximum, a deadline); an item with two numbers may be covered by two terms. The confirm names them. "Never pay more than 500" reads as a maximum. Before, it read "approved, not in the record".
+- An item you changed later reads "replaced by your later answer", or "replaced by your later prompt": a later answer to the same question, or a later prompt that gives another number with the same word next to it, in the same direction. An item with no minimum, maximum or deadline is never read as replaced.
 - You are asked once. A call that runs `as-agreed show` together with other commands is stopped, with the reason, since they may change the record or the binding after you were asked. The skill and the prompt line: make every change first, then run `as-agreed show` alone.
 
 Known limits:
 
 - "Covered by" and "replaced" are matched by code on numbers and words: a key word is its first five letters, so two words with the same start meet. A number that a term carries in another direction is not covered. A term that changed one of your numbers is still listed as not in the record unless a later prompt or answer of yours changed it first. The list only shows; you decide.
-- Only a `cd <folder> &&` may stand before `as-agreed show` in the call that asks you.
+- Only a `cd <folder> &&` may stand before `as-agreed show` in the call that asks you, and no `$` or backtick in its quotes.
 - While a task has no band file yet, the band starts `python3` once at each refresh to read the stage: at the start, after each tool call and after a command.
 - A count check counts lines. A result file for a count term is written as JSON Lines, one row per line. A pretty-printed JSON file is counted by its lines, not its rows.
 - In a folder with no record, the agent's shell call is refused when it runs the switch or names `.as-agreed/mode.json`. A call made after `cd .as-agreed` that names `mode.json` alone is not seen there. With a record, it is, as before.
