@@ -133,7 +133,8 @@ class TheHookWritesTheRun(unittest.TestCase):
                 self.assertEqual(band.labels(written), want, name)
                 self.assertEqual(steady(written), steady(rows(name)), name)
                 with open(os.path.join(folder, "band.json"), encoding="utf-8") as f:
-                    self.assertEqual(json.load(f), band.state(written))
+                    rec, binding = band.record_of(p.dir)  # the band counts the confirmed record's terms (ASAG-344)
+                    self.assertEqual(json.load(f), band.state(written, record=rec, binding=binding))
                 with open(os.path.join(folder, "board.html"), encoding="utf-8") as f:
                     self.assertEqual(loads(f.read()), 0)
 

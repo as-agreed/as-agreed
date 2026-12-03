@@ -11,6 +11,7 @@
 - Before your first task, this file shows the demo, named as the demo.
 - A count is proven by counting the file you receive. The new check `row_count` counts the rows of a CSV or TSV (header excluded), the body rows of every markdown table, the lines of JSON Lines, the items of a JSON list, and the feeds of an OPML, without an XML parser. A file in another format is not measured, and its term reads unchecked, never kept.
 - The confirm asks for that file. A limit counted in rows (`"unit": "rows"`) whose only proof is a value the agent writes into its own summary is refused, with "a count of rows is proven on the file you deliver: add a row_count check on it". `show` names the file a carried value is read from, and a count checked at the end names the file, its format and the count on the Statement. The skill drafts `row_count` on the delivered file and no longer asks for JSON Lines.
+- The band counts every term you confirmed. It reads "Kept as agreed 1 of 13, held 0, unchecked 0, not due yet 12", never "1 of 1" while 12 terms are still owed. A term reads "not due yet" until the step that owes it has run, even when an earlier step passed it; the Board says where it passed and where it is owed. A loss shows at once. At the end nothing is "not due yet", and a term no check reached reads "unchecked: never checked".
 
 ## 0.3.6, 2026-12-03
 

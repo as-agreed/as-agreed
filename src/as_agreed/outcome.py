@@ -602,6 +602,11 @@ def write_session(root: str, session: Any, folder: str, record: Optional[str] = 
     if not rows:
         return None
     terms = classify(rec, rows, root=root, binding=binding)
+    from .band import run_rows, state
+    ledger = run_rows(root, session, record=record)
     with _Run(root, session, make=True, record=record) as run:
         _replace(run, PAGE, render(rec, terms, rows))
+        if ledger:  # the turn is over: the band reads each term's outcome, and nothing is not due yet (ASAG-344)
+            _replace(run, "band.json", json.dumps(state(ledger, record=rec, binding=binding, end=terms),
+                                                  ensure_ascii=False) + "\n")
     return os.path.join(run_folder(root, session, record), PAGE)

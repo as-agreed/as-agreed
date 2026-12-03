@@ -251,7 +251,7 @@ class T6Confirm(unittest.TestCase):
                          "with the agreed one")
 
 
-class T7EndToEnd(_Dir):
+class _Hooked(_Dir):
     RECORD = {"order": ORDER, "confirmed_by": "the person",
               "commitments": [feeds_term(**ROW_CRIT)]}
     BINDING = {"steps": [
@@ -278,6 +278,7 @@ class T7EndToEnd(_Dir):
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             main(json.dumps(ev))
 
+class T7EndToEnd(_Hooked):
     def run_order(self, n):
         self.put("results/summary.json", json.dumps({"feeds": 12}))
         self.hook({"hook_event_name": "PreToolUse", "tool_name": "Write",
@@ -347,6 +348,130 @@ class T8Skill(unittest.TestCase):
         if out.returncode not in (0, 1) or "not a git repository" in out.stderr:
             self.skipTest("no git work tree here")
         self.assertGreaterEqual(int((out.stdout.strip().rsplit(":", 1) + ["0"])[1] or 0), 2)
+
+
+# --- M2: the band's denominator is the confirmed record (tests 9 to 12)
+
+def _term(cid, **kw):
+    t = {"commitment_id": cid, "act": f"invented term {cid}", "obligor": "agent", "obligee": "person",
+         "modality": "MUST"}
+    t.update(kw)
+    return t
+
+
+def _rows12(cid):
+    return _term(cid, due="end", limit={"rows": {"min": 12, "unit": "rows"}},
+                 acceptance_criteria=[{"text": "results/feeds.csv has at least 12 rows",
+                                       "verification": "machine_checkable", "field": "rows",
+                                       "check": {"kind": "row_count", "path": "results/feeds.csv"}}])
+
+
+# 13 binding terms: t01 is owed at the step draft; t02 and t03 are due at the end and carried by keys the draft also
+# writes; t04 to t12 count the delivered CSV at the end; t13 is owed at the step final, which never runs
+BAND_RECORD = {"order": ORDER, "confirmed_by": "the person", "commitments": (
+    [_term("t01", limit={"n": {"in": [5]}}, carried_by={"limit.n": "n"}),
+     _term("t02", due="end", limit={"m": {"in": [3]}}, carried_by={"limit.m": "m"}),
+     _term("t03", due="end", limit={"k": {"in": [1]}}, carried_by={"limit.k": "k"})]
+    + [_rows12(f"t{i:02d}") for i in range(4, 13)]
+    + [_term("t13", due="final", limit={"f": {"in": [1]}}, carried_by={"limit.f": "f"})]
+    + [_term("s01", modality="SHOULD")])}
+BAND_BINDING = {"steps": [
+    {"name": "draft", "tool": "Write", "path": "*/work/draft.json", "json": "content",
+     "binding": {"serves": ["t01"], "kind": "takes_effect", "author": "agent"}},
+    {"name": "final", "tool": "Write", "path": "*/results/final.json", "json": "content",
+     "binding": {"serves": ["t13"], "kind": "takes_effect", "author": "agent"}}],
+    "baseline_minutes": None}
+
+
+class _Band(_Hooked):
+    RECORD, BINDING = BAND_RECORD, BAND_BINDING
+
+    def setUp(self):
+        super().setUp()
+        os.makedirs(os.path.join(self.dir, "work"))
+        self.snapshots = []
+
+    def band(self):
+        with open(os.path.join(self.dir, ".as-agreed", "runs", "s", "band.json"), encoding="utf-8") as f:
+            b = json.load(f)
+        self.snapshots.append(b)
+        return b
+
+    def draft(self, body):
+        self.hook({"hook_event_name": "PreToolUse", "tool_name": "Write",
+                   "tool_input": {"file_path": os.path.join(self.dir, "work", "draft.json"),
+                                  "content": json.dumps(body)}, "tool_use_id": "d1"})
+        return self.band()
+
+    def end(self, csv_rows=12):
+        self.csv_file("results/feeds.csv", [feed(i) for i in range(csv_rows)])
+        self.hook({"hook_event_name": "Stop"})
+        return self.band()
+
+    def tearDown(self):
+        for b in self.snapshots:  # test 12: every snapshot adds up to the record's 13 binding terms
+            self.assertEqual(b["terms"], 13, b["labels"])
+            self.assertEqual(b["kept"] + b["held"] + b["changed_not_held"] + b["unchecked"] + b["not_due"], 13,
+                             b["labels"])
+        super().tearDown()
+
+
+class T9Denominator(_Band):
+    def test_one_kept_term_reads_1_of_13_never_1_of_1(self):
+        b = self.draft({"n": 5})
+        self.assertEqual(b["labels"][:4], ["Kept as agreed 1 of 13", "held 0", "unchecked 0", "not due yet 12"])
+
+    def test_without_a_record_the_band_keeps_its_labels_and_says_so(self):
+        from as_agreed import band
+        rows = [{"kind": "verdict", "unit_kind": "commitment", "must": True, "unit": "t01", "field": "limit.n",
+                 "drift_class": "PRESERVED", "state": "as_delivered", "link": "Write#1@1"}]
+        os.remove(os.path.join(self.dir, ".as-agreed", "record.json"))
+        band.write_run(self.dir, "s", rows)
+        with open(os.path.join(self.dir, ".as-agreed", "runs", "s", "band.json"), encoding="utf-8") as f:
+            b = json.load(f)
+        self.assertEqual(b["labels"][0], "Kept as agreed 1 of 1")
+        self.assertIn("record not found", b["labels"])
+
+
+class T10NotDueYet(_Band):
+    def test_a_term_due_at_the_end_that_passes_at_a_stage_step_waits_for_the_end(self):
+        b = self.draft({"n": 5, "m": 3})
+        self.assertEqual((b["kept"], b["not_due"]), (1, 12))
+        row = next(x for x in b["rows"] if x["commitment_id"] == "t02")
+        self.assertEqual(row["status"], "not due yet")
+        self.assertEqual(row["text"], "passed at draft; owed at the end")
+        from as_agreed import band
+        page = band.board_html(band.run_rows(self.dir, "s"), now="t",
+                               record=self.RECORD, binding=self.BINDING)
+        self.assertIn("passed at draft; owed at the end", page)
+        b = self.end()
+        row = next(x for x in b["rows"] if x["commitment_id"] == "t02")
+        self.assertEqual(row["status"], "kept")
+
+
+class T11LossAtOnce(_Band):
+    def test_a_loss_at_a_stage_step_of_a_term_due_at_the_end_shows_at_once(self):
+        b = self.draft({"n": 5, "k": 2})
+        self.assertEqual(b["held"] + b["changed_not_held"], 1, b["labels"])
+        self.assertEqual(b["not_due"], 11)
+        row = next(x for x in b["rows"] if x["commitment_id"] == "t03")
+        self.assertIn(row["status"], ("held", "changed and not held"))
+
+
+class T12End(_Band):
+    def test_at_the_end_nothing_is_not_due_and_a_term_no_check_reached_reads_never_checked(self):
+        self.draft({"n": 5, "m": 3, "k": 1})
+        b = self.end()
+        self.assertEqual(b["not_due"], 0)
+        self.assertEqual(b["labels"][:4], ["Kept as agreed 12 of 13", "held 0", "unchecked 1", "not due yet 0"])
+        row = next(x for x in b["rows"] if x["commitment_id"] == "t13")
+        self.assertEqual((row["status"], row["text"]), ("unchecked", "unchecked: never checked"))
+
+    def test_a_short_csv_at_the_end_is_a_loss_of_its_nine_terms(self):
+        self.draft({"n": 5, "m": 3, "k": 1})
+        b = self.end(csv_rows=11)
+        self.assertEqual(b["kept"], 3)
+        self.assertEqual(b["held"] + b["changed_not_held"], 9)
 
 
 if __name__ == "__main__":
