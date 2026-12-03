@@ -136,12 +136,19 @@ def state(rows: Iterable[Mapping[str, Any]], mode: Optional[str] = None, record:
     passed, waiting = len(t.passed), len(t.waiting)
     labels_passed = ([f"passed on {passed}"] + ([f"no result yet {waiting}"] if waiting else [])) if passed else []
     lost = t.held + t.through
+    cs = _commitments(rows)
+    many = len({u for u, _ in t.last}) > 1
+
+    def words(r: Mapping[str, Any]) -> str:  # ASAG-350: the term in words, never a record id or a criterion's hash
+        return _term(cs.get(r.get("unit")) or {}, r.get("unit"), r.get("field"), many, first=False)
     if lost:  # the term and its values, as a person reads them; the field path and class stay in the ledger
         r = lost[0]
-        field = str(r.get("field") or "").split(".")[-1].replace("-", " ").replace("_", " ")
-        why = f"{'Held' if t.held else 'Changed, not held'}: {r.get('unit')}, {field}: {_plain(r.get('reason', ''))}"
+        why = f"{'Held' if t.held else 'Changed, not held'}: {words(r)}: {_plain(r.get('reason', ''))}"
     elif open_:
-        why = f"{open_} term{'s' if open_ != 1 else ''} wait{'' if open_ != 1 else 's'} for your read · Board shows which"
+        first = words(t.open_[0])
+        first = first if len(first) <= 90 else first[:89].rstrip() + "…"
+        why = (f"1 term waits for your read: {first}" if open_ == 1 else
+               f"{open_} terms wait for your read; the first: {first}")
     else:
         why = (f"{waiting} term{'s' if waiting != 1 else ''} passed on in a brief, no result yet" if waiting else "")
     if not record_found:
@@ -198,9 +205,18 @@ def _agreed(value: Any) -> str:
         unit = f" {value['unit']}" if value.get("unit") else ""
         parts = [f"{word} {_number(value[k])}{unit}" for k, word in (("min", "at least"), ("max", "at most"))
                  if k in value]
-        parts += [f"{word} {value[k]}" for k, word in (("from", "from"), ("until", "until")) if k in value]
-        parts += [f"{word} {', '.join(map(str, value[k]))}" for k, word in (("in", "one of"), ("not_in", "none of"))
+        parts += [f"{word} {value[k]}" for k, word in (("from", "on or after"), ("until", "on or before"))
                   if k in value]
+        for k, word in (("in", "one of"), ("not_in", "none of")):  # ASAG-350: one agreed value reads as the value
+            v = value.get(k)
+            if isinstance(v, list) and len(v) == 1 and k == "in":
+                one = v[0]
+                if unit and isinstance(one, str) and re.fullmatch(r"-?\d+(\.\d+)?", one):
+                    one = float(one) if "." in one else int(one)  # the ledger keeps an amount as text
+                parts.append(f"{_number(one)}{unit}")
+            elif k in value:
+                parts.append(f"{word} {', '.join(map(str, v if isinstance(v, list) else [v]))}"
+                             + (unit if k == "in" else ""))
         return ", ".join(parts)
     if isinstance(value, (Mapping, list)):
         return json.dumps(value, ensure_ascii=False, sort_keys=True)
@@ -224,7 +240,7 @@ CSS = """:root{--bg:#fbfbfa;--card:#fff;--fg:#17181a;--mu:#5d6066;--line:#d9dadc
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 var(--sans)}
 main{max-width:1240px;margin:0 auto;padding:24px}h1{font-size:28px;letter-spacing:-.02em;margin:4px 0 12px}
 h2{font-size:17px;margin:0 0 8px}.eyebrow{font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--mu);margin:0}
-.lead{font-size:18px;margin:4px 0 16px}.seals{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 10px}
+.what{margin:0 0 12px;max-width:72ch}.lead{font-size:18px;margin:4px 0 16px}.seals{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 10px}
 .seal{font-size:13px;padding:5px 10px;border-radius:99px;font-weight:600;background:var(--card);border:1px solid var(--line)}
 .seal.ok{color:var(--aa);background:var(--aabg)}.seal.amber{color:var(--amber);background:var(--ambg)}
 .seal.red{color:var(--red);background:var(--rdbg)}
@@ -267,7 +283,7 @@ POINTING = """(function(){
   });
 })();"""
 
-HOP = {0: "arrived as agreed", 1: "code could not decide", 2: "changed or lost"}
+HOP = {0: "arrived as agreed", 1: "code could not decide", 2: "did not match what was agreed"}
 END = {"kept": "Kept as agreed", "held": "Held", "through": "Changed and not held", "open": "Unchecked: your read",
        "waiting": "Passed on, no result yet", "notdue": "Not due yet"}
 FOLD = 7  # most agreements drawn; above it, the first FOLD - 1 and one node for the rest
@@ -279,11 +295,16 @@ STEP_WORDS = {"this takes_effect step": "the step that acts", "this sets_terms s
               "sets_terms": "setting the terms"}
 
 
+# ASAG-350: the engine's own words, as a newcomer reads them on the page (the ledger keeps the engine's words)
+REASON_WORDS = {"no output key carries this field": "no step's output names it, so code could not compare it"}
+_ONE_OF = re.compile(r"\bone of ([^,;]+?)(?=$|; |\. | was agreed)")
+
+
 def _plain(x: Any) -> str:
     x = str(x or "")
-    for word, said in STEP_WORDS.items():
+    for word, said in {**STEP_WORDS, **REASON_WORDS}.items():
         x = x.replace(word, said)
-    return x
+    return _ONE_OF.sub(r"\1", x)  # a single agreed value reads as the value; "one of a, b" stays
 
 
 def _cap(x: Any, most: int = 220) -> str:
@@ -301,6 +322,38 @@ def _field_words(field: Any) -> str:
     if f.startswith("acceptance_criteria."):
         return f"proof: {f.partition('.')[2].replace('-', ' ').replace('_', ' ')}"
     return f.replace("_", " ")
+
+
+def _agreement(c: Mapping[str, Any], unit: Any, most: int = 0) -> str:
+    """ASAG-350: an agreement by its act, as the person said it, cut at a word after `most` characters; its id only
+    when it has no act."""
+    act = str(c.get("act") or "").strip() or str(unit).replace("_", " ")
+    act = act[:1].upper() + act[1:]
+    if not most or len(act) <= most:
+        return act
+    cut = act[: most - 1]
+    return (cut.rsplit(" ", 1)[0] if " " in cut else cut).rstrip(" ,;:") + "…"
+
+
+def _term(c: Mapping[str, Any], unit: Any, field: Any, many: bool, first: bool = True) -> str:
+    """ASAG-350: a term in words: a criterion by its own text, never its id; a field by its last name, never its
+    path; the agreement's act before it when the task has more than one agreement."""
+    f = str(field)
+    if f.startswith("acceptance_criteria."):
+        want = f.partition(".")[2]
+        words = next((str(x.get("text")) for x in c.get("acceptance_criteria") or []
+                      if isinstance(x, Mapping) and x.get("text")
+                      and want in (x.get("id"), x.get("name"), x.get("criterion_id"))),
+                     "a condition stated in your record")
+    else:
+        words = f.rpartition(".")[2].replace("_", " ").replace("-", " ")
+    if many:
+        return f"{_agreement(c, unit, 60)} · {words}"
+    return words[:1].upper() + words[1:] if first else words
+
+
+def _commitments(rows: Iterable[Mapping[str, Any]]) -> Dict[Any, Mapping[str, Any]]:
+    return {r.get("commitment_id"): r for r in rows if r.get("kind") == "commitment"}
 
 
 def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional[str] = None, fold: int = FOLD,
@@ -378,9 +431,15 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
     shown = units if len(units) <= fold else units[: fold - 1]
     fold_label = f"{len(units) - len(shown)} more agreements"
 
+    def agreement(unit: Any, most: int = 0) -> str:
+        return _agreement(commitments.get(unit) or {}, unit, most)
+
+    def term(k: Any, first: bool = True) -> str:
+        return _term(commitments.get(k[0]) or {}, k[0], k[1], len(units) > 1, first)
+
     def node_label(n: Tuple[Any, ...]) -> str:
         if n[0] == "A":
-            return fold_label if n[1] == ("_more",) else str(n[1]).replace("_", " ")
+            return fold_label if n[1] == ("_more",) else agreement(n[1], 26)
         if n[0] == "H":
             return "not carried here" if n[2] == "not here" else HOP[n[2]]
         return END[n[1]]
@@ -392,8 +451,11 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
             return {0: "ok", 1: "mu", 2: "red"}.get(n[2], "mu")
         return "ink"
 
+    def step(i: int) -> str:  # ASAG-350: a step, as the person calls it; numbered only when there are several
+        return "The agent's step" if len(links) == 1 else f"Step {i}"
+
     def place(n: Tuple[Any, ...]) -> str:
-        return "Agreed" if n[0] == "A" else f"Hand-off {n[1] + 1}" if n[0] == "H" else "End"
+        return "Agreed" if n[0] == "A" else step(n[1] + 1) if n[0] == "H" else "End"
 
     bands: Dict[Tuple[Any, Any], List[Tuple[Any, str]]] = {}
     nodes: Dict[Tuple[Any, ...], int] = {}
@@ -408,9 +470,9 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
         for src, dst in zip(path, path[1:]):
             if dst[0] == "H":
                 v = at.get((key, links[dst[1]]))
-                txt = ("This hand-off did not carry it." if v is None else
+                txt = ("This step did not carry it." if v is None else
                        (f"Arrived: {_arrived(v)}. " if "arrived" in v else "")
-                       + f"At this hand-off: {HOP[_rank(v)]}. {_cap(v.get('reason'))}")
+                       + f"At this step: {HOP[_rank(v)]}. {_cap(v.get('reason'))}")
             else:
                 txt = did(key, r)
             bands.setdefault((src, dst), []).append((key, txt))
@@ -441,7 +503,7 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
 
     svg, texts = [], []
     for c in range(cols):
-        head = "What was agreed" if c == 0 else "Where it ended" if c == cols - 1 else f"Hand-off {c}"
+        head = "What was agreed" if c == 0 else "Where it ended" if c == cols - 1 else step(c)
         sub = ""
         if 0 < c < cols - 1:
             sub = "step stopped" if stopped.get(links[c - 1]) else "step passed" if links[c - 1] in stopped else ""
@@ -465,7 +527,7 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
                 f"{node_label(src)} → {place(dst)}: {node_label(dst)}") + f" · {n} term{'s' if n != 1 else ''}"
         svg.append(f'<path class="band {node_kind(dst)}" d="{d}" tabindex="0" role="button" data-band="b{b}" '
                    f'aria-label="{e(name)}"><title>{e(name)}</title></path>')
-        lis = "".join(f'<li><b>{e(k[0])} · {e(_field_words(k[1]))}</b><br><span class="k">Agreed:</span> '
+        lis = "".join(f'<li><b>{e(term(k))}</b><br><span class="k">Agreed:</span> '
                       f'{e(agreed(*k))}<br><span class="k">What happened:</span> {e(txt)}</li>' for k, txt in items)
         texts.append(f'<div class="band-text" id="b{b}" hidden><h2>{e(name)}</h2><ul>{lis}</ul></div>')
     for n, p in pos.items():
@@ -481,7 +543,7 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
         else:
             svg.append(f'<text class="nl small" x="{x + 14:.0f}" y="{y + h / 2 + 4:.0f}">{lab}</text>')
 
-    trs = [f'<tr class="{end_of(t.last[k], k)}"><td>{e(k[0])} · {e(_field_words(k[1]))}</td><td>{e(agreed(*k))}</td>'
+    trs = [f'<tr class="{end_of(t.last[k], k)}"><td>{e(term(k))}</td><td>{e(agreed(*k))}</td>'
            f'<td class="m">{e(_arrived(t.last[k]))}</td><td>{e(did(k, t.last[k]))}</td></tr>' for k in terms]
     unchecked_units = [str(u) for u in commitments if u not in units]
     n = len(terms)
@@ -489,7 +551,7 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
         return f"{k} of {n} term{'s' if n != 1 else ''}"
 
     def names(ks: Iterable[Any]) -> str:
-        return ", ".join(f"{u} ({_field_words(f)})" for u, f in ks)
+        return "; ".join(term(k, first=False) for k in ks)
 
     parts = []
     if t.held:
@@ -501,7 +563,13 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
     saved = [k for k in terms if k in t.saved]
     if parts:
         stake = "; ".join(parts) + "."
-    elif s["unchecked"] or s["no_result"]:
+    elif s["unchecked"]:  # ASAG-350: name the term that waits, and what the person does about it
+        waits = [k for k in terms if id(t.last[k]) in open_ids]
+        one = len(waits) == 1
+        stake = (f"No term of {n} was lost that code can show. {of(len(waits))} wait{'s' if one else ''} for "
+                 f"you, because code could not compare {'it' if one else 'them'}: {names(waits)}. Read "
+                 f"{'it' if one else 'them'} yourself in what the agent delivered.")
+    elif s["no_result"]:
         stake = f"No term of {n} was lost that code can show; {s['why']}."
     elif saved:
         stake = (f"Kept as agreed {of(n)}, after a hold: an earlier try of {names(saved)} was stopped, and the step "
@@ -524,9 +592,11 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
         if unchecked_units:
             many = len(unchecked_units) != 1
             note = (f'\n<p class="note">Not checked by code: {len(unchecked_units)} agreement{"s" if many else ""} no '
-                    f"step's output carries ({e(', '.join(unchecked_units))}). Read {'them' if many else 'it'} "
-                    "yourself.</p>")
+                    f"step's output carries ({e('; '.join(agreement(u) for u in unchecked_units))}). Read "
+                    f"{'them' if many else 'it'} yourself.</p>")
         main_html = f"""<h1>Did what you agreed arrive?</h1>
+<p class="what">This page compares what you asked your agent for with what it delivered, one agreed term at a time
+(an amount, a date, a condition). Code did the comparing; nothing here grades the work.</p>
 <div class="seals">{seals}</div>
 <p class="lead">{e(stake)}</p>
 <div class="wrap">
@@ -535,8 +605,8 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
 </svg>
 <p class="hint">Each band is a group of terms. Point at a band, or Tab to it, to read it beside the drawing.<span class="narrow"> On a narrow screen, scroll the drawing sideways.</span></p></div>
 <aside class="side card" aria-live="polite">
-<div id="intro"><h2>How to read it</h2><p>Left: what you agreed, one line per agreement. Middle: each hand-off in your
-agent's work, and what arrived there. Right: where each term ended. Green arrived as agreed; amber was held, the step
+<div id="intro"><h2>How to read it</h2><p>Left: what you agreed, one line per agreement. Middle: each step of your
+agent's work that carried a term, and what arrived there. Right: where each term ended. Green arrived as agreed; amber was held, the step
 stopped before the change took effect; red went through changed; grey is for you to read.</p>
 <p>Each number counts terms from your record, checked against what each step handed on. Nothing here grades the work.</p></div>
 {chr(10).join(texts)}
