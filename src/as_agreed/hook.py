@@ -49,7 +49,7 @@ import unicodedata
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from . import mode, secure
-from .capture import CONFIRM_FIELDS, engine_view, runs_confirm, runs_show, stale
+from .capture import CONFIRM_FIELDS, engine_view, runs_confirm, runs_show, shows_alone, stale
 from .locate import ENV, FOLDER, POINTER, Located, locate, parents
 from .receipt import delivery_of
 
@@ -349,6 +349,8 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
         return "unbound", [], []  # drafting or repairing the two files before the person confirms them
     # 0.3.2: the agent shows the record and the person confirms it here; when it cannot ask, show runs as before
     if not confirmed and runs_show(tool_input) and _ask_route(event, folder, where, rec, None) is None:
+        if not shows_alone(tool_input):  # ASAG-327: the person is asked once, about files no part of the call changes
+            return "refused", [SHOW_ALONE], []
         return _asked(folder, where, rec, None, info)
     shadow = _shadows(tool, path, found) if confirmed else None
     if shadow:
@@ -854,6 +856,10 @@ def _claim_ask(root: str, session: Any, record: Optional[str], tid: str, sha: st
             os.close(lock)
 
 
+SHOW_ALONE = ("as-agreed: this call runs `as-agreed show` together with other commands, which may change the record or "
+              "the binding after the person is asked about them, so they would be asked twice. Make every change "
+              "first, then run `as-agreed show` alone, in its own call: the person is asked once, about what it "
+              "prints")
 CONFIRM_IS_THE_PERSONS = ("as-agreed: only the person runs as-agreed confirm, in their own terminal; an agent's call "
                           "may not run it. Show them the record with `as-agreed show` and ask them to confirm it")
 

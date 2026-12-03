@@ -34,6 +34,7 @@ MAX_TEXT = 20000  # characters kept of one prompt or answer
 MAX_READ = 256 * 1024  # bytes of the ledger read at confirm: its newest part
 SHOWN = 160  # characters of one item the confirm shows
 SHOWN_ITEMS = 20  # items each list of the confirm shows; the rest are counted
+REPLACE_LOOK = 50  # newest prompt items each key word looks at for a later number (ASAG-327)
 
 _EN = (r"must|mustn't|shall|never|only|required?|exactly|every|each|within|before|until|till|deadline|limit|"
        r"maximum|minimum|max|min|at\s+most|at\s+least|no\s+more\s+than|no\s+less\s+than|no\s+later\s+than|"
@@ -49,6 +50,25 @@ _RU = (r"должн\w*|обязательн\w*|нельзя|никогда|то�
 CUE = re.compile(rf"(?<![^\W_])(?:{_EN}|{_RU})(?![^\W_])", re.I)
 NUMBER = re.compile(r"\d+(?:[.,:/-]\d+)*")
 _CUT = re.compile(r"\n+|(?<=[.!?;])\s+|;\s*|,\s+")
+# Claude Code's own text around the person's words (ASAG-327): a block whose content is the tool's is dropped whole;
+# a marker around the person's words (a paste, a command's arguments) is dropped and its content kept
+_BLOCKS = re.compile(r"<(system-reminder|command-message|local-command-stdout|local-command-stderr)\b[^>]*>.*?"
+                     r"</\1\s*>", re.S | re.I)
+_MARKERS = re.compile(r"</?(?:pasted_content|pasted-content|command-name|command-args|user-prompt-submit-hook)\b[^>]*>",
+                      re.I)
+_WORD = re.compile(r"[^\W\d_]{4,}")
+_STOP = frozenset("""that this with from have will your what which when where there their them they then than into
+also only some such just more most less very about after before over under these those were been being would should
+could shall must every each within until till never limit maximum minimum exactly required require
+это этот эта эти того тому чтобы если тоже также нужно надо можно есть быть будет когда где или как так все всех
+всё только каждый каждая каждую каждого каждой минимум максимум более менее больше меньше позднее позже раньше
+нельзя никогда должен должна должно должны обязательно срок сроки года году year years""".split())
+_MIN_CUE = re.compile(r"\b(?:at\s+least|minimum|min|no\s+less\s+than|not\s+less\s+than|from)\b|"
+                      r"(?<![^\W_])(?:не\s+менее|не\s+меньше|минимум\w*|от|не\s+раньше)(?![^\W_])", re.I)
+_MAX_CUE = re.compile(r"\b(?:at\s+most|maximum|max|no\s+more\s+than|not\s+more\s+than|up\s+to|within|before|"
+                      r"until|till|no\s+later\s+than|not\s+exceed)\b|"
+                      r"(?<![^\W_])(?:не\s+более|не\s+больше|максимум\w*|до|не\s+позднее|не\s+позже|"
+                      r"не\s+превыша\w*)(?![^\W_])", re.I)
 
 
 class Item(NamedTuple):
@@ -68,6 +88,12 @@ class Item(NamedTuple):
 
 def _norm(text: Any) -> str:
     return " ".join(unicodedata.normalize("NFC", str(text)).split())
+
+
+def clean(text: Any) -> str:
+    """The person's words without Claude Code's scaffolding: the tool's own blocks dropped whole, the markers around a
+    paste or a command's arguments dropped, each by a line break so an item never joins across it."""
+    return _MARKERS.sub("\n", _BLOCKS.sub("\n", unicodedata.normalize("NFC", str(text))))
 
 
 def has_cue(text: str) -> bool:
@@ -229,7 +255,7 @@ def load(project: str) -> List[Dict[str, Any]]:
 
 def texts(project: str) -> List[str]:
     """Each kept prompt and answer whole: what the person approved besides the order, for capture.marks."""
-    return [str(e["text"]) for e in load(project)]
+    return [clean(e["text"]) for e in load(project)]
 
 
 def items(entries: Iterable[Dict[str, Any]]) -> List[Item]:
@@ -238,11 +264,11 @@ def items(entries: Iterable[Dict[str, Any]]) -> List[Item]:
     for n, e in enumerate(entries):
         kind, t = str(e.get("kind") or "prompt"), str(e.get("time") or "")
         if kind == "answer":
-            text, q = _norm(e["text"]), _norm(e.get("question") or "")
+            text, q = _norm(clean(e["text"])), _norm(clean(e.get("question") or ""))
             if text:
                 out.append(Item(text, kind, q, t, has_cue(text) or has_cue(q), text, 0, len(text), n))
             continue
-        source = unicodedata.normalize("NFC", e["text"])
+        source = clean(e["text"])
         pos = 0
         for m in list(_CUT.finditer(source)) + [None]:
             end = m.start() if m else len(source)
@@ -275,10 +301,122 @@ def _spans(text: str, words: str) -> List[Tuple[int, int]]:
     return [(m.start(), m.end()) for m in re.finditer(r"\s+".join(parts), text, re.I)]
 
 
+def _num(token: str) -> str:
+    t = token.replace(",", ".")
+    try:
+        return repr(float(t))
+    except ValueError:
+        return token
+
+
+def _numbers(text: str) -> List[str]:
+    return [_num(m.group()) for m in NUMBER.finditer(text)]
+
+
+def _stems(text: str) -> List[str]:
+    """The item's key words, each by its first five letters (so a word's endings in English or Russian still meet):
+    words of four letters or more that are neither a must cue nor a common word."""
+    out = []
+    for m in _WORD.finditer(text):
+        w = m.group().lower()
+        if w not in _STOP and not CUE.fullmatch(w):
+            out.append(w[:5])
+    return out
+
+
+def _directions(text: str) -> set:
+    return {d for d, cue in (("min", _MIN_CUE), ("max", _MAX_CUE)) if cue.search(text)}
+
+
+def _strings(value: Any) -> Iterable[str]:
+    if isinstance(value, dict):
+        for k, v in value.items():
+            yield str(k)
+            yield from _strings(v)
+    elif isinstance(value, (list, tuple)):
+        for v in value:
+            yield from _strings(v)
+    elif value is not None and not isinstance(value, bool):
+        yield str(value)
+
+
+def _limit_directions(value: Any) -> set:
+    out = set()
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if k in ("min", "from", "at_least", "gte", "gt"):
+                out.add("min")
+            if k in ("max", "until", "before", "at_most", "lte", "lt", "by"):
+                out.add("max")
+            out |= _limit_directions(v)
+    elif isinstance(value, list):
+        for v in value:
+            out |= _limit_directions(v)
+    return out
+
+
+class _Term(NamedTuple):
+    unit: str
+    numbers: set
+    stems: set
+    directions: set
+
+
+def _terms(rec: Dict[str, Any]) -> List[_Term]:
+    """What each term carries, for an item no quote holds (ASAG-327): the numbers of its values and words (a date's
+    parts too, so "2027 года" meets a deadline of 2027-02-15), the key words of its act, quotes, criteria and value
+    keys, and the directions of its limits (a minimum, a maximum or a deadline)."""
+    out = []
+    for c in rec.get("commitments") or []:
+        if not isinstance(c, dict):
+            continue
+        words = [str(c.get("commitment_id") or ""), str(c.get("act") or ""), str(c.get("purpose") or "")]
+        words += list(_strings(c.get("said"))) + list(_strings(c.get("condition")))
+        words += [str(a.get("text") or "") for a in c.get("acceptance_criteria") or [] if isinstance(a, dict)]
+        values = list(_strings(c.get("limit"))) + list(_strings(c.get("deadline")))
+        numbers = set()
+        for text in words + values:
+            for m in NUMBER.finditer(text):
+                numbers.add(_num(m.group()))
+                numbers.update(_num(p) for p in re.split(r"[.,:/-]", m.group()) if p)
+        stems = {st for text in words + values for st in _stems(text.replace("_", " ").replace("-", " "))}
+        dirs = _limit_directions(c.get("limit")) | ({"max"} if c.get("deadline") else set())
+        out.append(_Term(str(c.get("commitment_id") or "?"), numbers, stems, dirs))
+    return out
+
+
+def _carried(it: Item, terms: List[_Term]) -> Optional[str]:
+    """The terms that carry every number, every key word and each limit's direction of the item, named in the
+    record's order; None when no term or set of terms does, or the item has no number and no key word."""
+    numbers, stems, dirs = set(_numbers(it.text)), set(_stems(it.text)), _directions(it.text)
+    if not numbers and not stems:
+        return None
+    for t in terms:  # one term that carries it all, first
+        if numbers <= t.numbers and stems <= t.stems and dirs <= t.directions:
+            return t.unit
+    useful = [t for t in terms if (numbers & t.numbers) or (stems & t.stems)]
+    if not useful or not numbers <= set().union(*(t.numbers for t in useful)) \
+            or not stems <= set().union(*(t.stems for t in useful)):
+        return None
+    # each number with its limit's direction: a number carried only by a term of the other direction is not carried
+    if dirs and not all(any(n in t.numbers and dirs & t.directions for t in useful) for n in numbers):
+        return None
+    chosen, left_n, left_s = [], set(numbers), set(stems)
+    for t in sorted(useful, key=lambda t: -len((left_n & t.numbers) | (left_s & t.stems))):
+        if (left_n & t.numbers) or (left_s & t.stems):
+            chosen.append(t)
+            left_n -= t.numbers
+            left_s -= t.stems
+    order = [t.unit for t in terms]
+    return ", ".join(sorted({t.unit for t in chosen}, key=order.index))
+
+
 def coverage(rec: Dict[str, Any], kept: List[Item]) -> Tuple[List[Item], List[Tuple[Item, str, str]]]:
-    """The must items no term quotes, and each quoted must item with the first term that quotes it. An item is quoted
-    when a term's `said` stands in it, or overlaps it, and every number of the item lies inside such a quote."""
+    """The must items no term holds, and each held must item with the term that holds it: (item, term, path) when a
+    term's `said` stands in it, or overlaps it, and every number of the item lies inside such a quote; (item, the
+    terms, "") when no quote holds it but the terms carry every number and key word of it (ASAG-327, `_carried`)."""
     quotes = _quotes(rec)
+    terms: Optional[List[_Term]] = None
     missing: List[Item] = []
     covered: List[Tuple[Item, str, str]] = []
     found: Dict[int, Tuple[List[int], List[Tuple[int, int, str, str]], int]] = {}
@@ -296,9 +434,70 @@ def coverage(rec: Dict[str, Any], kept: List[Item]) -> Tuple[List[Item], List[Tu
         held = all(any(a <= n0 and n1 <= b for a, b, _, _ in near) for n0, n1 in numbers)
         if near and held:
             covered.append((it, near[0][2], near[0][3]))
+            continue
+        terms = _terms(rec) if terms is None else terms
+        by = _carried(it, terms)
+        if by:
+            covered.append((it, by, ""))
         else:
             missing.append(it)
     return missing, covered
+
+
+def replaced(missing: List[Item], kept: List[Item]) -> Tuple[List[Item], List[Tuple[Item, str]]]:
+    """The missing items a later word of the person changed, each with the kind of that word (ASAG-327): a later
+    answer to the same question with another answer, or a later prompt that shares a key word with the item and
+    gives another number where the item gives one, in the same direction. The rest stay missing. Inside the hook's
+    time: each key word looks at its newest REPLACE_LOOK prompt items only."""
+    feats: Dict[int, Tuple[set, set]] = {}
+
+    def feat(it: Item) -> Tuple[set, set]:
+        key = id(it)
+        if key not in feats:
+            feats[key] = (set(_numbers(it.text)), _directions(it.text))
+        return feats[key]
+
+    later: Dict[str, List[Item]] = {}
+    last_answer: Dict[str, Item] = {}
+    for it in kept:
+        if it.kind == "answer" and it.question:
+            last_answer[it.question.lower()] = it  # kept in ledger order: the newest answer wins
+        elif it.kind == "prompt" and it.must:
+            for st in set(_stems(it.text)):
+                later.setdefault(st, []).append(it)
+    still: List[Item] = []
+    out: List[Tuple[Item, str]] = []
+    for it in missing:
+        if it.kind == "answer" and it.question:
+            newest = last_answer.get(it.question.lower())
+            if newest is not None and newest.entry > it.entry and newest.text.lower() != it.text.lower():
+                out.append((it, "answer"))
+                continue
+        numbers, dirs = feat(it)
+        hit = False
+        for st in set(_stems(it.text)) if numbers else ():
+            for o in reversed(later.get(st, [])[-REPLACE_LOOK:]):
+                if o.entry <= it.entry:
+                    break
+                other, odirs = feat(o)
+                if other and not numbers <= other and odirs == dirs:
+                    hit = True
+                    break
+            if hit:
+                break
+        if hit:
+            out.append((it, "prompt"))
+        else:
+            still.append(it)
+    return still, out
+
+
+def sort(rec: Dict[str, Any], kept: List[Item]) -> Tuple[List[Item], List[Tuple[Item, str, str]],
+                                                         List[Tuple[Item, str]]]:
+    """(missing, covered, replaced): what the confirm lists of what the person approved."""
+    missing, covered = coverage(rec, kept)
+    missing, gone = replaced(missing, kept)
+    return missing, covered, gone
 
 
 def _shown(it: Item, esc) -> str:
@@ -309,13 +508,14 @@ def _shown(it: Item, esc) -> str:
 
 
 def lines(rec: Dict[str, Any], esc, project: str) -> Tuple[List[str], List[str]]:
-    """The lines for the top (approved, not in the record) and for after the terms (approved and quoted), each list
+    """The lines for the top (approved, not in the record) and for after the terms (approved and quoted or covered,
+    then approved and replaced by a later word of the person), each list
     at most SHOWN_ITEMS items and a count of the rest; both empty when nothing was kept. `esc` writes record text
     safely for the terminal (capture._safe)."""
     kept = items(load(project))
     if not kept:
         return [], []
-    missing, covered = coverage(rec, kept)
+    missing, covered, gone = sort(rec, kept)
     top: List[str] = []
     if missing:
         top = [f"Approved, not in the record ({len(missing)}): what you approved in this folder that no term quotes. "
@@ -327,9 +527,15 @@ def lines(rec: Dict[str, Any], esc, project: str) -> Tuple[List[str], List[str]]
     after: List[str] = []
     if covered:
         after = [f"Approved and quoted ({len(covered)}):"]
-        after += [f" - {_shown(it, esc)} -> {esc(unit)} {esc(path)}" for it, unit, path in covered[:SHOWN_ITEMS]]
+        after += [f" - {_shown(it, esc)} -> {esc(unit)} {esc(path)}" if path else
+                  f" - {_shown(it, esc)}: covered by {esc(unit)}" for it, unit, path in covered[:SHOWN_ITEMS]]
         if len(covered) > SHOWN_ITEMS:
             after.append(f" - and {len(covered) - SHOWN_ITEMS} more quoted")
+    if gone:
+        after += [f"Approved, then changed by you later ({len(gone)}):"]
+        after += [f" - {_shown(it, esc)}: replaced by your later {kind}" for it, kind in gone[:SHOWN_ITEMS]]
+        if len(gone) > SHOWN_ITEMS:
+            after.append(f" - and {len(gone) - SHOWN_ITEMS} more replaced")
     return top, after
 
 

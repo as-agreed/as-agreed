@@ -172,6 +172,18 @@ def runs_show(tool_input: Any) -> bool:
     return isinstance(command, str) and bool(_RUNS_SHOW.search(command))
 
 
+_SHOW_ALONE = re.compile(r"[ \t]*(?:cd[ \t]+(?:'[^'\n]*'|\"[^\"\n]*\"|[^\s;&|<>`$()]+)[ \t]*&&[ \t]*)?"
+                         r"(?:[\w./-]*python3?(?:\.\d+)?[ \t]+-m[ \t]+as_agreed(?:\.__main__)?|[\w./-]*as-agreed)"
+                         r"(?:[ \t]+-[\w-]+)*[ \t]+show(?:[ \t]+(?:'[^'\n]*'|\"[^\"\n]*\"|[^\s;&|<>`$()]+))*[ \t]*\n?")
+
+
+def shows_alone(tool_input: Any) -> bool:
+    """A call that runs `as-agreed show` and nothing else (a `cd <folder> &&` before it aside), ASAG-327: no other
+    command in the same call can change the record or the binding after the person is asked about them."""
+    command = tool_input.get("command") if isinstance(tool_input, dict) else None
+    return isinstance(command, str) and bool(_SHOW_ALONE.fullmatch(command))
+
+
 def files_sha256(folder: str) -> str:
     """One hash over the bytes of record.json and binding.json as they are now: what the person was shown."""
     return hashlib.sha256(_read_bytes(folder, "record.json") + b"\x00" + _read_bytes(folder, "binding.json")).hexdigest()
