@@ -3,16 +3,16 @@
 ## 0.3.5, 2026-12-03
 
 - "Kept as agreed" now means a checked result. A brief that passes the agreed values on to a subagent is counted apart, as "passed on". A result written as a list of rows is checked row by row.
-- What you approve is kept by code, on this machine, outside the project folder. The confirm question lists each item you approved with a number, a date, a limit or a must word that no term of the record holds.
+- What you approve is kept by code, on this machine, outside the project folder. The confirm question lists each item you approved that holds a number, a date, a limit or a must word. It lists the ones that no term of the record holds.
 - A drafted record reaches the confirm. Where code can fill in a missing proof route, it does, and the confirm shows it. `as-agreed show` names each term that is not secured and the field to add.
-- No dead end after Allow. When the record or the binding changes after your confirm, the next call asks you again, with what changed shown first. Every call is asked until you answer. Deny keeps the stop. Receipts and the Statement say "kept" only for a checked result, as the band does.
+- No dead end after Allow. The record or the binding may change after your confirm. Then the next call asks you again, with what changed shown first. Every call is asked until you answer. Deny keeps the stop. Receipts and the Statement say "kept" only for a checked result, as the band does.
 
 Known limits:
 
 - A term due at the end is checked at the end. To have it checked at a step, name the step that owes it.
 - A step may not hand over the proof of a criterion. Then the criterion reads short.
 - The agent can write to your file of approved words too. So an item listed as your answer on the confirm does not prove you said it. The list only shows; it decides nothing.
-- On the confirm question, Claude Code may offer "Yes, and don't ask again" for a tool. We have not checked if that choice skips a later question for this tool. Until then, pick "Yes".
+- On the confirm question, Claude Code may offer "Yes, and don't ask again" for a tool. As of 2026-12-03, we have not checked if that choice skips a later question for this tool. Until then, pick "Yes".
 
 ## 0.3.4, 2026-12-03
 
