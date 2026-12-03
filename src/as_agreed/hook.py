@@ -486,7 +486,9 @@ def _action(broke: List[Any], rec: Dict[str, Any], current: str, step_name: str,
     """What the break does: each held term's own setting, or the mode for a term without one; the strongest wins.
     Proactive's redo becomes `ask` once this step was denied CAP times in a row; `tries` counts this call among them."""
     settings = {c.get("commitment_id"): c.get("setting") for c in rec.get("commitments") or [] if isinstance(c, dict)}
-    picks = [({"hold": "hold", "ask": "ask", "record": "record"}.get(settings.get(v.unit)) or BY_MODE[current], v)
+    noted = set(rec.get(secure.NOTED) or [])  # owed here only by its key, served by another step: record (ASAG-323)
+    picks = [("record" if v.unit in noted else
+              {"hold": "hold", "ask": "ask", "record": "record"}.get(settings.get(v.unit)) or BY_MODE[current], v)
              for v in broke]
     action, first = max(picks, key=lambda p: RANK[p[0]])
     tries = 1
@@ -513,9 +515,10 @@ def _short(grades: Optional[Sequence[Any]], rec: Dict[str, Any],
                        "so you decide: allow lets it go ahead, deny stops it.", ["proof not established"])
     from .grade import SHORT
     settings = {c.get("commitment_id"): c.get("setting") for c in rec.get("commitments") or [] if isinstance(c, dict)}
+    noted = set(rec.get(secure.NOTED) or [])
     picks = []
     for g in grades:
-        if g.status != SHORT:
+        if g.status != SHORT or g.commitment_id in noted:  # a term this step does not serve is not asked here
             continue
         own = settings.get(g.commitment_id)
         picks.append((own if own in ("hold", "ask", "record") else ("ask" if takes_effect else "record"), g))
@@ -688,12 +691,16 @@ def _confirm_post(event: Dict[str, Any], root: str, folder: str, record: Optiona
 
 WRITTEN = "written.json"  # per run: each bound result file's path and the sha256 of the content last checked
 WRITTEN_MAX = 5 * 1024 * 1024  # bytes: a bound result larger than this is not read after the call
+WRITTEN_FILES = 200  # bound result files read after one call, at most (review of ASAG-323, finding 3)
 
 
 def _bound_files(steps: List[Any], root: str) -> List[Tuple[str, int, Dict[str, Any]]]:
-    """(path, index, step) for each file on disk that a Write step's `path` names. shortcut: a pattern's leading
-    `*/` is read as the root, so a bound file deeper than the pattern's literal part below the root is not found."""
+    """(path, index, step) for each file on disk that a Write step's `path` names, inside the project only: a file
+    whose real path (links resolved) is not under the root's real path is not read, whatever the pattern says; at
+    most WRITTEN_FILES. shortcut: a pattern's leading `*/` is read as the root, so a bound file deeper than the
+    pattern's literal part below the root is not found."""
     import glob
+    home = os.path.join(os.path.realpath(root), "")
     out: List[Tuple[str, int, Dict[str, Any]]] = []
     for i, s in enumerate(steps):
         if not isinstance(s, dict) or not s.get("path") or not _tool_matches("Write", str(s.get("tool", ""))):
@@ -704,19 +711,24 @@ def _bound_files(steps: List[Any], root: str) -> List[Tuple[str, int, Dict[str, 
             rel = rel.split("/", 1)[1]
         for p in glob.glob(rel if os.path.isabs(rel) else os.path.join(root, rel)):
             p = os.path.normpath(os.path.abspath(p))
+            if not os.path.realpath(p).startswith(home):
+                continue  # outside the project, or reached through a link out of it
             if os.path.isfile(p) and fnmatch.fnmatchcase(p, pat) and _step(steps, "Write", p)[0] == i \
                     and all(p != x[0] for x in out):
                 out.append((p, i, s))
+                if len(out) >= WRITTEN_FILES:
+                    return out
     return out
 
 
 def _written(event: Dict[str, Any], root: str, folder: str, record: Optional[str], found: Optional[Located]
              ) -> Tuple[List[str], List[str]]:
-    """ASAG-323: after a call that is not a file tool (a shell copy, a script, a subagent's hand-back), each bound
-    result file whose content is new since it was last checked, and written since the confirm, is checked as the
-    Write step that names it, with the same check, receipt and ledger rows a Write gets before it runs; its receipt
-    line says `written_by`. A file tool's own write was checked before it ran: its content is only noted. (messages,
-    reasons to tell the agent)."""
+    """ASAG-323: after every call, each bound result file whose content is new since it was last checked, and changed
+    since the confirm, is checked as the Write step that names it, with the same check, receipt and ledger rows a
+    Write gets before it runs. Its receipt line says `noticed_after`: the call after which the change was found (a
+    shell copy, a script, a subagent's hand-back, or any call after a change the hook did not see), not who made it.
+    A file tool's own write was checked before it ran: its content is only noted. (messages, reasons to tell the
+    agent)."""
     import hashlib
     from . import band
     from .band import _Run, _own_file, _replace
@@ -783,7 +795,7 @@ def _written(event: Dict[str, Any], root: str, folder: str, record: Optional[str
         verdict_ms = round((time.monotonic() - started) * 1000, 1)
         rel = os.path.relpath(path, root)
         name = info.get("step") or secure.step_name(step, index)
-        head = f"as-agreed: {rel} was written by {tool or 'a call'}, not a file tool, so it was checked after the call, as {name}"
+        head = f"as-agreed: {rel} changed outside a file tool; checked after {tool or 'a call'}, as {name}"
         said.append(f"{head}: {lines[0] if lines else decision}")
         if decision in ("hold", "ask"):
             block.append(f"{head}. It has taken effect and breaks the agreed record: " + "; ".join(held or lines[:1])
@@ -796,7 +808,7 @@ def _written(event: Dict[str, Any], root: str, folder: str, record: Optional[str
         if info.get("step") is not None and decision in ("pass", "hold", "ask", "watch"):
             try:
                 _write_receipt(root, session, record, info, call, decision, verdict_ms, folder,
-                               extra={"written_by": tool, "checked": "after the call"})
+                               extra={"noticed_after": tool, "checked": "after the call"})
             except Exception:  # noqa: BLE001
                 pass
     if changed:

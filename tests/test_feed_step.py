@@ -147,11 +147,13 @@ class WrittenByAnotherTool(_Chain):
         self.assertEqual(code, 0)
         rs = self.receipts()
         self.assertEqual([r["step"] for r in rs], ["step 1"])
-        self.assertEqual(rs[0].get("written_by"), "Bash")
+        self.assertEqual(rs[0].get("noticed_after"), "Bash")
+        self.assertNotIn("written_by", rs[0])
         s = self.statuses(rs[0])
         for field in ("limit.total", "limit.currency", "limit.delivery_date"):
             self.assertIn(s.get(field), ("changed", "lost"), (field, s))
         self.assertIn("work/split.json", out)
+        self.assertIn("changed outside a file tool; checked after Bash", out)
 
     def test_a_shell_copy_of_a_good_result_is_kept(self):
         self.shell_copy("work/split.json", GOOD)
@@ -193,6 +195,115 @@ class WrittenByAnotherTool(_Chain):
     def test_an_unbound_file_is_not_checked(self):
         self.shell_copy("work/notes.json", BROKEN)
         self.assertEqual(self.receipts(), [])
+
+
+def _lower_bound(rec):
+    """The fixture's record with the total as a lower bound: a correct subtotal under the total's key departs from it."""
+    rec = json.loads(json.dumps(rec))
+    for c in rec["commitments"]:
+        if c["commitment_id"] == "total":
+            c["act"], c["limit"] = "write outbox/po.json with a total of at least 8000 EUR", {"total": {"min": 8000, "unit": "EUR"}}
+    return rec
+
+
+class NotServedNeverStops(_Chain):
+    """Review finding 1: a term owed only because its key arrives, at a step that does not serve it, is written on the
+    receipt and never asks or stops: the step's own value under that key (a subtotal) may be correct."""
+
+    SUBTOTAL = {"total": 3000, "currency": "EUR", "allocation": {"chairs": 3000}}
+
+    def setUp(self):
+        super().setUp()
+        rec = json.load(open(os.path.join(self.dir, ".as-agreed/record.json")))
+        self.write_json(".as-agreed/record.json", _lower_bound(rec))
+
+    def decision(self, out):
+        lines = [json.loads(x) for x in out.splitlines() if x.strip()]
+        return [(x.get("hookSpecificOutput") or {}).get("permissionDecision") for x in lines]
+
+    def pre_write(self, rel, body):
+        return self.event("PreToolUse", "Write", {"file_path": os.path.join(self.dir, rel), "content": json.dumps(body)})
+
+    def test_a_correct_subtotal_is_not_denied_in_proactive(self):
+        self.write_json(".as-agreed/mode.json", {"mode": "proactive"})
+        _, out = self.pre_write("work/split.json", self.SUBTOTAL)
+        self.assertEqual(self.decision(out), [None])
+        r = self.receipts()[-1]
+        self.assertEqual(r["step"], "step 1")
+        self.assertEqual(self.statuses(r).get("limit.total"), "changed")
+
+    def test_a_correct_subtotal_is_not_asked_in_ask_me(self):
+        self.write_json(".as-agreed/mode.json", {"mode": "ask"})
+        _, out = self.pre_write("work/split.json", self.SUBTOTAL)
+        self.assertEqual(self.decision(out), [None])
+
+    def test_the_serving_step_still_stops_in_proactive(self):
+        self.write_json(".as-agreed/mode.json", {"mode": "proactive"})
+        os.makedirs(os.path.join(self.dir, "outbox"))
+        _, out = self.pre_write("outbox/po.json", dict(self.SUBTOTAL, delivery_date="2027-02-05"))
+        self.assertEqual(self.decision(out), ["deny"])
+
+    def test_a_shell_written_subtotal_is_not_blocked_in_proactive(self):
+        self.write_json(".as-agreed/mode.json", {"mode": "proactive"})
+        _, out = self.shell_copy("work/split.json", self.SUBTOTAL)
+        self.assertNotIn('"block"', out)
+        self.assertEqual(self.statuses(self.receipts()[-1]).get("limit.total"), "changed")
+
+
+class NoticedAfter(_Chain):
+    """Review finding 2: the receipt names the call after which a change was noticed, not a writer it cannot know."""
+
+    def test_a_change_noticed_after_a_write_to_another_file(self):
+        self.write_json("work/split.json", BROKEN)  # changed outside any call the hook saw
+        os.makedirs(os.path.join(self.dir, "outbox"))
+        _, out = self.write_tool("outbox/po.json", dict(GOOD, lines=[]))
+        rs = [r for r in self.receipts() if r.get("noticed_after")]
+        self.assertEqual([(r["step"], r["noticed_after"]) for r in rs], [("step 1", "Write")])
+        self.assertIn("work/split.json changed outside a file tool; checked after Write", out)
+        self.assertNotIn("was written by", out)
+
+
+class InsideTheProject(_Chain):
+    """Review finding 3: a bound file is read only inside the project, whatever the pattern or a link says."""
+
+    def setUp(self):
+        super().setUp()
+        self.outside = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.outside)
+        with open(os.path.join(self.outside, "far.json"), "w") as f:
+            json.dump(BROKEN, f)
+
+    def bind(self, path):
+        b = json.loads(json.dumps(BINDING))
+        b["steps"][0]["path"] = path
+        self.write_json(".as-agreed/binding.json", b)
+
+    def test_an_absolute_pattern_outside_the_project_reads_nothing(self):
+        self.bind(os.path.join(os.path.realpath(self.outside), "*.json"))
+        self.event("PostToolUse", "Bash", {"command": "ls"})
+        self.assertEqual(self.receipts(), [])
+
+    def test_a_link_out_of_the_project_reads_nothing(self):
+        os.symlink(os.path.join(self.outside, "far.json"), os.path.join(self.dir, "work", "split.json"))
+        self.event("PostToolUse", "Bash", {"command": "ls"})
+        self.assertEqual(self.receipts(), [])
+
+    def test_a_linked_folder_out_of_the_project_reads_nothing(self):
+        shutil.rmtree(os.path.join(self.dir, "work"))
+        os.makedirs(os.path.join(self.outside, "work"))
+        with open(os.path.join(self.outside, "work", "split.json"), "w") as f:
+            json.dump(BROKEN, f)
+        os.symlink(os.path.join(self.outside, "work"), os.path.join(self.dir, "work"))
+        self.event("PostToolUse", "Bash", {"command": "ls"})
+        self.assertEqual(self.receipts(), [])
+
+    def test_at_most_the_cap_of_files_is_read_per_call(self):
+        from as_agreed import hook
+        self.bind("*/work/*.json")
+        for i in range(hook.WRITTEN_FILES + 5):
+            self.write_json(f"work/r{i:03d}.json", GOOD)
+        self.event("PostToolUse", "Bash", {"command": "ls"})
+        self.assertEqual(len(self.receipts()), hook.WRITTEN_FILES)
 
 
 if __name__ == "__main__":
