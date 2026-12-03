@@ -2,13 +2,11 @@
 
 ## 0.3.7, 2026-12-04
 
-- A script run on a file is checked on the file. A bound call such as `python3 pay.py work/instruction.json` is checked on the values in the JSON files it names. A value the hook cannot find there reads unchecked, never lost.
-- A step serves a term only when its result writes every value of that term. The skill and the prompt line now say so, and say that a step which checks a value serves the check's own term. A correct check result bound to the amount term no longer reads its currency as lost.
-- A result written inside your project is not asked about. Proof below the agreed grade at a file write under the project folder is written on the receipt, because the write can be undone. A command, a hand-off to a subagent, and a write outside the project or through a link that leaves it still ask. So does a term whose own setting is ask, and so does every session started in your home folder.
-- "At most once" and "check first" are checked at the call that runs the script. A check in the record that fails before that call reads lost there: the mode decides, as for any break. A ledger already at its limit reads lost before one more entry; a ledger not there yet counts 0. Room left is not "kept": the end counts the rows. A check on the file a call writes is read after that write.
-- The skill drafts these routes: the step that runs the script owes the term, "X before the effect" checks that X exists, "only if X passes" checks X's verdict, and "used as it stands" checks the template's hash.
-- One local file on your computer shows what you agreed, each step and what arrived. Claude Code opens it.
-- Before your first task, this file shows the demo, named as the demo.
+- Board opens from the first screen. One local file on your computer shows what you agreed, each step and what arrived. Before your first task, it shows the demo, named as the demo.
+- A script run on a file is checked on the file. For `python3 pay.py work/instruction.json`, the values in that JSON file are checked. A value the hook cannot find there reads unchecked, not lost.
+- A step serves a term only when its result writes every value of that term. A correct check result bound to the amount term no longer reads its currency as lost.
+- A result written inside your project is not asked about. Proof below the agreed grade at such a write goes on the receipt, because the write can be undone. A command, a hand-off to a subagent and a write outside the project still ask.
+- "At most once" and "check first" are checked at the call that runs the script. A check that fails before that call reads lost there, and the mode decides.
 
 To update from 0.3.6:
 
