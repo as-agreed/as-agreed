@@ -631,38 +631,181 @@ def _asked(folder: str, where: str, rec: Dict[str, Any], conf: Any, info: Option
                                   f"confirm` in your own terminal."], []
 
 
-def _post(stdin: str, root: str, folder: str, record: Optional[str]) -> int:
+def _post(stdin: str, root: str, folder: str, record: Optional[str], found: Optional[Located] = None) -> int:
     """Claude Code's PostToolUse: the call ran, so the person allowed it. When the hook asked the person to confirm at
-    this very call (its tool_use_id) and the two files are still the bytes shown, write the confirm. Never a decision;
-    always exit 0."""
+    this very call (its tool_use_id) and the two files are still the bytes shown, write the confirm. Then a bound result
+    file this call wrote with a tool other than a file tool is checked as its step (ASAG-323, `_written`). It never
+    stops the call, which has run; always exit 0."""
+    try:
+        event = json.loads(stdin or "{}")
+    except ValueError:
+        return 0
+    if not isinstance(event, dict):
+        return 0
+    said = [m for m in (_confirm_post(event, root, folder, record),) if m]
+    block: List[str] = []
+    try:
+        said_w, block = _written(event, root, folder, record, found)
+        said += said_w
+    except Exception:  # noqa: BLE001 (the call has run; a check after it that fails changes nothing)
+        pass
+    if said or block:
+        out: Dict[str, Any] = {"systemMessage": "\n".join(said)} if said else {}
+        if block:  # Ask me and Proactive: the agent is told the result breaks the record (it has taken effect)
+            out.update(decision="block", reason="\n".join(block))
+        print(json.dumps(out))
+    return 0
+
+
+def _confirm_post(event: Dict[str, Any], root: str, folder: str, record: Optional[str]) -> Optional[str]:
+    """The confirm half of `_post`: the message to show, or None."""
     from .band import _Run, _own_file, _replace
     from .capture import files_sha256, write_confirm
     try:
-        event = json.loads(stdin or "{}")
         tid = str(event.get("tool_use_id") or "")
         if not tid:
-            return 0
+            return None
         with _Run(root, event.get("session_id"), make=False, record=record) as run:
             with os.fdopen(_own_file(run, ASK_FILE, os.O_RDONLY), encoding="utf-8") as f:
                 asked = json.load(f)
             if not isinstance(asked, dict) or asked.get("tool_use_id") != tid:
-                return 0
+                return None
             _replace(run, ASK_FILE, "{}\n")  # one Allow confirms once
         rec = _load(folder, "record.json")
         if isinstance(rec, dict) and str(rec.get("confirmed_by") or "").strip() and not stale(folder, rec):
-            return 0  # confirmed and unchanged; a record changed since its confirm is confirmed again (ASAG-318)
+            return None  # confirmed and unchanged; a record changed since its confirm is confirmed again (ASAG-318)
         if files_sha256(folder) != asked.get("sha256"):
-            print(json.dumps({"systemMessage": "as-agreed: the record or the binding changed after you were asked; "
-                                               "it is not confirmed. The next checked call asks again"}))
-            return 0
+            return ("as-agreed: the record or the binding changed after you were asked; it is not confirmed. The next "
+                    "checked call asks again")
         out = write_confirm(folder, _confirmer())
         from .approved import clear
         clear(root)  # the dialog showed what was approved (ASAG-316); words kept after it show at the next confirm
     except Exception:  # noqa: BLE001 (no ask of ours for this call, or it cannot be read: nothing is confirmed)
-        return 0
-    print(json.dumps({"systemMessage": f"as-agreed: confirmed by {out['confirmed_by']} at {out['confirmed_at']}: "
-                                       f"record {out['confirmed_sha256'][:12]}, binding {out['binding_sha256'][:12]}"}))
-    return 0
+        return None
+    return (f"as-agreed: confirmed by {out['confirmed_by']} at {out['confirmed_at']}: "
+            f"record {out['confirmed_sha256'][:12]}, binding {out['binding_sha256'][:12]}")
+
+
+WRITTEN = "written.json"  # per run: each bound result file's path and the sha256 of the content last checked
+WRITTEN_MAX = 5 * 1024 * 1024  # bytes: a bound result larger than this is not read after the call
+
+
+def _bound_files(steps: List[Any], root: str) -> List[Tuple[str, int, Dict[str, Any]]]:
+    """(path, index, step) for each file on disk that a Write step's `path` names. shortcut: a pattern's leading
+    `*/` is read as the root, so a bound file deeper than the pattern's literal part below the root is not found."""
+    import glob
+    out: List[Tuple[str, int, Dict[str, Any]]] = []
+    for i, s in enumerate(steps):
+        if not isinstance(s, dict) or not s.get("path") or not _tool_matches("Write", str(s.get("tool", ""))):
+            continue
+        pat = str(s["path"])
+        rel = pat
+        while rel.startswith(("*/", "**/")):
+            rel = rel.split("/", 1)[1]
+        for p in glob.glob(rel if os.path.isabs(rel) else os.path.join(root, rel)):
+            p = os.path.normpath(os.path.abspath(p))
+            if os.path.isfile(p) and fnmatch.fnmatchcase(p, pat) and _step(steps, "Write", p)[0] == i \
+                    and all(p != x[0] for x in out):
+                out.append((p, i, s))
+    return out
+
+
+def _written(event: Dict[str, Any], root: str, folder: str, record: Optional[str], found: Optional[Located]
+             ) -> Tuple[List[str], List[str]]:
+    """ASAG-323: after a call that is not a file tool (a shell copy, a script, a subagent's hand-back), each bound
+    result file whose content is new since it was last checked, and written since the confirm, is checked as the
+    Write step that names it, with the same check, receipt and ledger rows a Write gets before it runs; its receipt
+    line says `written_by`. A file tool's own write was checked before it ran: its content is only noted. (messages,
+    reasons to tell the agent)."""
+    import hashlib
+    from . import band
+    from .band import _Run, _own_file, _replace
+    tool = str(event.get("tool_name") or "")
+    session = event.get("session_id")
+    try:
+        rec = _load(folder, "record.json")
+        conf = _load(folder, "binding.json")
+    except (OSError, ValueError):
+        return [], []
+    if not isinstance(rec, dict) or not str(rec.get("confirmed_by") or "").strip() or stale(folder, rec) \
+            or not isinstance(conf, dict):
+        return [], []
+    files = _bound_files(conf.get("steps") or [], root)
+    if not files:
+        return [], []
+    try:
+        with _Run(root, session, make=False, record=record) as run, \
+                os.fdopen(_own_file(run, WRITTEN, os.O_RDONLY), encoding="utf-8") as f:
+            seen = json.load(f)
+    except (OSError, ValueError):
+        seen = {}
+    seen = seen if isinstance(seen, dict) else {}
+    try:
+        at = datetime.datetime.fromisoformat(str(rec.get("confirmed_at")))
+        since: Optional[float] = (at if at.tzinfo else at.replace(tzinfo=datetime.timezone.utc)).timestamp()
+    except ValueError:
+        since = None
+    said: List[str] = []
+    block: List[str] = []
+    changed = False
+    own = _path(event.get("tool_input") or {}, root) if tool in WRITE_TOOLS else ""
+    for path, index, step in files:
+        try:
+            if os.path.getsize(path) > WRITTEN_MAX:
+                continue
+            with open(path, "rb") as f:
+                raw = f.read()
+        except OSError:
+            continue
+        sha = hashlib.sha256(raw).hexdigest()
+        if seen.get(path) == sha:
+            continue
+        seen[path], changed = sha, True
+        if tool in WRITE_TOOLS and own == path:
+            continue  # checked before it ran, as its step
+        if since is not None and os.path.getmtime(path) + 1 < since:
+            continue  # there before the confirm: not this task's write
+        try:
+            text = raw.decode("utf-8")
+        except ValueError:
+            continue
+        ev = {"session_id": session, "hook_event_name": "PreToolUse", "tool_name": "Write",
+              "tool_input": {"file_path": path, str(step.get("json") or "content"): text}}
+        started = time.monotonic()
+        info: Dict[str, Any] = {}
+        rows: List[Dict[str, Any]] = []
+        prior = band.run_rows(root, session, record=record)
+        call = sum(1 for r in prior if r.get("kind") == "hold") + 1
+        try:
+            decision, lines, held = decide(ev, root, call, rows, found=found, info=info, prior=prior)
+        except Exception as e:  # noqa: BLE001 (the call has run: what could not be checked is said, not stopped)
+            decision, lines, held = "refused", [f"the check could not run: {type(e).__name__}"], []
+        verdict_ms = round((time.monotonic() - started) * 1000, 1)
+        rel = os.path.relpath(path, root)
+        name = info.get("step") or secure.step_name(step, index)
+        head = f"as-agreed: {rel} was written by {tool or 'a call'}, not a file tool, so it was checked after the call, as {name}"
+        said.append(f"{head}: {lines[0] if lines else decision}")
+        if decision in ("hold", "ask"):
+            block.append(f"{head}. It has taken effect and breaks the agreed record: " + "; ".join(held or lines[:1])
+                         + ". Redo it so it keeps the record.")
+        if rows:
+            try:
+                band.write_run(root, session, rows, record=record)
+            except Exception:  # noqa: BLE001
+                pass
+        if info.get("step") is not None and decision in ("pass", "hold", "ask", "watch"):
+            try:
+                _write_receipt(root, session, record, info, call, decision, verdict_ms, folder,
+                               extra={"written_by": tool, "checked": "after the call"})
+            except Exception:  # noqa: BLE001
+                pass
+    if changed:
+        try:
+            with _Run(root, session, make=True, record=record) as run:
+                _replace(run, WRITTEN, json.dumps(seen) + "\n")
+        except Exception:  # noqa: BLE001 (not noted: the next call checks the same content again)
+            pass
+    return said, block
 
 
 ASK_MOMENT = 30.0  # seconds: the calls one turn launches together reach the hook within it (ASAG-309)
@@ -734,7 +877,7 @@ def main(stdin: str) -> int:
     if _event_name(stdin) == "Stop":
         return _stop(stdin, root, folder, record)
     if _event_name(stdin) == "PostToolUse":
-        return _post(stdin, root, folder, record)
+        return _post(stdin, root, folder, record, found)
     started = time.monotonic()
     info: Dict[str, Any] = {}
     try:
@@ -811,7 +954,7 @@ def _since_confirm(rec: Dict[str, Any]) -> Optional[float]:
 
 
 def _write_receipt(root: str, session: Any, record: Optional[str], info: Dict[str, Any], call: int, decision: str,
-                   verdict_ms: float, folder: str) -> None:
+                   verdict_ms: float, folder: str, extra: Optional[Dict[str, Any]] = None) -> None:
     """One line of `runs/<session>/receipts.jsonl` per bound hand-off: 0.2.0's receipt over the terms this step owes
     (only those), built once before the decision (`_receipt`), the hook's decision, the time to that verdict and the
     time since the person confirmed (0.3.0). The decision never reads this file."""
@@ -821,7 +964,7 @@ def _write_receipt(root: str, session: Any, record: Optional[str], info: Dict[st
         return
     line = {"ts": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"), "call": call,
             "step": info["step"], "kind": info.get("kind"), "decision": decision, "verdict_ms": verdict_ms,
-            "since_confirm_s": _since_confirm(rec), "receipt": receipt.to_dict()}
+            "since_confirm_s": _since_confirm(rec), **(extra or {}), "receipt": receipt.to_dict()}
     with _Run(root, session, make=True, record=record) as run:
         fd = _own_file(run, "receipts.jsonl", os.O_WRONLY | os.O_APPEND | os.O_CREAT)
         with os.fdopen(fd, "a", encoding="utf-8") as f:
