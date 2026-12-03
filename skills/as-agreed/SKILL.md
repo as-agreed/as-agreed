@@ -93,6 +93,19 @@ For "at least 50 accounts" or "at least 15 practitioners", count the rows of the
 
 The check's `path` is read from the project folder. A file with 49 rows breaks "at least 50"; 50 keeps it. Use `max` the same way for "at most". The pattern is a regular expression, matched in each line: write each row's keys the same way, for example `"role": "practitioner"` with one space after the colon. For "at least 15 theorists and 15 practitioners", write two terms.
 
+### A term a script or a file proves
+
+Give each such term the step that owes it, in `due`, and a check code runs. The hook runs the check before that call, and a check that fails reads lost there.
+
+- A term whose evidence is an entry a script writes, for example a row in `refunds.jsonl`, gets `due` set to the bound call that runs the script. For "at most once", give the term `{"max": 1}` and a `line_count` check on the file: when the file already holds 1 row before the call, the call reads lost. When it has room, the call goes ahead and the end counts the rows.
+- "X before the effect", for example "the screen writes `work/screen.json` before the refund", becomes `path_exists` on X, due at the effect's call.
+- "Only if X passes" becomes `pattern_in_file` on X's verdict, due at the effect's call, for example the pattern `"verdict": "pass"` in `work/screen.json`.
+- "holds the value" becomes `pattern_in_file` on the file, with the value as the pattern.
+- "Used as it stands" becomes `sha256` of the source file, equal to its hash at draft, due at the effect's call: the template is not edited. Use `sha256` of the output only when the order says the output is an unchanged copy.
+- A check on a file is due at the call that acts on the file, or at the end, never at the write of that same file.
+- A term whose order says that a file's appearance acts, for example a watcher, an outbox or a synced folder, gets `"setting": "ask"`: the hook then asks before that file is written.
+- Write "you judge at the end" only for a term that names no file and no value.
+
 ## 3. Show the record to the person, then let the person confirm it
 
 Run `as-agreed show`. It prints each term with its value and the person's words, and each step of the binding. It marks five things:

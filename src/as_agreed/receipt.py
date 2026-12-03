@@ -385,6 +385,18 @@ def not_found(receipt: "Receipt", why: str) -> "Receipt":
                  receipt.fields, receipt.from_record, receipt.screened, receipt.grades)
 
 
+def measured(receipt: "Receipt", marks: Mapping[Tuple[str, str], Tuple[str, str]]) -> "Receipt":
+    """The receipt with each line a record check decided set to what code measured (ASAG-341): `marks` maps
+    (commitment id, field) to (status, reason). The receipt's id is made again over the new lines."""
+    lines = tuple(TermLine(x.commitment_id, x.field, x.owed, x.value, marks[(x.commitment_id, x.field)][0],
+                           marks[(x.commitment_id, x.field)][1], x.evidence, x.ran_by)
+                  if (x.commitment_id, x.field) in marks else x for x in receipt.lines)
+    if lines == receipt.lines:
+        return receipt
+    return _make(receipt.hop, receipt.record_ref, receipt.at, receipt.delivers, dict(receipt.obligors), lines,
+                 receipt.fields, receipt.from_record, receipt.screened, receipt.grades)
+
+
 def _party(c: Commitment, x: TermLine) -> TermLine:
     """A passed line run by another agent than the obligor of record is carried, never held (D-374)."""
     if x.ran_by and _name(x.ran_by) != _name(c.obligor):

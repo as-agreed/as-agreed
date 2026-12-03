@@ -73,6 +73,11 @@ PAY = {"order": "invented", "commitments": [
 TOOL = {"grade": "tool result", "pointer": "out/log.txt", "judged_by": "payments tool", "at": AT}
 
 
+# ASAG-341: a result Write under the project root can be undone, so a short proof there is recorded, not asked. These
+# tests pin the ask at a step that cannot be undone, so the bound Write goes to a file outside the project root.
+OUTSIDE = os.path.join(os.path.realpath(tempfile.gettempdir()), "as-agreed-outside-the-project", "outbox",
+                       "handoff.json")
+
 def hook_run(rec, serves, step_kind, mode, output, setting=None, log=None):
     """The hook's effect, its reason, the receipt's grade statuses and its decision."""
     rec = json.loads(json.dumps(rec))
@@ -92,7 +97,7 @@ def hook_run(rec, serves, step_kind, mode, output, setting=None, log=None):
             os.makedirs(os.path.join(d, "out"))
             Path(d, "out", "log.txt").write_text(log)
         ev = {"session_id": "s", "hook_event_name": "PreToolUse", "tool_name": "Write",
-              "tool_input": {"file_path": "project/outbox/handoff.json", "content": json.dumps(output)}}
+              "tool_input": {"file_path": OUTSIDE, "content": json.dumps(output)}}
         out = io.StringIO()
         with mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": d}), contextlib.redirect_stdout(out), \
                 contextlib.redirect_stderr(io.StringIO()):

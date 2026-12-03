@@ -59,6 +59,14 @@ def _value(path: str, value: Any) -> str:
                                                                      json.dumps(value, ensure_ascii=False))
 
 
+def _measured_at_end(c: Dict[str, Any]) -> bool:
+    """A term with a record check code runs here (not a command): when its step left it owed, unchecked, and no
+    step read it changed or lost, the end measures it, as the proof (ASAG-341: room for one more entry before the
+    call, or a check on the file the call wrote)."""
+    return any(isinstance(a, dict) and isinstance(a.get("check"), dict) and a["check"].get("kind") != "command_exit"
+               for a in c.get("acceptance_criteria") or [])
+
+
 def _end_check(c: Dict[str, Any], root: Optional[str]) -> Dict[str, Any]:
     from .evidence import run_check, same
     for a in c.get("acceptance_criteria") or []:
@@ -206,6 +214,8 @@ def classify(record: Dict[str, Any], receipts: Sequence[Dict[str, Any]], *, root
             row.update(status=KEPT, where=again or steps[-1], after_hold=again is not None,
                        reason=x.get("reason", ""), agreed=_value(x.get("field", ""), x.get("owed")),
                        arrived=_value(x.get("field", ""), x.get("value")))
+        elif steps and _measured_at_end(c):  # a record check left owed at its step is measured here (ASAG-341)
+            row.update(_end_check(c, root))
         elif steps:
             x = next(finals[s][0] for s in steps if finals[s][0].get("status") == "unchecked")
             row.update(status=NOT_PROVEN, where=steps[0], reason=f"no proof came: {x.get('reason', '')}",

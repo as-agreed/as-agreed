@@ -20,7 +20,11 @@ checked on the JSON files it names under the project; a value they do not hold r
 A step is denied when a term changed or a binding term is lost (decided by code), when the record is not confirmed,
 or when the check cannot run; what code cannot decide passes. Proof below the agreed grade of an owed criterion asks
 the person where the step takes effect (it cannot be undone), in every mode, unless the term's own setting says
-otherwise (ASAG-292). A file tool may not set `confirmed_by`, `confirmed_at`,
+otherwise (ASAG-292); a file write under the project root, links resolved, can be undone, so there it is written on
+the receipt (ASAG-341). A record's check on an owed criterion is measured before the call: a value outside the record
+is a loss, decided as any other; a count with a `max` already at it reads lost at the step that takes effect; a check
+on the file the call writes is measured after it, at the next bound call and at the end (ASAG-341). A file tool may
+not set `confirmed_by`, `confirmed_at`,
 `confirmed_sha256` or `binding_sha256`: the person writes them, by running `as-agreed confirm` in their own terminal
 (`capture.py`), by Allow in Claude Code's dialog (0.3.2: while the record is not confirmed, a bound call that keeps
 the terms, or the agent's `as-agreed show`, gets an "ask" with the show text, and the PostToolUse event of that
@@ -89,6 +93,22 @@ def _same(path: str, target: str) -> bool:
     try:
         return below_a == below_b and os.path.samefile(a, b)
     except OSError:
+        return False
+
+
+def _undoable(tool: str, path: str, root: str) -> bool:
+    """A file write that can be undone (ASAG-341; CORNERSTONE.md Mechanism line 3): a file tool whose path, links
+    resolved, lies under the project root, in a root that is not the home folder or the disk's top. A command, a tool
+    that leaves the session, a write outside the project or through a link that leaves it cannot be undone here."""
+    if tool not in WRITE_TOOLS or not path or not root:
+        return False
+    top = os.path.realpath(root)
+    if top in (os.path.realpath(os.path.expanduser("~")), os.path.realpath(os.sep)):
+        return False
+    real = os.path.realpath(path)
+    try:
+        return real != top and os.path.commonpath([top, real]) == top
+    except ValueError:
         return False
 
 
@@ -483,6 +503,7 @@ def _checked(event: Dict[str, Any], root: str, call: int, rows_out: Optional[Lis
     steps = conf.get("steps") or []
     owed, rec = secure.hop_view(rec, step, index, outputs=outputs, last=index == len(steps) - 1, binding=conf,
                                 arrived=_arrived(root, event.get("session_id"), found, rec))
+    owed = owed + _deferred(root, event.get("session_id"), found, owed)  # left after a write: measured here
     agreed = ab.register(str(rec.get("order") or ""),
                          [ab.Commitment.from_mapping(engine_view(c)) for c in rec["commitments"]],
                          adapter=ab.memory_adapter(), source=f"{where}record.json")
@@ -495,13 +516,19 @@ def _checked(event: Dict[str, Any], root: str, call: int, rows_out: Optional[Lis
     if not_found:
         from .receipt import not_found as unfound
         hop["receipt"] = unfound(hop["receipt"], NOT_FOUND)
-    short = _short(grades, rec, binding.get("kind"))
+    marks = hop.pop("marks", None) or {}
+    if marks:  # what a record check measured decides its lines, after the command's unfound values (ASAG-341)
+        from .receipt import measured
+        hop["receipt"] = measured(hop["receipt"], marks)
+    short = _short(grades, rec, binding.get("kind"), _undoable(tool, path, root))
     if info is not None:
         info.update(hop)
     verdicts = ab.check(outputs, agreed, delivered=binding.get("kind") == "takes_effect",
                         link=link, binding=binding)
     if not_found:  # a key the command's files do not hold was not found, not lost (ASAG-338)
         verdicts = _unfound(verdicts)
+    if marks:
+        verdicts = _marked(verdicts, marks)
     # a change or a loss decided by code holds; what code cannot decide is recorded, not held (context.md)
     h = ab.hold(verdicts, agreed, policy=Policy("commit", "hold", on_undecided="record"), link=link)
     rows = agreed.adapter.records(agreed.adapter.run_id) + [v.record() for v in verdicts] + [h.record()]
@@ -583,15 +610,20 @@ def _action(broke: List[Any], rec: Dict[str, Any], current: str, step_name: str,
 
 
 def _short(grades: Optional[Sequence[Any]], rec: Dict[str, Any],
-           kind: Any) -> Optional[Tuple[str, str, List[str]]]:
+           kind: Any, undoable: bool = False) -> Optional[Tuple[str, str, List[str]]]:
     """What proof below the agreed grade does, whether or not code found a break (CORNERSTONE.md Mechanism line 3):
     each short grade of an owed criterion takes its term's own setting, otherwise `ask` where the step takes effect
-    (it cannot be undone), in every mode, otherwise `record`; the strongest wins. Grading that failed (`grades` None)
-    asks on a step that takes effect. (action, the person's sentence, held) or None when nothing falls short."""
-    takes_effect = kind == "takes_effect"
+    (it cannot be undone), in every mode, otherwise `record`; the strongest wins. A file write under the project root
+    (`undoable`, `_undoable`) can be undone, so there it is `record` (ASAG-341). Grading that failed (`grades` None)
+    asks on a step that takes effect, and is recorded at such a write. (action, the person's sentence, held) or None
+    when nothing falls short."""
+    takes_effect = kind == "takes_effect" and not undoable
     if grades is None:
-        if not takes_effect:
+        if kind != "takes_effect":
             return None
+        if undoable:
+            return ("record", "as-agreed: the proof for this step could not be established; the write can be undone, "
+                              "so it is written on the receipt.", ["proof not established"])
         return ("ask", "as-agreed: the proof for this step could not be established, and its effect cannot be undone, "
                        "so you decide: allow lets it go ahead, deny stops it.", ["proof not established"])
     from .grade import SHORT
@@ -1096,9 +1128,141 @@ def _receipt(root: str, hop: Dict[str, Any]) -> Tuple[Any, Optional[Tuple[Any, .
         receipt = passed_on(receipt)
     try:
         grades = tuple(grade.check_grades(engine, receipt, root=root))
+        grades, hop["marks"] = _measured(grades, rec, hop, root)
         return with_grades(receipt, [g.to_dict() for g in grades]), grades
     except Exception:  # noqa: BLE001 (the receipt is written without the grades rather than not at all)
+        hop.pop("marks", None)
         return receipt, None
+
+
+MEASURED_KEPT, MEASURED_LOST, MEASURED_NOT = "kept", "lost", "unchecked"
+
+
+def _count_max(term: Dict[str, Any], crit: Any) -> Optional[Any]:
+    """The `max` of a term whose criterion counts (`line_count`, `count_matches`) on the criterion's field, or None."""
+    if not isinstance(crit.check, dict) or crit.check.get("kind") not in ("line_count", "count_matches"):
+        return None
+    spec = (term.get("limit") if isinstance(term.get("limit"), dict) else {}).get(crit.field or "")
+    n = spec.get("max") if isinstance(spec, dict) else None
+    return n if isinstance(n, (int, float)) and not isinstance(n, bool) else None
+
+
+def _count_before(check: Dict[str, Any], root: str) -> Optional[Any]:
+    """What a counting check measures before the call; a counted file that is not there yet counts 0 (ASAG-341, grill
+    C3); None when it cannot be measured."""
+    from .evidence import run_check
+    m = run_check(check, root=root)
+    if m.ran:
+        return m.value
+    path = str(check.get("path") or "")
+    if path and not os.path.isabs(path) and not os.path.lexists(os.path.join(root, path)):
+        return 0
+    return None
+
+
+def _measured(grades: Sequence[Any], rec: Dict[str, Any], hop: Dict[str, Any],
+              root: str) -> Tuple[Tuple[Any, ...], Dict[Tuple[str, str], Tuple[str, str]]]:
+    """The grades of owed criteria with a record check, read before the call as the call is decided (ASAG-341), and
+    what each makes of the term's lines, (id, field) -> (status, reason):
+    - a check on the file this file-tool call writes is not read before the call: its grade reads AFTER and its lines
+      unchecked; it is measured at the next bound call (`_deferred`) and at the end;
+    - a count with a `max`, owed at a step that takes effect: at the max before the call, it reads lost here (this
+      call adds one more); with room left it passes and stays owed, never kept: the end measures it (grill C4);
+    - any other check: `differs` reads lost, met reads kept, as code measured it.
+    A criterion's lines are its own field and, when the term has a limit on the criterion's field, that limit."""
+    from .commitment import Commitment
+    from .grade import AFTER, DIFFERS, MET, TOOL_RESULT, GradeLine
+    noted = set(rec.get(secure.NOTED) or [])
+    terms: Dict[str, Tuple[Dict[str, Any], Any]] = {}
+    for m in rec.get("commitments") or []:
+        if isinstance(m, dict):
+            try:
+                c = Commitment.from_mapping(engine_view(m))
+            except Exception:  # noqa: BLE001 (a term the engine cannot read is graded as before)
+                continue
+            terms[c.commitment_id] = (m, c)
+    path, tool = str(hop.get("path") or ""), str(hop.get("tool") or "")
+    result = hop.get("kind") == "takes_effect"
+    out: List[Any] = []
+    marks: Dict[Tuple[str, str], Tuple[str, str]] = {}
+    for g in grades:
+        term = terms.get(g.commitment_id)
+        head, _, tail = g.field.partition(".")
+        crit = term[1].criterion(tail) if term and head == "acceptance_criteria" else None
+        check = crit.check if crit is not None else None
+        if not isinstance(check, dict) or check.get("kind") == "command_exit" or g.commitment_id in noted:
+            out.append(g)
+            continue
+        limit = term[0].get("limit") if isinstance(term[0].get("limit"), dict) else {}
+        fields = [g.field] + ([f"limit.{crit.field}"] if crit.field and isinstance(limit.get(crit.field), dict) else [])
+        at = str(check.get("path") or "")
+        if tool in WRITE_TOOLS and path and at and _same(path, os.path.join(root, at)):
+            why = (f"{AFTER}: its check reads {at}, which this call writes; measured at the next bound call and at "
+                   f"the end")
+            out.append(GradeLine(g.commitment_id, g.field, g.agreed, None, AFTER, why))
+            marks.update({(g.commitment_id, f): (MEASURED_NOT, why) for f in fields})
+            continue
+        most = _count_max(term[0], crit)
+        if result and most is not None:
+            n = _count_before(check, root)
+            if n is None:
+                out.append(g)
+                continue
+            full = n >= most
+            why = (f"room for its own entry: {at} holds {n} before this call, at most {most} agreed"
+                   + ("; this call adds one more" if full else "; measured again at the end"))
+            out.append(GradeLine(g.commitment_id, g.field, g.agreed, TOOL_RESULT, DIFFERS if full else MET, why, n))
+            marks.update({(g.commitment_id, f): (MEASURED_LOST if full else MEASURED_NOT, why) for f in fields})
+            continue
+        if g.status == DIFFERS:
+            marks.update({(g.commitment_id, f): (MEASURED_LOST, f"measured by code before this call: {g.reason}")
+                          for f in fields})
+        elif g.status == MET:
+            marks.update({(g.commitment_id, f): (MEASURED_KEPT, f"measured by code before this call: {g.reason}")
+                          for f in fields})
+        out.append(g)
+    return tuple(out), marks
+
+
+def _marked(verdicts: List[Any], marks: Mapping[Tuple[str, str], Tuple[str, str]]) -> List[Any]:
+    """Each verdict on a line a record check decided (`_measured`) reads what code measured: lost is a loss, decided
+    as any other break (the term's setting, otherwise the mode); kept is kept; unchecked is neither (ASAG-341)."""
+    import dataclasses
+    from .drift import DROPPED, PRESERVED, UNDECLARED
+    out = []
+    for v in verdicts:
+        mark = marks.get((v.unit, v.field))
+        if mark is None:
+            out.append(v)
+        elif mark[0] == MEASURED_LOST:
+            out.append(dataclasses.replace(v, drift_class=DROPPED, trajectory=None, undecided=None, reason=mark[1],
+                                           missing_key=None))
+        elif mark[0] == MEASURED_KEPT:
+            out.append(dataclasses.replace(v, drift_class=PRESERVED, trajectory=None, undecided=None, reason=mark[1],
+                                           missing_key=None))
+        else:
+            out.append(dataclasses.replace(v, drift_class=None, trajectory=None, undecided=UNDECLARED, reason=mark[1]))
+    return out
+
+
+def _deferred(root: str, session: Any, found: Located, owed: Sequence[str]) -> List[str]:
+    """The terms whose check an earlier call of this task left to be measured after its write (`_measured`) and that
+    no later call measured: the next bound call measures them (ASAG-341)."""
+    from .band import _Run, _own_file
+    from .grade import AFTER
+    record = None if found.how == "project" else str(found.folder)
+    try:
+        with _Run(root, session, make=False, record=record) as run, \
+                os.fdopen(_own_file(run, "receipts.jsonl", os.O_RDONLY), encoding="utf-8") as f:
+            rows = [json.loads(x) for x in f if x.strip()]
+    except (OSError, ValueError):
+        return []
+    last: Dict[str, str] = {}
+    for r in rows:
+        for g in ((r.get("receipt") or {}).get("grades") or []) if isinstance(r, dict) else []:
+            if isinstance(g, dict) and g.get("commitment_id"):
+                last[str(g["commitment_id"])] = str(g.get("status"))
+    return [cid for cid, status in last.items() if status == AFTER and cid not in owed]
 
 
 def _unreadable(rec: Dict[str, Any], step: str, owed: List[str], e: BaseException) -> Any:

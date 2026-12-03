@@ -39,6 +39,11 @@ CASES = {  # evidence, the file under the root (None: no file), the grade the re
 }
 
 
+# ASAG-341: a result Write under the project root can be undone, so a short proof there is recorded, not asked. These
+# tests pin the ask at a step that cannot be undone, so the bound Write goes to a file outside the project root.
+OUTSIDE = os.path.join(os.path.realpath(tempfile.gettempdir()), "as-agreed-outside-the-project", "outbox",
+                       "handoff.json")
+
 class HookGrades(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
@@ -58,7 +63,7 @@ class HookGrades(unittest.TestCase):
 
     def hand(self, output):
         event = {"session_id": "s", "hook_event_name": "PreToolUse", "tool_name": "Write",
-                 "tool_input": {"file_path": "project/outbox/handoff.json", "content": json.dumps(output)}}
+                 "tool_input": {"file_path": OUTSIDE, "content": json.dumps(output)}}
         out = io.StringIO()
         with mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": self.dir}), contextlib.redirect_stdout(out), \
                 contextlib.redirect_stderr(io.StringIO()):
