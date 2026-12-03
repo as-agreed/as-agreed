@@ -4,7 +4,7 @@
 
 - The mode switches before the first record. In a folder with no record yet, `/as-agreed watch`, `ask` or `proactive` or a click on the band sets the mode. `/as-agreed` alone is the help: the version, the mode, how to switch, and where Board and the Statement are. The slash menu and the band's idle line show them too.
 - "Approved, not in the record" lists only what is really missing. Text that Claude Code puts around your words is no longer listed. An item that a term already carries reads "covered by" that term. An item you changed later reads "replaced by your later answer" or "replaced by your later prompt". You are asked once: a call that runs `as-agreed show` with other commands is stopped, with the reason.
-- A break shows at the step that made it. A wrong value in a result that a later step uses is shown when that result is written, not one step later. At a step that does not owe the term, it is written on the receipt only.
+- A break shows at the step that made it. A result that a later step uses is checked when it is written. A wrong value in it is shown there, not one step later. At a step that does not owe the term, it is written on the receipt only.
 
 To update from 0.3.5:
 
@@ -17,7 +17,7 @@ Known limits:
 - A step may not hand over the proof of a criterion. Then the criterion reads short.
 - The agent can write to your file of approved words too. So an item listed as your answer on the confirm does not prove you said it. The list only shows; it decides nothing.
 - "Covered by" and "replaced" are matched by code on numbers and the words next to them. A key word is its first five letters, so two words with the same start meet. You decide.
-- A result changed outside a file tool is shown after it took effect, never stopped.
+- A result changed outside a file tool is checked after the change took effect. So it is shown, not stopped.
 - On the confirm question, Claude Code may offer "Yes, and don't ask again" for a tool. As of 2026-12-03, we have not checked if that choice skips a later question for this tool. Until then, pick "Yes".
 
 ## 0.3.5, 2026-12-03
