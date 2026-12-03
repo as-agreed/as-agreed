@@ -73,7 +73,8 @@ class SecureAndConfirm(Base):
     def test_show_lists_proof_setting_and_due_step_for_each_term(self):
         code, text = capture.show(self.folder)
         self.assertEqual(code, 0)
-        for line in ("        Proven by:  code compares the value the step delivers with the agreed one\n"
+        for line in ("        Proven by:  code compares the value of due in drafts/*.json, a file the agent writes, with "
+                     "the agreed one\n"
                      "        Owed by:    the step draft\n"
                      "        If lost:    the mode decides (Watch by default: write it down and go on)",
                      "        Proven by:  code checks that report.md exists\n"

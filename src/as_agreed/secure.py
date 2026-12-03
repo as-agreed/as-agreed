@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .grades import JUDGMENT, OWN_WORDS, grade_in_text
 
-__all__ = ["complete", "missing_lines", "filled_lines", "JUDGE_AT_END", "DUE_KEY", "END", "step_name", "carried_keys", "field_keys", "hop_view", "STICKY", "proof_route", "plain_route", "due_step", "owed_at", "unsecured",
+__all__ = ["complete", "missing_lines", "filled_lines", "JUDGE_AT_END", "DUE_KEY", "END", "step_name", "carried_keys", "field_keys", "hop_view", "STICKY", "proof_route", "plain_route", "ROWS_ON_FILE", "ROW_CHECKS", "due_step", "owed_at", "unsecured",
            "setting_text", "term_lines", "summary_line", "refusal_text", "LABELS"]
 
 DUE_KEY, END = "due", "end"
@@ -76,16 +76,52 @@ def proof_route(c: Dict[str, Any]) -> Optional[str]:
     return None
 
 
-def plain_route(c: Dict[str, Any]) -> Optional[str]:
-    """The proof route as the person reads it (ASAG-251, section 0)."""
+ROW_CHECKS = ("row_count", "line_count", "count_matches")
+ROWS_ON_FILE = "a count of rows is proven on the file you deliver: add a row_count check on it"
+
+
+def _counts_rows(c: Dict[str, Any]) -> bool:
+    """The term has a limit whose `unit` is "rows" (ASAG-344)."""
+    limit = c.get("limit") if isinstance(c.get("limit"), dict) else {}
+    return any(isinstance(v, dict) and v.get("unit") == "rows" for v in limit.values())
+
+
+def _counted_on_file(c: Dict[str, Any]) -> bool:
+    return any(isinstance(a.get("check"), dict) and a["check"].get("kind") in ROW_CHECKS for a in _criteria(c))
+
+
+def _written_by(c: Dict[str, Any], binding: Any) -> List[str]:
+    """The paths the binding's steps that serve the term write, as the person reads them (`*/` dropped)."""
+    cid = str(c.get("commitment_id"))
+    out = []
+    for s in _steps(binding):
+        b = s.get("binding") if isinstance(s.get("binding"), dict) else {}
+        if cid in [str(x) for x in (b.get("serves") or []) if isinstance(b.get("serves"), list)] \
+                and isinstance(s.get("path"), str) and s["path"].strip():
+            p = s["path"].strip()
+            p = p[2:] if p.startswith("*/") else p
+            if p not in out:
+                out.append(p)
+    return out
+
+
+def plain_route(c: Dict[str, Any], binding: Any = None) -> Optional[str]:
+    """The proof route as the person reads it (ASAG-251, section 0). With the binding, a carried route names the
+    file the step that serves the term writes (ASAG-344)."""
     for a in _criteria(c):
         chk = a.get("check")
         if isinstance(chk, dict) and chk.get("kind"):
             if chk["kind"] == "path_exists" and chk.get("path"):
                 return f"code checks that {chk['path']} exists"
+            if chk["kind"] == "row_count" and chk.get("path"):
+                return f"code counts the rows of {chk['path']}"
             if chk["kind"] in ("line_count", "count_matches") and chk.get("path"):
                 return f"code counts the lines in {chk['path']}"
             return f"a check code runs ({chk['kind']})"
+    paths = _written_by(c, binding) if carried_keys(c) else []
+    if paths:
+        where = f"{paths[0]}, a file" if len(paths) == 1 else f"{', '.join(paths[:-1])} or {paths[-1]}, files"
+        return f"code compares the value of {', '.join(carried_keys(c))} in {where} the agent writes, with the agreed one"
     if carried_keys(c) or any(a.get("verification") == "machine_checkable" and a.get("field")
                                                        for a in _criteria(c)):
         return "code compares the value the step delivers with the agreed one"
@@ -262,6 +298,8 @@ def unsecured(record: Dict[str, Any], binding: Any) -> List[Tuple[str, str]]:
             continue
         if proof_route(c) is None:
             out.append((cid, "no proof route"))
+        elif _counts_rows(c) and not _counted_on_file(c):  # a carried key restates a count; the file proves it
+            out.append((cid, ROWS_ON_FILE))
         step, why = due_step(c, binding)
         if step is None:
             out.append((cid, why or "no due step"))
@@ -298,7 +336,7 @@ def owed_text(c: Dict[str, Any], binding: Any) -> str:
 def term_lines(c: Dict[str, Any], binding: Any, esc: Any = str) -> List[str]:
     """The three lines `show` prints under a term (ASAG-251, section 1.2): proof route, due step, setting. `esc` is
     applied to the record's text only, never to the layout."""
-    parts = (plain_route(c) or "NONE: no proof route", owed_text(c, binding), setting_text(c))
+    parts = (plain_route(c, binding) or "NONE: no proof route", owed_text(c, binding), setting_text(c))
     return [f"        {label:<11} {esc(text)}" for label, text in zip(LABELS, parts)]
 
 
@@ -326,6 +364,9 @@ def refusal_text(record: Dict[str, Any], binding: Any, esc: Any = str) -> str:
             if what.startswith(UNREADABLE):
                 out += [f"        Missing: a form code can read ({esc(what)}).",
                         "        " + ONE_BOUND]
+            elif what == ROWS_ON_FILE:
+                out += [f"        Missing: {ROWS_ON_FILE}.",
+                        '        For example: "check": {"kind": "row_count", "path": "results/feeds.csv"}, due at the end.']
             elif what == "no proof route":
                 out += ["        Missing: how it is proven.",
                         "        Add one: a check code can run (for example, \"every row has a date\"),",
@@ -418,6 +459,10 @@ def missing_lines(c: Dict[str, Any], record: Dict[str, Any], binding: Any, esc: 
                 '          "acceptance_criteria": [{"text": "you judge at the end", "grade": "a person\'s judgment"}]',
                 (f"          Left as it is, {esc(what)}." if what == TYPED_REFUSED
                  else f"          Left as it is, the confirm fills in: {esc(what)}.")]
+    elif _counts_rows(c) and not _counted_on_file(c):
+        out += [f"        MISSING: {ROWS_ON_FILE}. Add to this term:",
+                '          "acceptance_criteria": [{"text": "<file> has at least <n> rows", "verification": '
+                '"machine_checkable", "field": "<field>", "check": {"kind": "row_count", "path": "<file>"}}]']
     step, _ = due_step(c, binding)
     if step is None:
         names = [step_name(s, i) for i, s in enumerate(_steps(binding))]

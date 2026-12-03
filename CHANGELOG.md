@@ -9,6 +9,8 @@
 - The skill drafts these routes: the step that runs the script owes the term, "X before the effect" checks that X exists, "only if X passes" checks X's verdict, and "used as it stands" checks the template's hash.
 - One local file on your computer shows what you agreed, each step and what arrived. Claude Code opens it.
 - Before your first task, this file shows the demo, named as the demo.
+- A count is proven by counting the file you receive. The new check `row_count` counts the rows of a CSV or TSV (header excluded), the body rows of every markdown table, the lines of JSON Lines, the items of a JSON list, and the feeds of an OPML, without an XML parser. A file in another format is not measured, and its term reads unchecked, never kept.
+- The confirm asks for that file. A limit counted in rows (`"unit": "rows"`) whose only proof is a value the agent writes into its own summary is refused, with "a count of rows is proven on the file you deliver: add a row_count check on it". `show` names the file a carried value is read from, and a count checked at the end names the file, its format and the count on the Statement. The skill drafts `row_count` on the delivered file and no longer asks for JSON Lines.
 
 ## 0.3.6, 2026-12-03
 
