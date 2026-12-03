@@ -32,11 +32,12 @@ const BAND = {
 type Ran = { argv: string[]; cwd?: string }
 const CYCLE = ['proactive', 'ask', 'watch']
 const BINDING = { [`${ROOT}/.as-agreed/binding.json`]: '{"steps": []}' }
-type Setup = { root?: string; os?: string; page?: string; built?: number }
+type Setup = { root?: string; os?: string; page?: string; built?: number; stage?: string }
 
 // Nothing sits beneath the plugin: these hooks stand for the engine, the project's files and the library's command.
 function engine(on: On, files: Record<string, string>, setup: Setup = {}) {
   const ran: Ran[] = []
+  const staged: Ran[] = [] // the idle line's `mode --stage` reads, apart from the commands a test presses
   const toasts: string[] = []
   on('session.root', () => ({ value: setup.root ?? ROOT }))
   on('session.id', () => ({ value: SESSION }))
@@ -52,6 +53,11 @@ function engine(on: On, files: Record<string, string>, setup: Setup = {}) {
     return { value: undefined }
   })
   on('process.run', (_, e) => {
+    if (e.argv[3] === 'mode' && e.argv[4] === '--stage') {
+      staged.push({ argv: [...e.argv], cwd: e.init?.cwd })
+      const stdout = `${setup.stage ?? 'none'}\n`
+      return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
     ran.push({ argv: [...e.argv], cwd: e.init?.cwd })
     if (e.argv[3] === 'mode') {
       const file = `${setup.root ?? ROOT}/.as-agreed/mode.json`
@@ -66,7 +72,7 @@ function engine(on: On, files: Record<string, string>, setup: Setup = {}) {
     const stdout = e.argv[0] === 'uname' ? 'Darwin\n' : built && exitCode === 0 ? JSON.stringify({ ...HELD, board: setup.page ?? PAGE }) : ''
     return { value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
-  return { ran, toasts }
+  return { ran, toasts, staged }
 }
 
 async function pressBoard($: Engine, root = ROOT) {
@@ -290,6 +296,41 @@ test('the command is in the slash menu with its words and a help line', async ($
       argumentHint: '[watch|ask|proactive]',
     },
   ])
+})
+
+// ASAG-326 item 6: the idle line says what is true once the person has spoken: the library reads the approved ledger
+// (outside the project) and answers none, received or drafted.
+const RECEIVED = '· task received · the agent writes down the terms before the work'
+const DRAFTED = '· terms drafted · waiting for your Allow'
+
+test('the idle line after the task was given reads task received', async ($, on) => {
+  const { staged } = engine(on, {}, { stage: 'received' })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...BAND, surface })
+    expect((await ui.find({ type: 'Text', text: RECEIVED }))?.text).toBe(RECEIVED)
+    expect(await ui.find({ type: 'Text', text: IDLE[1] })).toBeUndefined()
+    expect((await ui.find({ type: 'Button', key: 'mode' }))?.text).toBe('Watch')
+    await ui.unmount()
+  }
+  expect(staged[0]).toEqual({ argv: ['python3', '-m', 'as_agreed', 'mode', '--stage', '--project', ROOT], cwd: `${PLUGIN}/src` })
+})
+
+test('a drafted record not yet allowed reads terms drafted, binding or not', async ($, on) => {
+  engine(on, { ...BINDING }, { stage: 'drafted' })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: DRAFTED }))?.text).toBe(DRAFTED)
+  expect(await ui.find({ type: 'Button', key: 'board' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('with nothing said yet the idle line is as before', async ($, on) => {
+  engine(on, {}, { stage: 'none' })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: IDLE[1] }))?.text).toBe(IDLE[1])
+  await ui.unmount()
 })
 
 test('a record in the folder draws the 0.3.2 band, not the idle line', async ($, on) => {

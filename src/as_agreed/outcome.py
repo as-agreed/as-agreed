@@ -78,6 +78,11 @@ def _end_check(c: Dict[str, Any], root: Optional[str]) -> Dict[str, Any]:
                     "reason": f"its check did not run: {m.reason}"}
         want = a.get("equals", True)
         found = json.dumps(m.value, default=str)
+        bound = _bound(c, a) if "equals" not in a else None
+        if bound is not None:  # a count against the term's min or max for the criterion's field (ASAG-326)
+            ok = _within(m.value, bound)
+            return {"status": KEPT if ok else LOST, "where": AT_END, "agreed": agreed, "arrived": found,
+                    "reason": f"checked at the end by code: {m.reason}"}
         if same(m.value, want):
             return {"status": KEPT, "where": AT_END, "agreed": agreed, "arrived": found,
                     "reason": f"checked at the end by code: {m.reason}"}
@@ -92,6 +97,25 @@ def _end_check(c: Dict[str, Any], root: Optional[str]) -> Dict[str, Any]:
     else:
         why = "no proof came: it has no proof route"
     return {"status": NOT_PROVEN, "where": None, "agreed": "", "arrived": "", "reason": why}
+
+
+def _bound(c: Dict[str, Any], a: Dict[str, Any]) -> Optional[Tuple[str, Any]]:
+    """The term's one bound for the criterion's `field`, as ("min" | "max", n): "at least 50 rows" is
+    `"limit": {"rows": {"min": 50}}` with a line_count or count_matches check whose field is `rows`."""
+    limit = c.get("limit") if isinstance(c.get("limit"), dict) else {}
+    spec = limit.get(a.get("field")) if a.get("field") else None
+    if not isinstance(spec, dict):
+        return None
+    for key in ("min", "max"):
+        if key in spec and not isinstance(spec[key], bool) and isinstance(spec[key], (int, float)):
+            return key, spec[key]
+    return None
+
+
+def _within(value: Any, bound: Tuple[str, Any]) -> bool:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return value >= bound[1] if bound[0] == "min" else value <= bound[1]
 
 
 def _carries(x: Dict[str, Any]) -> bool:

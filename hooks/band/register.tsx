@@ -42,6 +42,25 @@ async function version($: EngineInterface): Promise<string> {
   }
 }
 
+// Where the person is before the confirm (ASAG-326): the library reads the approved ledger, which lives outside the
+// project, and the record: none, received, drafted or recorded. Asked only while the task has no band file yet.
+async function stageOf($: EngineInterface): Promise<string> {
+  const plugin = (await $.process.hookEnv()).CLAUDE_PLUGIN_ROOT
+  if (plugin === undefined || plugin === '') return ''
+  const ran = await $.process.run(['python3', '-m', 'as_agreed', 'mode', '--stage', '--project', await $.session.root()], {
+    cwd: `${plugin}/src`,
+    timeoutMs: 30000,
+  })
+  return ran.exitCode === 0 ? ran.stdout.trim() : ''
+}
+
+// What the idle line says after "As-Agreed · <mode>", by stage.
+const IDLE_LINE: Record<string, string> = {
+  received: '· task received · the agent writes down the terms before the work',
+  drafted: '· terms drafted · waiting for your Allow',
+}
+const NOTHING_SAID = '· no record in this folder yet · say your task with its limit or date'
+
 // The record's mode (.as-agreed/mode.json); none, or one that cannot be read, is Watch, as the hook reads it (D-402).
 async function readMode($: EngineInterface): Promise<Mode> {
   const text = await $.fs.read(`${await $.session.root()}/.as-agreed/mode.json`).catch(() => '')
@@ -71,7 +90,8 @@ async function refresh($: EngineInterface) {
       () => false,
     )
     next = { labels: [], terms: 0, kept: 0, held: 0, changed_not_held: 0, unchecked: 0, why: '', redone: 0 }
-    if (!bound) next = { ...next, idle: true, version: await version($).catch(() => '') }
+    const stage = await stageOf($).catch(() => '')
+    if (!bound || stage === 'drafted') next = { ...next, idle: true, stage, version: await version($).catch(() => '') }
   }
   if (next !== null) {
     const mode = await readMode($)
@@ -189,7 +209,7 @@ export const register: Register = on => {
         <Text bold>{b.version ? `As-Agreed ${b.version} ·` : 'As-Agreed ·'}</Text>
         <Button key="mode" plain label={MODE_WORD[(b.mode as Mode) ?? 'watch'] ?? 'Watch'} onPress={cycle} />
         <Text dimColor wrap="truncate-end">
-          · no record in this folder yet · say your task with its limit or date
+          {IDLE_LINE[b.stage ?? ''] ?? NOTHING_SAID}
         </Text>
       </Box>
     ) : (

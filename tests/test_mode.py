@@ -44,8 +44,10 @@ class Example(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.base)
 
-    def cli(self, *args, code=0):
+    def cli(self, *args, code=0, home=None):
         env = dict(os.environ, PYTHONPATH=str(ROOT / "src"))
+        if home is not None:
+            env["HOME"] = home
         env.pop("AS_AGREED_RECORD", None)
         p = subprocess.run([sys.executable, "-m", "as_agreed", *args], capture_output=True, text=True, env=env,
                            cwd=self.base)
@@ -322,6 +324,52 @@ class BeforeARecord(Example):
         os.symlink(target, os.path.join(self.empty, ".as-agreed"))
         self.cli("mode", "ask", "--project", self.empty, code=2)
         self.assertEqual(os.listdir(target), [])
+
+
+class TheIdleLineAfterThePersonSpoke(Example):
+    """ASAG-326 item 6: `as-agreed mode --stage` tells the band what is true before the confirm: nothing said yet,
+    the task received (the approved ledger holds a prompt for this folder), the terms drafted (a record not yet
+    confirmed), or recorded (a confirmed record and its binding)."""
+
+    def setUp(self):
+        super().setUp()
+        self.home = os.path.join(self.base, "home")
+        os.mkdir(self.home)
+        self.empty = os.path.join(self.base, "empty")
+        os.mkdir(self.empty)
+
+    def stage(self, project):
+        return self.cli("mode", "--stage", "--project", project, home=self.home).strip()
+
+    def said(self, project, text="List at least 50 accounts"):
+        from as_agreed import approved
+        with mock.patch.dict(os.environ, {"HOME": self.home}):
+            self.assertTrue(approved.keep_prompt({"prompt": text}, project))
+
+    def test_nothing_said_yet(self):
+        self.assertEqual(self.stage(self.empty), "none")
+
+    def test_a_prompt_kept_for_this_folder_is_the_task_received(self):
+        self.said(self.empty)
+        self.assertEqual(self.stage(self.empty), "received")
+        self.assertEqual(self.stage(self.dir), "recorded")  # another folder, confirmed: not idle
+
+    def test_a_record_not_yet_confirmed_is_terms_drafted(self):
+        self.said(self.empty)
+        os.mkdir(os.path.join(self.empty, ".as-agreed"))
+        rec = json.loads(Path(self.folder, "record.json").read_text())
+        for k in ("confirmed_by", "confirmed_at", "confirmed_sha256", "binding_sha256"):
+            rec.pop(k, None)
+        Path(self.empty, ".as-agreed", "record.json").write_text(json.dumps(rec))
+        self.assertEqual(self.stage(self.empty), "drafted")
+        shutil.copy(os.path.join(self.folder, "binding.json"), os.path.join(self.empty, ".as-agreed"))
+        self.assertEqual(self.stage(self.empty), "drafted")  # a drafted binding too: still waiting for the Allow
+
+    def test_a_confirmed_record_is_recorded(self):
+        self.assertEqual(self.stage(self.dir), "recorded")
+
+    def test_reading_the_stage_is_not_an_agent_switch(self):
+        self.assertFalse(mode.agent_switches({"command": "as-agreed mode --stage --project ."}))
 
 
 class FoundWherePeopleLook(unittest.TestCase):

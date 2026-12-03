@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from typing import List, Optional
 
@@ -112,6 +113,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                                      "choices; proactive, ask or watch (the default) sets it (see as_agreed/mode.py)")
     md.add_argument("word", nargs="?", default=None, help="proactive, ask or watch")
     md.add_argument("--next", action="store_true", help="the band's click: the next mode, proactive, ask, watch")
+    md.add_argument("--stage", action="store_true", help="for the band's idle line: none, received, drafted or "
+                                                         "recorded (as_agreed/mode.py `stage`)")
     md.add_argument("--project", default=None, help="the folder to find the record from; default: here")
     cf = sub.add_parser("conformance", help="run the suite of SPEC §10 against an adapter registered by name (default: plain)")
     cf.add_argument("adapter", nargs="?", default="plain", help="plain, or langgraph where langgraph is installed; the Temporal adapter ships too, and its suite runs from tests/test_adapter_temporal.py on a Temporal test server")
@@ -192,7 +195,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(text if code == 0 else f"{NAME} {text}", file=sys.stdout if code == 0 else sys.stderr)
         return code
     if a.cmd == "mode":
-        from .mode import cli as mode_cli
+        from .mode import cli as mode_cli, stage
+        if a.stage:
+            print(stage(a.project or os.getcwd()))
+            return 0
         code, text = mode_cli(a.word, a.next, a.project)
         print(text if code == 0 else f"{NAME}: {text}", file=sys.stdout if code == 0 else sys.stderr)
         return code

@@ -15,6 +15,8 @@ export type Band = {
   idle?: boolean
   // ASAG-326: the plugin's version on the idle line, from .claude-plugin/plugin.json
   version?: string
+  // ASAG-326: none, received, drafted or recorded (`as-agreed mode --stage`), for the idle line's words
+  stage?: string
   // ASAG-310: terms a brief passed on as agreed, apart from kept; `no result yet N` while their results have not arrived
   passed_on?: number
   no_result?: number

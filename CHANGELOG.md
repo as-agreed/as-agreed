@@ -9,9 +9,14 @@
 - `/as-agreed` alone is the help: the version, the current mode, one line for each mode, how to switch, and where Board and the Statement are. README and the first-run page have the same lines under "Commands".
 - The slash menu shows `/as-agreed [watch|ask|proactive]` with a help line. The band's idle line shows the version: "As-Agreed 0.3.x · Watch · no record in this folder yet".
 - The band's messages no longer read "as-agreed: as-agreed:". Claude Code already puts the plugin's name in front.
+- The idle line says what is true once you have spoken. After you give the task, it reads "task received · the agent writes down the terms before the work". Once the record is drafted, it reads "terms drafted · waiting for your Allow", until you confirm it. Before you say anything, it reads as before. The band asks the library, which reads your approved prompts outside the project, and the record.
+- "At least 50 rows" is checked. A `line_count` or `count_matches` check whose field has a `min` or `max` in the term's limit is compared with that bound at the end. Before, it was compared with true, so 50 rows against "at least 50" read lost. A criterion with its own `equals` is compared as before.
+- The skill shows how to write a count term on a result file: a minimum on the number of rows, and a minimum on the rows that meet a condition. A test reads the example from the skill and runs it against the code.
 
 Known limits:
 
+- While a task has no band file yet, the band starts `python3` once at each refresh to read the stage: at the start, after each tool call and after a command.
+- A count check counts lines. A result file for a count term is written as JSON Lines, one row per line. A pretty-printed JSON file is counted by its lines, not its rows.
 - In a folder with no record, the agent's shell call is refused when it runs the switch or names `.as-agreed/mode.json`. A call made after `cd .as-agreed` that names `mode.json` alone is not seen there. With a record, it is, as before.
 - That Claude Code puts the plugin's name before the band's toasts and command text was read from the doubled line seen in 0.3.5, not from its documentation.
 - A result changed outside a file tool is checked after it took effect, so it is shown, never stopped. Only files a `Write` step names are found, only inside the project folder (a file outside it, or reached through a link out of it, is not read), and at most 200 of them per call. A step's path pattern is read from the project folder down, so `*/work/a.json` finds `work/a.json` in the project, not deeper.

@@ -153,6 +153,39 @@ def cli(word: Optional[str], cycle: bool, project: Optional[str]) -> Tuple[int, 
     return 0, "\n".join(out)
 
 
+STAGES = ("none", "received", "drafted", "recorded")
+
+
+def _confirmed(folder: str) -> Optional[bool]:
+    """Whether `folder/record.json` names who confirmed it; None when there is no record there it can read."""
+    try:
+        with open(os.path.join(folder, "record.json"), encoding="utf-8") as f:
+            rec = json.load(f)
+    except (OSError, ValueError):
+        return None
+    by = rec.get("confirmed_by") if isinstance(rec, dict) else None
+    return isinstance(by, str) and bool(by.strip())
+
+
+def stage(project: str) -> str:
+    """What the band's idle line says (ASAG-326): `recorded` once a confirmed record is found from `project`;
+    `drafted` while a record there waits for the person's Allow; `received` when the person's approved ledger (outside
+    the project, `approved.py`) holds a prompt for this folder; `none` before anything was said."""
+    from . import approved
+    from .locate import FOLDER, locate
+    start = os.path.abspath(project)
+    try:
+        found = locate(start)
+    except Exception:  # noqa: BLE001 (the band only shows; a lookup that fails reads as nothing said)
+        found = None
+    folders = [str(found.folder)] if found is not None and found.folder and not found.error else []
+    for folder in folders + [os.path.join(start, FOLDER)]:
+        done = _confirmed(folder)
+        if done is not None:
+            return "recorded" if done and os.path.isfile(os.path.join(folder, "binding.json")) else "drafted"
+    return "received" if approved.load(start) else "none"
+
+
 def labels(mode: str, redone: int) -> Dict[str, Any]:
     """The band's mode labels: the mode in text, and `redone N` when Proactive sent the agent back at least once."""
     out = [LABELS.get(mode, LABELS[DEFAULT])]

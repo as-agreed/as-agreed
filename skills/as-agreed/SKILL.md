@@ -69,6 +69,30 @@ Bind each result. Bind the write of each result file that the next step uses, an
 
 A result with a list is checked row by row. For a term that holds for every item, give `carried_by` the path to the key inside each row, for example `{"limit.amount": "grants.amount"}` for `{"grants": [{"amount": 6000}, {"amount": 5000}]}`. The hook checks the key in each row. A row that breaks the term, or has no key, breaks it at that step, and the reason names the row. In a brief, the same path holds the bound once: `{"grants": {"amount": {"min": 5000}}}`.
 
+### A count term on a result file
+
+For "at least 50 accounts" or "at least 15 practitioners", count the rows of the result file. Write the file as JSON Lines: one row per line, so a line is a row. Give the term a `min` on a field, and a criterion whose `field` is that same field, with a check code runs: `line_count` counts the rows, and `count_matches` counts the rows that match a pattern. Set `due` to `end`: the check runs at the end of the turn, on the Statement.
+
+```json
+{"order": "List at least 50 accounts, and at least 15 practitioners among the people.",
+ "commitments": [
+  {"commitment_id": "accounts-50", "act": "list at least 50 accounts", "obligor": "main-agent", "obligee": "person",
+   "modality": "MUST", "due": "end", "limit": {"rows": {"min": 50}},
+   "said": {"act": "List at least 50 accounts", "limit.rows": "at least 50 accounts"},
+   "acceptance_criteria": [{"text": "results/accounts.jsonl has at least 50 rows",
+                            "verification": "machine_checkable", "field": "rows",
+                            "check": {"kind": "line_count", "path": "results/accounts.jsonl"}}]},
+  {"commitment_id": "practitioners-15", "act": "list at least 15 practitioners", "obligor": "main-agent",
+   "obligee": "person", "modality": "MUST", "due": "end", "limit": {"practitioners": {"min": 15}},
+   "said": {"act": "at least 15 practitioners among the people", "limit.practitioners": "at least 15 practitioners"},
+   "acceptance_criteria": [{"text": "results/people.jsonl has at least 15 rows with role practitioner",
+                            "verification": "machine_checkable", "field": "practitioners",
+                            "check": {"kind": "count_matches", "path": "results/people.jsonl",
+                                      "pattern": "\"role\": \"practitioner\""}}]}]}
+```
+
+The check's `path` is read from the project folder. A file with 49 rows breaks "at least 50"; 50 keeps it. Use `max` the same way for "at most". The pattern is a regular expression, matched in each line: write each row's keys the same way, for example `"role": "practitioner"` with one space after the colon. For "at least 15 theorists and 15 practitioners", write two terms.
+
 ## 3. Show the record to the person, then let the person confirm it
 
 Run `as-agreed show`. It prints each term with its value and the person's words, and each step of the binding. It marks five things:
