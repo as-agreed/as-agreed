@@ -219,5 +219,45 @@ class C_ConfirmWritesWhatItShowed(Base):
         self.assertEqual(self.term(rec, "min-rows")["acceptance_criteria"][0]["text"], "you judge at the end")
 
 
+
+class D_ConfirmedMeansCheckable(Base):
+    """Live sessions on the first head (ASAG-317): both reached the confirm, then the hook could not read the
+    confirmed record (a window written as one limit with `from` and `until`) and every checked call stopped."""
+
+    def windowed(self):
+        rec, _ = secure.complete(drafted(), binding())
+        self.term(rec, "weight")["limit"] = {"weight": {"min": 1, "max": 30}}
+        return rec
+
+    def test_a_term_the_engine_cannot_read_is_not_secured(self):
+        found = secure.unsecured(self.windowed(), binding())
+        self.assertEqual([cid for cid, _ in found], ["weight"])
+        self.assertIn("code cannot read it", found[0][1])
+
+    def test_show_names_the_readable_form(self):
+        text = "\n".join(capture.show_lines(self.windowed(), binding=binding()))
+        self.assertIn("MISSING: a form code can read", text)
+        self.assertIn('One bound per limit: write a window as two terms, one with "from" and one with "until"',
+                      text)
+
+    def test_the_confirm_refuses_it_and_writes_nothing(self):
+        self.put(self.windowed())
+        before = Path(self.folder, "record.json").read_bytes()
+        with self.assertRaises(ValueError) as e:
+            capture.write_confirm(self.folder, "someone")
+        self.assertIn("(weight)", str(e.exception))
+        self.assertIn("Missing: a form code can read", str(e.exception))
+        self.assertEqual(Path(self.folder, "record.json").read_bytes(), before)
+
+    def test_two_terms_one_bound_each_are_secured(self):
+        rec = self.windowed()
+        w = self.term(rec, "weight")
+        w["limit"] = {"weight": {"max": 30}}
+        rec["commitments"].append(dict(w, commitment_id="weight-floor", limit={"weight": {"min": 1}}))
+        b = binding()
+        b["steps"][1]["binding"]["serves"].append("weight-floor")
+        self.assertEqual(secure.unsecured(rec, b), [])
+
+
 if __name__ == "__main__":
     unittest.main()

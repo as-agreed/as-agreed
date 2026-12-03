@@ -219,13 +219,32 @@ def owed_at(record: Dict[str, Any], step: Dict[str, Any], index: int, *, outputs
     return hop_view(record, step, index, outputs=outputs, last=last, arrived=arrived, binding=binding)[0]
 
 
+UNREADABLE = "code cannot read it"
+
+
+def unreadable(c: Dict[str, Any]) -> Optional[str]:
+    """Why the engine cannot read the term, or None (ASAG-317: a record confirmed is a record the hook can check)."""
+    from .commitment import Commitment
+    try:
+        Commitment.from_mapping({k: v for k, v in c.items() if k not in ("said", DUE_KEY)})
+    except (ValueError, TypeError, KeyError) as e:
+        return " ".join(str(e).split())
+    return None
+
+
 def unsecured(record: Dict[str, Any], binding: Any) -> List[Tuple[str, str]]:
-    """(id, what is missing) for each MUST or MUST_NOT term with no proof route or no due step; in record order."""
+    """(id, what is missing) for each term the engine cannot read, and each MUST or MUST_NOT term with no proof
+    route or no due step; in record order."""
     out = []
     for c in record.get("commitments") or []:
-        if not isinstance(c, dict) or str(c.get("modality") or "").upper() not in BINDING_MODALITIES:
+        if not isinstance(c, dict):
             continue
         cid = str(c.get("commitment_id") or "?")
+        why = unreadable(c)
+        if why:
+            out.append((cid, f"{UNREADABLE}: {why}"))
+        if str(c.get("modality") or "").upper() not in BINDING_MODALITIES:
+            continue
         if proof_route(c) is None:
             out.append((cid, "no proof route"))
         step, why = due_step(c, binding)
@@ -289,7 +308,10 @@ def refusal_text(record: Dict[str, Any], binding: Any, esc: Any = str) -> str:
             continue
         out.append(f" {i}. {esc(_modality(c))}  {esc(c.get('act') or cid)} ({esc(cid)})")
         for what in missing[cid]:
-            if what == "no proof route":
+            if what.startswith(UNREADABLE):
+                out += [f"        Missing: a form code can read ({esc(what)}).",
+                        "        " + ONE_BOUND]
+            elif what == "no proof route":
                 out += ["        Missing: how it is proven.",
                         "        Add one: a check code can run (for example, \"every row has a date\"),",
                         "        or who judges it (\"I decide at the end\", or \"the agent's own words\")."]
@@ -303,6 +325,7 @@ def refusal_text(record: Dict[str, Any], binding: Any, esc: Any = str) -> str:
 
 
 JUDGE_AT_END = "you judge at the end"
+ONE_BOUND = 'One bound per limit: write a window as two terms, one with "from" and one with "until".'
 
 
 def _derived(c: Dict[str, Any], carried: set) -> Tuple[Optional[Dict[str, Any]], str]:
@@ -355,9 +378,14 @@ def filled_lines(filled: List[Tuple[str, str]], esc: Any = str) -> List[str]:
 def missing_lines(c: Dict[str, Any], record: Dict[str, Any], binding: Any, esc: Any = str) -> List[str]:
     """What `show` prints under an unsecured term: the one thing missing, the exact field to add, and what the
     confirm fills in when the agent adds nothing (ASAG-317)."""
-    if not isinstance(c, dict) or str(c.get("modality") or "").upper() not in BINDING_MODALITIES:
+    if not isinstance(c, dict):
         return []
     out = []
+    why = unreadable(c)
+    if why:
+        out += [f"        MISSING: a form code can read ({esc(why)}).", "          " + ONE_BOUND]
+    if str(c.get("modality") or "").upper() not in BINDING_MODALITIES:
+        return out
     if proof_route(c) is None:
         _, what = _derived(c, {k for x in record.get("commitments") or [] if isinstance(x, dict)
                                for k in carried_keys(x)})

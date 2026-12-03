@@ -13,6 +13,7 @@
 - A question card you dismiss with typed words keeps those words as your answer. The confirm lists them like any other answer.
 - A drafted record reaches the confirm. A must term with no proof route no longer stops it. When the term's limit is on a key the result already carries for another term, code compares that key. Otherwise the term becomes yours to judge at the end. The confirm lists each term it filled in, above your name, and writes exactly what it showed you. A must term that no step owes is still refused.
 - `as-agreed show` marks each must term that is not secured with MISSING, names the one thing missing, and gives the exact field to add. The skill and the prompt line tell the agent to complete each one, and only then ask for the confirm.
+- A record the hook cannot read is no longer confirmed. A term written in a form code cannot read, for example a limit with two bounds, is named at the confirm with the reason, and `show` gives the readable form: one bound per limit, so a window is two terms. Before, the confirm passed and then every checked call stopped.
 
 Known limits:
 
