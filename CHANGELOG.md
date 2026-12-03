@@ -1,31 +1,18 @@
 # Changes
 
-## Next patch, not released
+## 0.3.5, 2026-12-03
 
-- "Kept as agreed" counts only results. A brief to a subagent that restates the agreed values is counted apart, as "passed on". Until the results arrive, the band reads, for example, "passed on 6 · Kept as agreed 0 of 6 · held 0 · unchecked 0 · no result yet 6". A brief that changes a value is still a break.
-- Bind each result. The skill and the prompt line tell the agent to bind the write of each result file that the next step uses, and the final deliverable. Each result is checked against the record when it is written.
-- A list is checked row by row. When a carried key's path meets a list of rows, the key is read in each row. A row that breaks the term, or has no key, breaks it at that step, and the reason names the row: "row 2 of 3". A list of numbers or dates against a bound is checked value by value too. A result with no rows is not kept. A list of values against `in` or `not_in` was already checked member by member, and lists against lists item by item (0.3.3).
-- A result written as a JSON list of rows is read row by row, the same way, and is no longer refused. In Watch, a result the hook cannot read (no JSON, a single value, a list of plain values) no longer stops the step. Its terms go on the receipt as unchecked, and the agent is told how to write it. Ask me and Proactive still refuse it.
-- What you approved is kept, on this machine only. The plugin keeps each prompt you give, and each question the agent asked you with the answer you clicked or typed, in your own folder `~/.as-agreed/approved/`, one file per project, named by a hash of the project's path. The project folder gets no new file, so a copy of the project (an image, a zip, a synced folder) does not carry your words. Only you can read the folder and the file. Answers are no longer kept once you confirm. Your confirm empties the project's file, since it showed you what the file held. A new prompt after it is kept, for the next confirm. Nothing is sent anywhere.
-- The confirm shows what did not make it into the record. `as-agreed show` and the confirm question list, at the top, each item you approved with a number, a date, a limit or a must word, in English or Russian, that no term's words quote: "approved, not in the record". The items a term quotes are listed with that term. Code only shows them: you decide, and nothing is stopped by this. Each list shows at most 20 items and counts the rest. Only the newest 256 KB of the project's file are read, so a long history does not slow the confirm question.
-- The skill and the prompt line ask the agent for one term for each approved item that must hold, with your words in `said`, and to tell you "not checkable by code, you judge at the end" for an item that cannot be a value.
-- A term that quotes your clicked or typed answer is no longer marked "these words are not in the order". Words found in a prompt or an answer you gave count as yours. Words found in neither keep the mark.
-- A question card you dismiss with typed words keeps those words as your answer. The confirm lists them like any other answer.
-- A drafted record reaches the confirm. A must term with no proof route no longer always stops it. When the term's limit is on a key the result already carries for another term, code compares that key. A term with no value code can compare (no limit, no deadline) becomes yours to judge at the end. A term with a limit or a deadline and no proof route is still refused, so a number you gave is never turned into your own judgment. The confirm lists each term it filled in, above your name, and writes exactly what it showed you. A must term that no step owes is still refused.
-- `as-agreed show` marks each must term that is not secured with MISSING, names the one thing missing, and gives the exact field to add. The skill and the prompt line tell the agent to complete each one, and only then ask for the confirm.
-- A record the hook cannot read is no longer confirmed. A term written in a form code cannot read, for example a limit with two bounds, is named at the confirm with the reason, and `show` gives the readable form: one bound per limit, so a window is two terms. Before, the confirm passed and then every checked call stopped.
-- No dead end after Allow. When the record or the binding changes after you confirmed it, the next call asks you again in Claude Code, with what changed at the top: each term changed, added or removed, with its old and new values, and each step of the binding as it was and as it is. Every call is asked, not only the ones the binding names, so a step moved or dropped cannot run unasked. Allow confirms the new version. Deny keeps every call stopped. Before, every call was refused, and the only way on was `as-agreed confirm` in a terminal, which still works. The confirm keeps a copy of what it confirmed, `confirmed-copy.json`, to show what changed; a copy that does not match the record's hashes is not used, and you are told to read every term.
-- "Kept" on the receipts and the Statement now means a checked result, as on the band. At a brief, a value that matches the record is written "unchecked: passed on in a brief", and a term only briefed reads "not proven" on the Statement, not "kept as agreed". A term is kept when every result step that carried it was checked and kept; a brief's line no longer hides that. Each line of `receipts.jsonl` names its step's kind. The outcome example binds its draft note as a result (`takes_effect`).
-- The skill and the prompt line: draft, show, complete every MISSING term, then ask once. Do not change the record or the binding after you allowed it, unless you ask.
+- "Kept as agreed" now means a checked result. A brief that passes the agreed values on to a subagent is counted apart, as "passed on". A result written as a list of rows is checked row by row.
+- What you approve is kept by code, on this machine, outside the project folder. The confirm question lists each item you approved with a number, a date, a limit or a must word that no term of the record holds.
+- A drafted record reaches the confirm. Where code can fill in a missing proof route, it does, and the confirm shows it. `as-agreed show` names each term that is not secured and the field to add.
+- No dead end after Allow. When the record or the binding changes after your confirm, the next call asks you again, with what changed shown first. Every call is asked until you answer. Deny keeps the stop. Receipts and the Statement say "kept" only for a checked result, as the band does.
 
 Known limits:
 
-- A result file is bound as `takes_effect`. In Ask me or Proactive, proof below its agreed grade then asks you, even though a file can be rewritten.
-- Only the first row that breaks a term is named. The other rows are not listed.
-- The band module's new labels were tested in Python and by the module's own fixtures, not in the live app.
-- The shape of a clicked answer (AskUserQuestion's `answers`, keyed by the question) was read from the documented form, not from a live session. With no answers found, nothing is kept.
-- An item is cut at a line, a sentence end, a semicolon or a comma. Two must terms inside one cut item, one quoted, show as quoted unless the other holds a number.
-- The agent can write to your file of approved words too, so "your answer" on the confirm does not prove you said it. The list only shows; it decides nothing.
+- A term due at the end is checked at the end. To have it checked at a step, name the step that owes it.
+- A step may not hand over the proof of a criterion. Then the criterion reads short.
+- The agent can write to your file of approved words too. So an item listed as your answer on the confirm does not prove you said it. The list only shows; it decides nothing.
+- On the confirm question, Claude Code may offer "Yes, and don't ask again" for a tool. We have not checked if that choice skips a later question for this tool. Until then, pick "Yes".
 
 ## 0.3.4, 2026-12-03
 
