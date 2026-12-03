@@ -5,8 +5,8 @@ import type { Engine } from 'claude-code/testing'
 // The states src/as_agreed/band.py writes for tests/fixtures/band/<case>.ledger.jsonl; tests/test_band.py checks
 // that these three lines stay what Python writes.
 const KEPT = {"labels": ["Kept as agreed 2 of 2", "held 0", "unchecked 0"], "terms": 2, "kept": 2, "held": 0, "changed_not_held": 0, "unchecked": 0, "why": "", "passed_on": 0, "no_result": 0, "labels_passed": [], "mode": "proactive", "labels_mode": ["Proactive · fixes breaks"], "redone": 0}
-const HELD = {"labels": ["Kept as agreed 1 of 2", "held 1", "unchecked 0"], "terms": 2, "kept": 1, "held": 1, "changed_not_held": 0, "unchecked": 0, "why": "pay limit.amount WIDENED: 19800 where at most 18400 USD was agreed", "passed_on": 0, "no_result": 0, "labels_passed": [], "mode": "proactive", "labels_mode": ["Proactive · fixes breaks", "redone 1"], "redone": 1}
-const UNCHECKED = {"labels": ["Kept as agreed 1 of 2", "held 0", "unchecked 1"], "terms": 2, "kept": 1, "held": 0, "changed_not_held": 0, "unchecked": 1, "why": "1 term waits for your read", "passed_on": 0, "no_result": 0, "labels_passed": [], "mode": "proactive", "labels_mode": ["Proactive · fixes breaks"], "redone": 0}
+const HELD = {"labels": ["Kept as agreed 1 of 2", "held 1", "unchecked 0"], "terms": 2, "kept": 1, "held": 1, "changed_not_held": 0, "unchecked": 0, "why": "Held: pay, amount: 19800 where at most 18400 USD was agreed", "passed_on": 0, "no_result": 0, "labels_passed": [], "mode": "proactive", "labels_mode": ["Proactive · fixes breaks", "redone 1"], "redone": 1}
+const UNCHECKED = {"labels": ["Kept as agreed 1 of 2", "held 0", "unchecked 1"], "terms": 2, "kept": 1, "held": 0, "changed_not_held": 0, "unchecked": 1, "why": "1 term waits for your read · Board shows which", "passed_on": 0, "no_result": 0, "labels_passed": [], "mode": "proactive", "labels_mode": ["Proactive · fixes breaks"], "redone": 0}
 
 const ROOT = '/project'
 const SESSION = 'fixture-held'
@@ -32,7 +32,7 @@ const BAND = {
 type Ran = { argv: string[]; cwd?: string }
 const CYCLE = ['proactive', 'ask', 'watch']
 const BINDING = { [`${ROOT}/.as-agreed/binding.json`]: '{"steps": []}' }
-type Setup = { root?: string; os?: string; page?: string; built?: number; stage?: string }
+type Setup = { root?: string; os?: string; page?: string; built?: number; stage?: string; env?: Record<string, string>; opened?: number }
 
 // Nothing sits beneath the plugin: these hooks stand for the engine, the project's files and the library's command.
 function engine(on: On, files: Record<string, string>, setup: Setup = {}) {
@@ -46,7 +46,7 @@ function engine(on: On, files: Record<string, string>, setup: Setup = {}) {
     const text = files[e.path]
     return text !== undefined ? { value: text } : { deny: 'no such file' }
   })
-  on('env.get', (_, e) => ({ value: e.name === 'OS' ? setup.os : undefined }))
+  on('env.get', (_, e) => ({ value: e.name === 'OS' ? setup.os : setup.env?.[e.name] }))
   on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_ROOT: PLUGIN } }))
   on('ui.toast', (_, e) => {
     toasts.push(e.text)
@@ -68,7 +68,8 @@ function engine(on: On, files: Record<string, string>, setup: Setup = {}) {
       return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
     const built = e.argv[0] === 'python3'
-    const exitCode = built ? setup.built ?? 0 : 0
+    const opener = ['open', 'xdg-open'].includes(e.argv[0] ?? '')
+    const exitCode = built ? setup.built ?? 0 : opener ? setup.opened ?? 0 : 0
     const stdout = e.argv[0] === 'uname' ? 'Darwin\n' : built && exitCode === 0 ? JSON.stringify({ ...HELD, board: setup.page ?? PAGE }) : ''
     return { value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
@@ -93,7 +94,7 @@ for (const [name, state] of [['kept', KEPT], ['held', HELD], ['unchecked', UNCHE
         expect((await ui.find({ type: 'Text', text: label }))?.text).toBe(label)
       }
       if (state.why !== '') expect((await ui.find({ type: 'Text', text: state.why }))?.text).toBe(state.why)
-      expect(await ui.find({ type: 'Button', key: 'board' })).toBeDefined()
+      expect((await ui.find({ type: 'Button', key: 'board' }))?.text).toBe('Board ↗')
       await ui.unmount()
     }
   })
@@ -146,16 +147,37 @@ test('on Windows, a page path that cmd would read opens nothing and shows the pa
   await pressBoard($)
 
   expect(ran.map(r => r.argv[0])).toEqual(['python3'])
-  expect(toasts).toEqual([`open the Board page yourself: ${page}`])
+  expect(toasts).toEqual([`the Board is at ${page}. Open it in a browser.`])
 })
 
-test('a folder with no record shows no Board button', async ($, on) => {
-  engine(on, {})
-  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+// ASAG-304: Board shows from the first screen. In a folder with no record the library builds the no-task page with
+// the demo (tests/test_band.py, test_board_in_an_empty_folder_opens_the_demo_under_its_heading); the band opens it.
+test('a folder with no record shows Board, which opens the page the library builds, with no error toast', async ($, on) => {
+  const { ran, toasts } = engine(on, {})
+  await pressBoard($)
 
-  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect(await ui.find({ type: 'Button', key: 'board' })).toBeUndefined()
-  await ui.unmount()
+  expect(ran[0]).toEqual({
+    argv: ['python3', '-m', 'as_agreed', 'band', `${FOLDER}/ledger.jsonl`, '--board-temp'],
+    cwd: `${PLUGIN}/src`,
+  })
+  expect(ran[ran.length - 1]?.argv).toEqual(['open', PAGE])
+  expect(toasts).toEqual([])
+})
+
+test("over SSH, Board opens nothing on the other machine and the toast gives the page's path", async ($, on) => {
+  const { ran, toasts } = engine(on, { [`${FOLDER}/band.json`]: JSON.stringify(HELD) }, { env: { SSH_CONNECTION: '10.0.0.2 50000 10.0.0.1 22' } })
+  await pressBoard($)
+
+  expect(ran.map(r => r.argv[0])).toEqual(['python3'])
+  expect(toasts).toEqual([`the Board is at ${PAGE}. Open it in a browser on this machine.`])
+})
+
+test("where the system's opener fails (a container), the toast gives the page's path", async ($, on) => {
+  const { ran, toasts } = engine(on, { [`${FOLDER}/band.json`]: JSON.stringify(HELD) }, { opened: 3 })
+  await pressBoard($)
+
+  expect(ran[ran.length - 1]?.argv).toEqual(['open', PAGE])
+  expect(toasts).toEqual([`the Board is at ${PAGE}. Open it in a browser on this machine.`])
 })
 
 test('a file that is not the band shows no band', async ($, on) => {
@@ -222,7 +244,7 @@ test('/as-agreed run by anything but the person changes nothing', async ($, on) 
 // ASAG-303 (slice B1 of ASAG-257): a folder with no record shows that As-Agreed is on, its mode and the next step.
 const IDLE = ['As-Agreed ·', '· no record in this folder yet · say your task with its limit or date'] as const
 
-test('an empty project folder shows the idle line and the mode button, Watch, and no Board', async ($, on) => {
+test('an empty project folder shows the idle line, the mode button, Watch, and Board', async ($, on) => {
   engine(on, {})
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
 
@@ -230,7 +252,7 @@ test('an empty project folder shows the idle line and the mode button, Watch, an
     const ui = await $.ui.mount({ ...BAND, surface })
     for (const text of IDLE) expect((await ui.find({ type: 'Text', text }))?.text).toBe(text)
     expect((await ui.find({ type: 'Button', key: 'mode' }))?.text).toBe('Watch')
-    expect(await ui.find({ type: 'Button', key: 'board' })).toBeUndefined()
+    expect(await ui.find({ type: 'Button', key: 'board' })).toBeDefined()
     await ui.unmount()
   }
 })
@@ -321,7 +343,7 @@ test('a drafted record not yet allowed reads terms drafted, binding or not', asy
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
   expect((await ui.find({ type: 'Text', text: DRAFTED }))?.text).toBe(DRAFTED)
-  expect(await ui.find({ type: 'Button', key: 'board' })).toBeUndefined()
+  expect((await ui.find({ type: 'Button', key: 'board' }))?.text).toBe('Board ↗')
   await ui.unmount()
 })
 

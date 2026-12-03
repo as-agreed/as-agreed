@@ -3,7 +3,7 @@
 The plugin's hook writes each checked call's rows to `.as-agreed/runs/<session>/ledger.jsonl`, then rebuilds two
 files beside it from the whole file: `band.json`, the labels the band module (`hooks/band/register.tsx`) shows, and
 `board.html`, the page its "Board" button opens. The counts are `tally()` in `hold.py`, the same ones the flag line
-states; nothing here counts again. The page is one file that loads nothing: no script, no image, no link out.
+states; nothing here counts again. The page is one file that loads nothing: one inline script for pointing at a band, no image, no link out.
 
     python3 -m as_agreed band <ledger.jsonl> [--board <page.html>]
 
@@ -21,10 +21,10 @@ import re
 import stat
 import sys
 import tempfile
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from .drift import MISSING, get_path
-from .hold import flag, tally, term_name
+from .hold import tally
 
 FOLDER = ".as-agreed"
 
@@ -56,10 +56,14 @@ def state(rows: Iterable[Mapping[str, Any]], mode: Optional[str] = None) -> Dict
     passed, waiting = len(t.passed), len(t.waiting)
     labels_passed = ([f"passed on {passed}"] + ([f"no result yet {waiting}"] if waiting else [])) if passed else []
     lost = t.held + t.through
-    why = term_name(lost[0]) if lost else (f"{open_} term{'s' if open_ != 1 else ''} "
-                                           f"wait{'' if open_ != 1 else 's'} for your read" if open_ else
-                                           f"{waiting} term{'s' if waiting != 1 else ''} passed on in a brief, "
-                                           f"no result yet" if waiting else "")
+    if lost:  # the term and its values, as a person reads them; the field path and class stay in the ledger
+        r = lost[0]
+        field = str(r.get("field") or "").split(".")[-1].replace("-", " ").replace("_", " ")
+        why = f"{'Held' if t.held else 'Changed, not held'}: {r.get('unit')}, {field}: {_plain(r.get('reason', ''))}"
+    elif open_:
+        why = f"{open_} term{'s' if open_ != 1 else ''} wait{'' if open_ != 1 else 's'} for your read · Board shows which"
+    else:
+        why = (f"{waiting} term{'s' if waiting != 1 else ''} passed on in a brief, no result yet" if waiting else "")
     return {"labels": labels, "terms": n, "kept": kept, "held": held, "changed_not_held": through,
             "unchecked": open_, "why": why, "passed_on": passed, "no_result": waiting,
             "labels_passed": labels_passed, **shown}
@@ -107,76 +111,332 @@ def _arrived(r: Mapping[str, Any]) -> str:
     return "not recorded"
 
 
-CSS = """:root{--bg:#F4F2EC;--surface:#fff;--line:#E2DED5;--ink:#1A1A18;--muted:#6F6C64;--ok:#2D6A4D;--okbg:#E3EFE7;
---mv:#BF4A12;--mvbg:#FBE8DD;--mono:ui-monospace,SFMono-Regular,Menlo,monospace;
---sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
-@media (prefers-color-scheme:dark){:root{--bg:#111110;--surface:#1B1B19;--line:#302F2C;--ink:#F0EEE8;--muted:#9A978F;
---ok:#6DBE93;--okbg:#17281E;--mv:#F08B57;--mvbg:#362218}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 var(--sans)}
-main{max-width:1000px;margin:0 auto;padding:24px}h1{font-size:28px;letter-spacing:-.02em;margin:4px 0 12px}
-.eyebrow{font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin:0}
-.seals{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 16px}
-.seal{font-size:13px;padding:5px 10px;border-radius:99px;font-weight:600;background:var(--surface);
-border:1px solid var(--line)}.seal.ok{color:var(--ok);background:var(--okbg)}.seal.lost{color:var(--mv);background:var(--mvbg)}
-.card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:18px;overflow-x:auto}
-table{width:100%;border-collapse:collapse;font-size:15px}th,td{text-align:left;padding:9px 10px;
-border-bottom:1px solid var(--line);vertical-align:top}th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;
-color:var(--muted)}td.m{font-family:var(--mono);font-size:13px}tr.lost td{background:var(--mvbg)}
-tr.lost td.r{color:var(--mv);font-weight:600}.stake{font-size:17px;margin:16px 0 4px}
-.small{font-size:13px;color:var(--muted);margin:10px 0 0}"""
+CSS = """:root{--bg:#fbfbfa;--card:#fff;--fg:#17181a;--mu:#5d6066;--line:#d9dadc;--aa:#16764a;--aabg:#e2f3ea;
+--amber:#8a5000;--ambg:#fdeed6;--red:#b3261e;--rdbg:#fbe4e2;--zone:#f1f1ef;
+--sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;--mono:ui-monospace,Menlo,monospace}
+@media (prefers-color-scheme:dark){:root{--bg:#121314;--card:#202124;--fg:#ececec;--mu:#a6a9ae;--line:#34363a;
+--aa:#6fd3a0;--aabg:#123222;--amber:#f2b45c;--ambg:#34260e;--red:#ff8a80;--rdbg:#3a1614;--zone:#1a1b1d}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 var(--sans)}
+main{max-width:1240px;margin:0 auto;padding:24px}h1{font-size:28px;letter-spacing:-.02em;margin:4px 0 12px}
+h2{font-size:17px;margin:0 0 8px}.eyebrow{font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--mu);margin:0}
+.lead{font-size:18px;margin:4px 0 16px}.seals{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 10px}
+.seal{font-size:13px;padding:5px 10px;border-radius:99px;font-weight:600;background:var(--card);border:1px solid var(--line)}
+.seal.ok{color:var(--aa);background:var(--aabg)}.seal.amber{color:var(--amber);background:var(--ambg)}
+.seal.red{color:var(--red);background:var(--rdbg)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.wrap{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(260px,1fr);gap:16px;align-items:start}
+@media (max-width:860px){.wrap{grid-template-columns:1fr}.draw{overflow-x:auto}.draw svg{min-width:720px}}
+.side{position:sticky;top:16px;max-height:calc(100vh - 32px);overflow:auto}.side ul{padding-left:18px;margin:0}
+.side li{margin:0 0 10px}.k{color:var(--mu)}
+svg{width:100%;height:auto;display:block}svg text{fill:var(--fg);font:13px var(--sans);pointer-events:none}
+.colhead{font-weight:700;font-size:12px;letter-spacing:.08em;text-transform:uppercase}
+svg text.colhead{fill:var(--mu)}svg text.colsub{fill:var(--mu);font-size:12px}svg text.colsub.stop{fill:var(--amber);font-weight:600}
+svg text.nl.small{font-size:12px;paint-order:stroke;stroke:var(--card);stroke-width:4px}
+svg text.nl.ok{fill:var(--aa);font-weight:600}svg text.nl.amber{fill:var(--amber);font-weight:600}
+svg text.nl.red{fill:var(--red);font-weight:600}
+.node.ink{fill:var(--fg)}.node.ok{fill:var(--aa)}.node.amber{fill:var(--amber)}.node.red{fill:var(--red)}.node.mu{fill:var(--mu)}
+.band{opacity:.28;cursor:pointer;transition:opacity .12s}.band.ok{fill:var(--aa)}.band.amber{fill:var(--amber)}
+.band.red{fill:var(--red)}.band.mu{fill:var(--mu)}.band.ink{fill:var(--mu)}
+.band:hover,.band:focus,.band.on{opacity:.7;outline:none}.band:focus-visible{stroke:var(--fg);stroke-width:2}
+.narrow{display:none}@media (max-width:860px){.narrow{display:inline}}
+th:nth-child(1){width:22%}th:nth-child(2){width:28%}th:nth-child(3){width:14%}td.m{word-break:break-word}
+.hint{font-size:13px;color:var(--mu);margin:8px 0 0}.every{margin:24px 0 8px}.table{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--mu)}td.m{font-family:var(--mono);font-size:13px}
+tr.held td{background:var(--ambg)}tr.through td{background:var(--rdbg)}
+.note,.foot{font-size:13px;color:var(--mu);margin:12px 0 0}"""
+
+# The page's one script: pointing at a band (mouse, Tab, tap or Enter) shows its text beside the drawing. It reads
+# only the page's own elements; it loads nothing and sends nothing.
+POINTING = """(function(){
+  var intro=document.getElementById('intro'), on=null;
+  function show(p){
+    if(on){on.classList.remove('on');document.getElementById(on.dataset.band).hidden=true;}
+    on=p; p.classList.add('on'); intro.hidden=true; document.getElementById(p.dataset.band).hidden=false;
+  }
+  document.querySelectorAll('.band').forEach(function(p){
+    p.addEventListener('mouseenter',function(){show(p);});
+    p.addEventListener('focus',function(){show(p);});
+    p.addEventListener('click',function(){show(p);});
+    p.addEventListener('keydown',function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();show(p);}});
+  });
+})();"""
+
+HOP = {0: "arrived as agreed", 1: "code could not decide", 2: "changed or lost"}
+END = {"kept": "Kept as agreed", "held": "Held", "through": "Changed and not held", "open": "Unchecked: your read",
+       "waiting": "Passed on, no result yet"}
+FOLD = 7  # most agreements drawn; above it, the first FOLD - 1 and one node for the rest
 
 
-def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional[str] = None) -> str:
-    """The Board page for one task: each binding term, what was agreed, what arrived, the result; the lost marked."""
+# A reason names the kind of step that owed a term (due.py); the page and the band say it in words.
+STEP_WORDS = {"this takes_effect step": "the step that acts", "this sets_terms step": "the step that sets the terms",
+              "this mentions step": "the step that only mentions it", "takes_effect": "acting",
+              "sets_terms": "setting the terms"}
+
+
+def _plain(x: Any) -> str:
+    x = str(x or "")
+    for word, said in STEP_WORDS.items():
+        x = x.replace(word, said)
+    return x
+
+
+def _cap(x: Any, most: int = 220) -> str:
+    """A reason as the page shows it: in plain words, a capital first, cut at `most` characters (the ledger keeps
+    it whole)."""
+    x = _plain(x)
+    x = x if len(x) <= most else x[: most - 1].rstrip() + "… (whole in the ledger)"
+    return x[:1].upper() + x[1:]
+
+
+def _field_words(field: Any) -> str:
+    f = str(field)
+    if f.startswith("limit."):
+        return f"limit: {f[6:].replace('_', ' ')}"
+    if f.startswith("acceptance_criteria."):
+        return f"proof: {f.partition('.')[2].replace('-', ' ').replace('_', ' ')}"
+    return f.replace("_", " ")
+
+
+def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional[str] = None, fold: int = FOLD) -> str:
+    """The Board page for one task (ASAG-298's design, Yuri's yes of 2026-12-02; ASAG-304 M3): a Sankey from each
+    agreement through each hand-off to where each term ended, the counts of `tally` and `state`; pointing at a band
+    shows what was agreed, what arrived and what As-Agreed did; above `fold` agreements the rest fold into one node;
+    under it, every term in one table. One file; one inline script for pointing; it loads nothing. Every value from
+    the ledger is escaped."""
+    from .hold import _rank
     rows = list(rows)
     t = tally(rows)
-    commitments = {r.get("commitment_id"): r for r in rows if r.get("kind") == "commitment"}
-    held = {id(r) for r in t.held}
-    through = {id(r) for r in t.through}
-    open_ = {id(r) for r in t.open_}
-    waiting = set(t.waiting)
-    e = lambda s: html.escape(str(s), quote=True)  # noqa: E731
-    body = []
-    for key, r in t.last.items():
-        unit, field = key
-        agreed = _agreed(get_path(commitments.get(unit) or {}, str(field)))
-        cls, reason = r.get("drift_class") or r.get("undecided") or "", r.get("reason") or ""
-        if id(r) in held:
-            result = f"Lost, held: {cls}; the step was stopped. {reason}"
-        elif id(r) in through:
-            result = f"Lost, not held: {cls}; the step went on. {reason}"
-        elif id(r) in open_:
-            result = f"Unchecked: code could not decide; waits for your read. {reason}"
-        elif key in waiting:
-            result = "Passed on in a brief; no result yet"
-        elif key in t.saved:
-            result = "Kept, after a hold stopped an earlier try"
-        else:
-            result = "Kept"
-        mark = ' class="lost"' if id(r) in held or id(r) in through else ""
-        body.append(f'<tr{mark}><td>{e(unit)} {e(field)}</td><td>{e(agreed)}</td>'
-                    f'<td class="m">{e(_arrived(r))}</td><td class="r">{e(result.strip())}</td></tr>')
     s = state(rows)
-    lost_n = s["held"] + s["changed_not_held"]
-    if lost_n:
-        names = ", ".join(f"{r['unit']} {r['field']}" for r in t.held + t.through)
-        stake = f"{lost_n} term{'s' if lost_n != 1 else ''} lost in this task: {names}."
+    commitments: Dict[Any, Mapping[str, Any]] = {}
+    for r in rows:
+        if r.get("kind") == "commitment":
+            commitments[r.get("commitment_id")] = r
+    held_ids, through_ids, open_ids = ({id(r) for r in x} for x in (t.held, t.through, t.open_))
+    waiting = set(t.waiting)  # passed on in a brief, no result yet (0.3.6)
+    e = lambda v: html.escape(str(v), quote=True)  # noqa: E731
+
+    def agreed(unit: Any, field: Any) -> str:
+        c = commitments.get(unit) or {}
+        if str(field).startswith("acceptance_criteria."):
+            want = str(field).partition(".")[2]
+            for item in c.get("acceptance_criteria") or []:
+                if isinstance(item, Mapping) and want in (item.get("id"), item.get("name"), item.get("criterion_id")):
+                    return str(item.get("text") or want)
+            return "stated in the record's acceptance criteria"
+        v = get_path(c, str(field))
+        return _agreed(None if v is MISSING else v)
+
+    # hand-offs in the order they first ran, and each term's verdict at each (the worst within a link, as tally)
+    links: List[Any] = []
+    at: Dict[Any, Mapping[str, Any]] = {}
+    for r in rows:
+        if r.get("kind") != "verdict" or r.get("unit_kind") != "commitment" or not r.get("must"):
+            continue
+        key = (r.get("unit"), r.get("field"))
+        if key not in t.last:
+            continue
+        ln = r.get("link")
+        if ln not in links:
+            links.append(ln)
+        before = at.get((key, ln))
+        if before is None or _rank(r) > _rank(before):
+            at[(key, ln)] = r
+    stopped = {r.get("link"): not r.get("passed") for r in rows
+               if r.get("kind") == "hold" and (r.get("policy") or {}).get("on_loss") == "hold"}
+
+    def end_of(r: Mapping[str, Any], key: Any = None) -> str:
+        return ("held" if id(r) in held_ids else "through" if id(r) in through_ids else
+                "open" if id(r) in open_ids else "waiting" if key in waiting else "kept")
+
+    def did(key: Any, r: Mapping[str, Any]) -> str:
+        end, cls, reason = end_of(r, key), r.get("drift_class") or r.get("undecided") or "", _cap(r.get("reason"))
+        if end == "held":
+            return f"Held ({cls.lower()}): the step was stopped before the change took effect. {reason}"
+        if end == "through":
+            return f"Changed and not held ({cls.lower()}): no hold stopped the step, so it went on. {reason}"
+        if end == "open":
+            return f"Code could not decide; it waits for your read. {reason}"
+        if end == "waiting":
+            return "Passed on in a brief; no result yet."
+        if key in t.saved:
+            return "Kept, after a hold stopped an earlier try."
+        return "Kept: what arrived is inside what was agreed."
+
+    terms = list(t.last.keys())
+    units = list(dict.fromkeys(u for u, _ in terms))
+    shown = units if len(units) <= fold else units[: fold - 1]
+    fold_label = f"{len(units) - len(shown)} more agreements"
+
+    def node_label(n: Tuple[Any, ...]) -> str:
+        if n[0] == "A":
+            return fold_label if n[1] == ("_more",) else str(n[1]).replace("_", " ")
+        if n[0] == "H":
+            return "not carried here" if n[2] == "not here" else HOP[n[2]]
+        return END[n[1]]
+
+    def node_kind(n: Tuple[Any, ...]) -> str:
+        if n[0] == "Z":
+            return {"kept": "ok", "held": "amber", "through": "red", "open": "mu", "waiting": "mu"}[n[1]]
+        if n[0] == "H":
+            return {0: "ok", 1: "mu", 2: "red"}.get(n[2], "mu")
+        return "ink"
+
+    def place(n: Tuple[Any, ...]) -> str:
+        return "Agreed" if n[0] == "A" else f"Hand-off {n[1] + 1}" if n[0] == "H" else "End"
+
+    bands: Dict[Tuple[Any, Any], List[Tuple[Any, str]]] = {}
+    nodes: Dict[Tuple[Any, ...], int] = {}
+    for key in terms:
+        r = t.last[key]
+        path = [("A", key[0] if key[0] in shown else ("_more",))]
+        path += [("H", i, "not here" if at.get((key, ln)) is None else _rank(at[(key, ln)]))
+                 for i, ln in enumerate(links)]
+        path.append(("Z", end_of(r, key)))
+        for n in path:
+            nodes[n] = nodes.get(n, 0) + 1
+        for src, dst in zip(path, path[1:]):
+            if dst[0] == "H":
+                v = at.get((key, links[dst[1]]))
+                txt = ("This hand-off did not carry it." if v is None else
+                       (f"Arrived: {_arrived(v)}. " if "arrived" in v else "")
+                       + f"At this hand-off: {HOP[_rank(v)]}. {_cap(v.get('reason'))}")
+            else:
+                txt = did(key, r)
+            bands.setdefault((src, dst), []).append((key, txt))
+
+    # the layout: one column for what was agreed, one per hand-off, one for where it ended
+    cols = 2 + len(links)
+    width, top, inner, lpad, rpad, gap = 1000, 56, 330, 190, 190, 14
+    colx = [lpad + i * (width - lpad - rpad) / (cols - 1) for i in range(cols)]
+
+    def col_of(n: Tuple[Any, ...]) -> int:
+        return 0 if n[0] == "A" else 1 + n[1] if n[0] == "H" else cols - 1
+
+    rank_in_col = {"kept": 0, "held": 1, "through": 2, "open": 3, 0: 0, 2: 1, 1: 2, "not here": 3}
+    bycol: List[List[Tuple[Any, ...]]] = [[] for _ in range(cols)]
+    for n in nodes:
+        bycol[col_of(n)].append(n)
+    for i in range(1, cols):
+        bycol[i].sort(key=lambda n: rank_in_col.get(n[-1], 9))
+    unit_h = (inner - gap * max(len(c) for c in bycol)) / len(terms) if terms else 0
+    pos: Dict[Tuple[Any, ...], List[float]] = {}
+    for i, col in enumerate(bycol):
+        y = float(top)
+        for n in col:
+            h = nodes[n] * unit_h
+            pos[n] = [colx[i], y, h, y, y]  # x, y, height, next out y, next in y
+            y += h + gap
+    height = int(max((p[1] + p[2] for p in pos.values()), default=top) + 40)
+
+    svg, texts = [], []
+    for c in range(cols):
+        head = "What was agreed" if c == 0 else "Where it ended" if c == cols - 1 else f"Hand-off {c}"
+        sub = ""
+        if 0 < c < cols - 1:
+            sub = "step stopped" if stopped.get(links[c - 1]) else "step passed" if links[c - 1] in stopped else ""
+        anchor = "end" if c == 0 else "start" if c == cols - 1 else "middle"
+        x = colx[c] - 8 if c == 0 else colx[c] + 18 if c == cols - 1 else colx[c] + 5
+        svg.append(f'<text class="colhead" x="{x:.0f}" y="22" text-anchor="{anchor}">{e(head)}</text>')
+        if sub:
+            svg.append(f'<text class="colsub {"stop" if "stopped" in sub else ""}" x="{x:.0f}" y="38" '
+                       f'text-anchor="{anchor}">{e(sub)}</text>')
+    for b, ((src, dst), items) in enumerate(bands.items()):
+        w = len(items) * unit_h
+        x0, x1 = pos[src][0] + 10, pos[dst][0]
+        y0, y1 = pos[src][3], pos[dst][4]
+        pos[src][3] += w
+        pos[dst][4] += w
+        mx = (x0 + x1) / 2
+        d = (f"M{x0:.1f},{y0:.1f} C{mx:.1f},{y0:.1f} {mx:.1f},{y1:.1f} {x1:.1f},{y1:.1f} "
+             f"L{x1:.1f},{y1 + w:.1f} C{mx:.1f},{y1 + w:.1f} {mx:.1f},{y0 + w:.1f} {x0:.1f},{y0 + w:.1f} Z")
+        n = len(items)
+        name = (f"{place(src)}: {node_label(src)} → {place(dst)}: {node_label(dst)}" if src[0] == "H" else
+                f"{node_label(src)} → {place(dst)}: {node_label(dst)}") + f" · {n} term{'s' if n != 1 else ''}"
+        svg.append(f'<path class="band {node_kind(dst)}" d="{d}" tabindex="0" role="button" data-band="b{b}" '
+                   f'aria-label="{e(name)}"><title>{e(name)}</title></path>')
+        lis = "".join(f'<li><b>{e(k[0])} · {e(_field_words(k[1]))}</b><br><span class="k">Agreed:</span> '
+                      f'{e(agreed(*k))}<br><span class="k">What happened:</span> {e(txt)}</li>' for k, txt in items)
+        texts.append(f'<div class="band-text" id="b{b}" hidden><h2>{e(name)}</h2><ul>{lis}</ul></div>')
+    for n, p in pos.items():
+        x, y, h = p[0], p[1], p[2]
+        c = col_of(n)
+        svg.append(f'<rect class="node {node_kind(n)}" x="{x:.1f}" y="{y:.1f}" width="10" height="{max(h, 2):.1f}" '
+                   f'rx="2"/>')
+        lab = e(f"{node_label(n)} {nodes[n]}")
+        if c == 0:
+            svg.append(f'<text class="nl" x="{x - 8:.0f}" y="{y + h / 2 + 5:.0f}" text-anchor="end">{lab}</text>')
+        elif c == cols - 1:
+            svg.append(f'<text class="nl {node_kind(n)}" x="{x + 18:.0f}" y="{y + h / 2 + 5:.0f}">{lab}</text>')
+        else:
+            svg.append(f'<text class="nl small" x="{x + 14:.0f}" y="{y + h / 2 + 4:.0f}">{lab}</text>')
+
+    trs = [f'<tr class="{end_of(t.last[k], k)}"><td>{e(k[0])} · {e(_field_words(k[1]))}</td><td>{e(agreed(*k))}</td>'
+           f'<td class="m">{e(_arrived(t.last[k]))}</td><td>{e(did(k, t.last[k]))}</td></tr>' for k in terms]
+    unchecked_units = [str(u) for u in commitments if u not in units]
+    n = len(terms)
+    def of(k: int) -> str:
+        return f"{k} of {n} term{'s' if n != 1 else ''}"
+
+    def names(ks: Iterable[Any]) -> str:
+        return ", ".join(f"{u} ({_field_words(f)})" for u, f in ks)
+
+    parts = []
+    if t.held:
+        parts.append(f"{of(len(t.held))} held: the step was stopped before the change took effect, so it did not "
+                     f"go through ({names((r.get('unit'), r.get('field')) for r in t.held)})")
+    if t.through:
+        parts.append(f"{of(len(t.through))} changed and not held: the step went on "
+                     f"({names((r.get('unit'), r.get('field')) for r in t.through)})")
+    saved = [k for k in terms if k in t.saved]
+    if parts:
+        stake = "; ".join(parts) + "."
     elif s["unchecked"] or s["no_result"]:
-        stake = f"No term was lost that code can show. {s['why'].capitalize()}."
-    elif s["terms"]:
-        stake = "Nothing was lost in this task."
+        stake = f"No term of {n} was lost that code can show; {s['why']}."
+    elif saved:
+        stake = (f"Kept as agreed {of(n)}, after a hold: an earlier try of {names(saved)} was stopped, and the step "
+                 "ran again with the agreed value.")
     else:
-        stake = "No binding term was checked in this task yet."
-    seals = [f'<span class="seal">{e(label)}</span>' for label in s["labels_passed"][:1]]
-    for i, label in enumerate(s["labels"]):
-        kind = "ok" if i == 0 else "lost" if (label.startswith("held") and s["held"]) or label.startswith("changed") \
-            else ""
-        seals.append(f'<span class="seal {kind}">{e(label)}</span>')
-    seals += [f'<span class="seal">{e(label)}</span>' for label in s["labels_passed"][1:]]
+        stake = f"Nothing was lost: {'the term' if n == 1 else f'all {n} terms'} arrived as agreed."
+    seals = "".join([f'<span class="seal">{e(lab)}</span>' for lab in s["labels_passed"][:1]]
+                    + [f'<span class="seal {k}">{e(lab)}</span>' for lab, k in
+                       zip(s["labels"], ["ok", "amber" if s["held"] else "", "", "red"])]
+                    + [f'<span class="seal">{e(lab)}</span>' for lab in s["labels_passed"][1:]])
     when = now or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    flag_lines = "".join(f"<br>{e(line)}" for line in flag(rows)) if s["terms"] else ""
-    task = f"Task {e(title)}" if title else "This task"
-    seal_row, table = "".join(seals), "\n".join(body)
+    if not terms:
+        main_html = ("<h1>No step of this task has been checked yet</h1>\n<p class=\"lead\">The Board fills in when the "
+                     "agent's first step that carries an agreed term is checked against your record. Until then there "
+                     "is nothing to draw.</p>\n<p>Next: give the agent your task with its limit or its date, and let "
+                     "it start. The band above your prompt counts each checked step; click Board again then.</p>")
+    else:
+        note = ""
+        if unchecked_units:
+            many = len(unchecked_units) != 1
+            note = (f'\n<p class="note">Not checked by code: {len(unchecked_units)} agreement{"s" if many else ""} no '
+                    f"step's output carries ({e(', '.join(unchecked_units))}). Read {'them' if many else 'it'} "
+                    "yourself.</p>")
+        main_html = f"""<h1>Did what you agreed arrive?</h1>
+<div class="seals">{seals}</div>
+<p class="lead">{e(stake)}</p>
+<div class="wrap">
+<div class="draw card"><svg viewBox="0 0 {width} {height}" role="group" aria-label="Where each agreed term went, from what was agreed through each hand-off to where it ended">
+{chr(10).join(svg)}
+</svg>
+<p class="hint">Each band is a group of terms. Point at a band, or Tab to it, to read it beside the drawing.<span class="narrow"> On a narrow screen, scroll the drawing sideways.</span></p></div>
+<aside class="side card" aria-live="polite">
+<div id="intro"><h2>How to read it</h2><p>Left: what you agreed, one line per agreement. Middle: each hand-off in your
+agent's work, and what arrived there. Right: where each term ended. Green arrived as agreed; amber was held, the step
+stopped before the change took effect; red went through changed; grey is for you to read.</p>
+<p>Each number counts terms from your record, checked against what each step handed on. Nothing here grades the work.</p></div>
+{chr(10).join(texts)}
+</aside>
+</div>
+<h2 class="every">Every term</h2>
+<div class="card table"><table><thead><tr><th>Term</th><th>Agreed</th><th>What arrived last</th><th>What As-Agreed did</th>
+</tr></thead><tbody>
+{chr(10).join(trs)}
+</tbody></table></div>{note}"""
+    source = f"the ledger {e(title)}" if title else "this task's ledger"
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -190,19 +450,14 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
 </head>
 <body><main>
 <p class="eyebrow">As-Agreed &middot; Board</p>
-<h1>{task}: did what was agreed arrive?</h1>
-<div class="seals">{seal_row}</div>
-<div class="card">
-<table><thead><tr><th>Term</th><th>Agreed</th><th>What arrived</th><th>Result</th></tr></thead>
-<tbody>
-{table}
-</tbody></table>
-<p class="stake">{e(stake)}</p>
-</div>
-<p class="small">The flag line:{flag_lines}</p>
-<p class="small">Built {e(when)} from this task's ledger. This page is a file on your machine; it loads nothing and
-sends nothing.</p>
-</main></body>
+{main_html}
+<p class="foot">Built {e(when)} from {source}. This page is a file on your machine; it loads nothing and sends
+nothing.</p>
+</main>
+<script>
+{POINTING}
+</script>
+</body>
 </html>
 """
 
@@ -349,35 +604,93 @@ def write_run(root: str, session: Any, rows: Iterable[Mapping[str, Any]], record
     return run_folder(root, session, record)
 
 
-def board_temp(rows: Iterable[Mapping[str, Any]]) -> str:
+# The Board's page when this folder has no checked step yet (ASAG-304): what is missing, the next step, and the
+# built-in demo under a heading that names it. Nothing above that heading is a number.
+NO_TASK = "No task has been checked in this folder yet."
+NO_STEP = "No step of this task has been checked yet."  # a record is here (band-words.md row 1)
+NEXT_STEP = ("Next step: give your agent the task with its limit or its date. As-Agreed writes down what was agreed, "
+             "checks each step against it, and this page then shows your own task.")
+DEMO_HEADING = "The built-in demo: an invented order, not your task"
+
+
+def _own_json(path: str) -> Any:
+    with os.fdopen(_own_file(None, path, os.O_RDONLY), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def no_task_page(line: str = NO_TASK) -> str:
+    """The no-task page, with the demo's outcome view, run in a temporary folder of its own that is then removed."""
+    import contextlib
+    import io
+    from . import outcome
+    from .demo import run_outcome_demo
+    with tempfile.TemporaryDirectory(prefix="as-agreed-board-demo-") as work, \
+            contextlib.redirect_stdout(io.StringIO()):
+        run_outcome_demo(out_dir=work, quiet=True)
+        folder = os.path.join(work, FOLDER)
+        rec, binding = _own_json(os.path.join(folder, "record.json")), _own_json(os.path.join(folder, "binding.json"))
+        receipts = read_rows(os.path.join(folder, "runs", "example", outcome.RECEIPTS), own=True)
+        demo = outcome.body(rec, outcome.classify(rec, receipts, root=work, binding=binding), receipts, top="h3")
+    # at 390 px nothing is wider than the screen: each table scrolls in its own box, as the drawing does (walk 3)
+    demo = [x.replace("<table", '<div class="scroll"><table').replace("</table>", "</table></div>") for x in demo]
+    e = lambda s: html.escape(s, quote=True)  # noqa: E731
+    return outcome.page("As-Agreed Board", [
+        '<p class="sub">As-Agreed &middot; Board</p>', f"<h1>{e(line)}</h1>", f"<p>{e(NEXT_STEP)}</p>",
+        "<p>Below, the built-in demo shows what this page looks like once a task has been checked.</p>",
+        f'<h2 class="demo">{e(DEMO_HEADING)}</h2>',
+        '<p class="sub">Every term, hand-off and amount below belongs to the demo\'s invented order, run on its own '
+        "in a temporary folder. None of it is yours.</p>", *demo], style="body{overflow-wrap:anywhere}")
+
+
+def board_page(ledger: str, rows: Sequence[Mapping[str, Any]] = ()) -> str:
+    """The page the Board button opens (ASAG-304), for the run folder that holds `ledger`: the designer's Sankey
+    (`board_html`, M3, on Yuri's yes to ASAG-298's design), fed by the ledger the button already reads; before any
+    checked term, the no-task page with the demo (no step yet when the project has a record). Nothing else of the run
+    folder is read: not its receipts, not its own pages."""
+    run = os.path.dirname(os.path.abspath(ledger))
+    folder = os.path.dirname(os.path.dirname(run))
+    if state(rows)["terms"]:
+        return board_html(rows, title=ledger)
+    return no_task_page(NO_STEP if os.path.lexists(os.path.join(folder, "record.json")) else NO_TASK)
+
+
+def board_temp(rows: Iterable[Mapping[str, Any]], ledger: Optional[str] = None) -> str:
     """The Board page in a new private file (0o600) of the system's temporary folder; its path. The Board button
-    opens this, built at the click, never the run folder's `board.html`, which the agent can rewrite."""
+    opens this, built at the click, never the run folder's `board.html` or `statement.html`, which the agent can
+    rewrite. With `ledger`, the page is `board_page`'s."""
+    rows = list(rows)
+    text = board_page(ledger, rows) if ledger is not None else board_html(rows)
     fd, path = tempfile.mkstemp(prefix="as-agreed-board-", suffix=".html")
     with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(board_html(rows))
+        f.write(text)
     return path
 
 
 def main(path: str, board: Optional[str] = None, board_temp_: bool = False) -> int:
     """`board_temp_` (the button's own call): the ledger is read only as a regular file, never through a link, and the
-    page goes to a new private file whose path the JSON gives as `board`; with no ledger yet, the page says no term
-    was checked yet."""
+    page goes to a new private file whose path the JSON gives as `board`; with no ledger yet, the page is the no-task
+    page (ASAG-309, ASAG-304)."""
     try:
-        rows = read_rows(path, own=board_temp_)
-    except FileNotFoundError:
-        if not board_temp_:
-            print(f"as-agreed band: {path} cannot be read: no such file", file=sys.stderr)
-            return 2
-        rows = []  # the record is drafted, no call was checked yet: the page says so (ASAG-309)
+        try:
+            rows = read_rows(path, own=board_temp_)
+        except FileNotFoundError:
+            if not board_temp_:
+                print(f"as-agreed band: {path} cannot be read: no such file", file=sys.stderr)
+                return 2
+            rows = []  # the record is drafted, no call was checked yet: the page says so (ASAG-309)
+        out = state(rows)
+        if board_temp_:
+            out["board"] = board_temp(rows, ledger=path)
+        page = board_page(path, rows) if board else ""
     except OSError as e:
         why = "a link, not a regular file" if e.errno == errno.ELOOP else (e.strerror or str(e))
         print(f"as-agreed band: {path} cannot be read: {why}", file=sys.stderr)
         return 2
+    except ValueError as e:  # a record or receipt that is not JSON: the button's toast says the page was not built
+        print(f"as-agreed band: the Board page for {path} was not built: {e}", file=sys.stderr)
+        return 2
     if board:
         with open(board, "w", encoding="utf-8") as f:
-            f.write(board_html(rows))
-    out = state(rows)
-    if board_temp_:
-        out["board"] = board_temp(rows)
+            f.write(page)
     print(json.dumps(out, ensure_ascii=False))
     return 0

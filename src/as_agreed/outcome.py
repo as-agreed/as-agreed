@@ -354,10 +354,32 @@ U, GAP, TOP, W = 28, 14, 40, 14
 X = (40, 430, 820)
 
 
-def _ribbon(x1: float, a1: float, b1: float, x2: float, a2: float, b2: float, fill: str, op: float) -> str:
+def _ribbon(x1: float, a1: float, b1: float, x2: float, a2: float, b2: float, fill: str, op: float,
+            title: str = "") -> str:
+    """One band; `title`, what pointing at it shows (ASAG-298's design, as a native tooltip)."""
     m = (x1 + x2) / 2
     return (f'<path d="M{x1},{a1:.1f} C{m},{a1:.1f} {m},{a2:.1f} {x2},{a2:.1f} L{x2},{b2:.1f} C{m},{b2:.1f} {m},'
-            f'{b1:.1f} {x1},{b1:.1f} Z" fill="{fill}" fill-opacity="{op}"/>')
+            f'{b1:.1f} {x1},{b1:.1f} Z" fill="{fill}" fill-opacity="{op}"><title>{_e(title)}</title></path>')
+
+
+def _did(t: Dict[str, Any]) -> str:
+    """What As-Agreed did with a term, in the page's words."""
+    if t["after_hold"]:
+        return "As-Agreed held an earlier try; the step ran again with the agreed value"
+    if t["status"] in (LOST, CHANGED):
+        return "As-Agreed held the step" if t["held"] else "As-Agreed wrote it down; the step went on"
+    if t["status"] == KEPT:
+        return "kept as agreed"
+    return f"not proven: {t.get('reason') or 'no proof came'}"
+
+
+def _pointing(t: Dict[str, Any]) -> str:
+    parts = [t["act"]]
+    if t.get("agreed"):
+        parts.append(f"agreed {t['agreed']}")
+    if t.get("arrived"):
+        parts.append(f"arrived {t['arrived']}")
+    return "; ".join(parts + [_did(t)])
 
 
 def sankey(terms: Sequence[Dict[str, Any]]) -> str:
@@ -396,7 +418,8 @@ def sankey(terms: Sequence[Dict[str, Any]]) -> str:
     a = ay
     for i, s in enumerate(steps):
         m = len(buckets[s])
-        svg.append(_ribbon(X[0] + W, a, a + m * U, X[1], sy[i], sy[i] + m * U, c["agreed"], .18))
+        svg.append(_ribbon(X[0] + W, a, a + m * U, X[1], sy[i], sy[i] + m * U, c["agreed"], .18,
+                           f"{_plural(m)} owed at {s[1]}: {_names(buckets[s])}"))
         a += m * U
     oin = list(oy)
     calls = []
@@ -415,7 +438,9 @@ def sankey(terms: Sequence[Dict[str, Any]]) -> str:
                     calls.append((y + h / 2, f"{len(group)} kept after a hold here"))
                 if k in (LOST, CHANGED):
                     calls.append((y + h / 2, f"{_names(group, 2)} {k} here"))
-                svg.append(_ribbon(X[1] + W, y, y + h, X[2], oin[j], oin[j] + h, fill, op))
+                svg.append(_ribbon(X[1] + W, y, y + h, X[2], oin[j], oin[j] + h, fill, op,
+                                   f"{s[1]} -> {LABELS[k]}, {_plural(len(group))}. "
+                                   + " | ".join(_pointing(t) for t in group)))
                 y += h
                 oin[j] += h
     svg.append(f'<rect x="{X[0]}" y="{ay:.1f}" width="{W}" height="{n * U}" fill="{c["agreed"]}"/>')
@@ -510,11 +535,25 @@ def _title(record: Dict[str, Any]) -> str:
 
 
 def render(record: Dict[str, Any], terms: Sequence[Dict[str, Any]], receipts: Sequence[Dict[str, Any]] = ()) -> str:
+    return page(f"What arrived as agreed: {_title(record)}", body(record, terms, receipts))
+
+
+def page(title: str, parts: Sequence[str], style: str = "") -> str:
+    """One offline page: inline style (`style` added after the page's own), no script, nothing loaded."""
+    return ("<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" "
+            "content=\"width=device-width, initial-scale=1\">"
+            f"<title>{_e(title)}</title><style>{STYLE}{style}</style></head><body>\n" + "\n".join(parts)
+            + "\n</body></html>\n")
+
+
+def body(record: Dict[str, Any], terms: Sequence[Dict[str, Any]], receipts: Sequence[Dict[str, Any]] = (),
+         top: str = "h1") -> List[str]:
+    """The outcome view's parts, its title in `top` (the Board's no-task page puts the demo's under its own)."""
     n = len(terms)
     title = f"What arrived as agreed: {_title(record)}"
     at = str(record.get("confirmed_at") or "")[:16].replace("T", " ")
     cls, line = status_line(terms)
-    body = [f"<h1>{_e(title)}</h1>",
+    body = [f"<{top}>{_e(title)}</{top}>",
             f'<p class="sub">{_plural(n)} confirmed {_e(at)} · {_plural(len(hand_offs(receipts)), "hand-off")} · '
             "read from the record and each hand-off by code</p>",
             f'<p class="status {cls}">{_e(line)}</p>']
@@ -528,6 +567,8 @@ def render(record: Dict[str, Any], terms: Sequence[Dict[str, Any]], receipts: Se
                 f'data-lost="{counts[LOST]}" data-not-proven="{counts[NOT_PROVEN]}">'
                 + " · ".join(f"{_e(LABELS[k])}: {counts[k]}" for k in OUTCOMES) + "</p>")
     body.append(sankey(terms))
+    if terms:
+        body.append('<p class="sub">Point at a band to read what was agreed, what arrived and what As-Agreed did.</p>')
     body.append(_table(terms))
     if receipts:
         body.append(_detail(receipts))
@@ -540,10 +581,7 @@ def render(record: Dict[str, Any], terms: Sequence[Dict[str, Any]], receipts: Se
                 "<li><b>Lost</b>: the term was owed at a hand-off and no entry arrived there.</li>"
                 "<li><b>Not proven</b>: no proof at the agreed level: no proof came, or a person has not answered "
                 "yet. It may still have arrived.</li></ul>")
-    return ("<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" "
-            "content=\"width=device-width, initial-scale=1\">"
-            f"<title>{_e(title)}</title><style>{STYLE}</style></head><body>\n" + "\n".join(body)
-            + "\n</body></html>\n")
+    return body
 
 
 def write_session(root: str, session: Any, folder: str, record: Optional[str] = None) -> Optional[str]:

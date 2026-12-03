@@ -138,7 +138,7 @@ class BoardBeforeTheFirstCheckedCall(unittest.TestCase):
             self.assertEqual(code, 0)
             page = json.loads(out.getvalue())["board"]
             try:
-                self.assertIn("No binding term was checked in this task yet", Path(page).read_text())
+                self.assertIn(band.NO_TASK, Path(page).read_text())  # ASAG-304 M1: the no-task page, with the demo
             finally:
                 os.unlink(page)
         finally:

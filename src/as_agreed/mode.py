@@ -97,7 +97,7 @@ HELP = ("  /as-agreed watch       Watch: shows and counts each break, stops noth
         "  /as-agreed ask         Ask me: asks you at each break.",
         "  /as-agreed proactive   Proactive: stops the step and has the agent redo it, then asks you after 2 tries.",
         "Switch: type one of these lines, or click the mode on the band. Only you switch it, never the agent.",
-        "Board: the Board button on the band, once a step has been checked.",
+        "Board: the Board button on the band, from the first screen.",
         "Statement: run `as-agreed statement <folder>` in your terminal; it writes the Statement page.")
 NO_RECORD_YET = "No record in this folder yet. The mode you pick is kept for the record drafted here."
 
