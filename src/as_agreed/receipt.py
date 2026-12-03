@@ -358,6 +358,21 @@ def _line(c: Commitment, path: str, values: Mapping[str, Any], evidence: Mapping
     return TermLine(c.commitment_id, path, owed, value, CHANGED, f"{f.drift_class}: {f.reason}", ev, ran_by)
 
 
+PASSED_ON = "passed on in a brief as agreed; a brief is not a result, so no result was checked here"
+
+
+def passed_on(receipt: "Receipt") -> "Receipt":
+    """The receipt of a brief (`sets_terms`): a line that would read kept reads unchecked, with PASSED_ON as its
+    reason, since a brief only passes the terms on and kept means a checked result (ASAG-310, ASAG-318); a change or a
+    loss stays as it is. The receipt's id is made again over the new lines."""
+    lines = tuple(TermLine(x.commitment_id, x.field, x.owed, x.value, UNCHECKED, PASSED_ON, x.evidence, x.ran_by)
+                  if x.status in (KEPT, CARRIED_BY_OTHER) else x for x in receipt.lines)
+    if lines == receipt.lines:
+        return receipt
+    return _make(receipt.hop, receipt.record_ref, receipt.at, receipt.delivers, dict(receipt.obligors), lines,
+                 receipt.fields, receipt.from_record, receipt.screened, receipt.grades)
+
+
 def _party(c: Commitment, x: TermLine) -> TermLine:
     """A passed line run by another agent than the obligor of record is carried, never held (D-374)."""
     if x.ran_by and _name(x.ran_by) != _name(c.obligor):

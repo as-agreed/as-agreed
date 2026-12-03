@@ -411,7 +411,7 @@ def _checked(event: Dict[str, Any], root: str, call: int, rows_out: Optional[Lis
     binding = dict(step.get("binding") or {}, serves=owed)
     link = f"{tool}#{call}@1"
     hop = dict(step=secure.step_name(step, index), owed=owed, outputs=outputs, delivery=delivery, record=rec,
-               tool=tool, tool_input=tool_input, path=path)
+               tool=tool, tool_input=tool_input, path=path, kind=binding.get("kind"))
     # the receipt and its grades, once, before the decision (ASAG-292): a short grade of an owed criterion can ask
     hop["receipt"], grades = _receipt(root, hop)
     short = _short(grades, rec, binding.get("kind"))
@@ -818,7 +818,7 @@ def _write_receipt(root: str, session: Any, record: Optional[str], info: Dict[st
     if receipt is None:  # no receipt was built: none is written
         return
     line = {"ts": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"), "call": call,
-            "step": info["step"], "decision": decision, "verdict_ms": verdict_ms,
+            "step": info["step"], "kind": info.get("kind"), "decision": decision, "verdict_ms": verdict_ms,
             "since_confirm_s": _since_confirm(rec), "receipt": receipt.to_dict()}
     with _Run(root, session, make=True, record=record) as run:
         fd = _own_file(run, "receipts.jsonl", os.O_WRONLY | os.O_APPEND | os.O_CREAT)
@@ -833,7 +833,7 @@ def _receipt(root: str, hop: Dict[str, Any]) -> Tuple[Any, Optional[Tuple[Any, .
     result. A delivery that cannot be read as a receipt gives its unreadable receipt and None (ASAG-295); a grading that fails gives the receipt
     without grades and None, which asks on a step that takes effect (`_short`)."""
     from . import grade
-    from .receipt import read_hop, with_grades
+    from .receipt import passed_on, read_hop, with_grades
     from .screen import on_receipt
     rec = hop["record"]
     engine = {"commitments": [engine_view(c) for c in rec.get("commitments") or []]}
@@ -843,6 +843,8 @@ def _receipt(root: str, hop: Dict[str, Any]) -> Tuple[Any, Optional[Tuple[Any, .
     except Exception as e:  # noqa: BLE001 (the proof could not be established: the line says so, with no grade)
         return _unreadable(rec, hop["step"], hop["owed"], e), None
     receipt = on_receipt(receipt, _screened(root, engine, hop))
+    if hop.get("kind") == "sets_terms":  # a brief passes the terms on; only a checked result is kept (ASAG-318)
+        receipt = passed_on(receipt)
     try:
         grades = tuple(grade.check_grades(engine, receipt, root=root))
         return with_grades(receipt, [g.to_dict() for g in grades]), grades

@@ -69,7 +69,7 @@ class UnreadableDeliveryWritesOneLine(unittest.TestCase):
         self.assertEqual(len(rows), 1, "one line per bound hand-off")
         row = rows[0]
         self.assertIn(row["decision"], decision, "the line's decision is the one the hook gave")
-        self.assertEqual({"ts", "call", "step", "decision", "verdict_ms", "since_confirm_s", "receipt"}, set(row))
+        self.assertEqual({"ts", "call", "step", "kind", "decision", "verdict_ms", "since_confirm_s", "receipt"}, set(row))
         self.assertEqual(pairs(row), pairs(readable[0]), "every owed term, as a readable delivery names them")
         r = Receipt.from_dict(row["receipt"])  # a real receipt: it round-trips
         self.assertEqual(r.to_dict(), row["receipt"])

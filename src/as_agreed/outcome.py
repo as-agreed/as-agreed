@@ -32,6 +32,7 @@ import os
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import secure
+from .receipt import PASSED_ON
 
 __all__ = ["KEPT", "CHANGED", "LOST", "NOT_PROVEN", "AT_END", "classify", "render", "write_session"]
 
@@ -130,16 +131,22 @@ def classify(record: Dict[str, Any], receipts: Sequence[Dict[str, Any]], *, root
              binding: Any = None) -> List[Dict[str, Any]]:
     """One outcome per term of the record, in record order. `receipts`: the rows of receipts.jsonl, in order."""
     order = hand_offs(receipts)
+    steps_ = (binding or {}).get("steps") if isinstance(binding, dict) else None
+    bound_briefs = {secure.step_name(st, i) for i, st in enumerate(steps_ or []) if isinstance(st, dict)
+                    and (st.get("binding") or {}).get("kind") == "sets_terms"}  # receipts written before ASAG-318
     out = []
     for c in record.get("commitments") or []:
         if not isinstance(c, dict):
             continue
         cid = str(c.get("commitment_id"))
         per_step: Dict[str, List[Tuple[Dict[str, Any], str]]] = {}
+        briefs = set(bound_briefs)  # steps bound as briefs: they pass the terms on, and a term is kept only by a result (ASAG-318)
         for r in receipts:
             for x in (r.get("receipt") or {}).get("lines") or []:
                 if x.get("commitment_id") == cid:
                     per_step.setdefault(r.get("step"), []).append((x, r.get("decision")))
+                    if r.get("kind") == "sets_terms" or x.get("reason") == PASSED_ON:
+                        briefs.add(r.get("step"))
         row: Dict[str, Any] = {"commitment_id": cid, "act": str(c.get("act") or cid),
                                "modality": str(c.get("modality") or "").upper(), "after_hold": False, "held": False,
                                "proven_by": secure.plain_route(c) or "no proof route", "agreed": "", "arrived": ""}
@@ -159,7 +166,16 @@ def classify(record: Dict[str, Any], receipts: Sequence[Dict[str, Any]], *, root
             row.update(status=x["status"], where=bad, held=decision == "hold", reason=x.get("reason", ""),
                        agreed=_value(x.get("field", ""), x.get("owed")), arrived=_value(x.get("field", ""),
                                                                                          x.get("value")))
-        elif steps and all(finals[s][0].get("status") in ("kept", "carried_by_other") for s in steps):
+        elif steps and all(s in briefs for s in steps) and all(finals[s][0].get("status") not in (CHANGED, LOST)
+                                                               for s in steps):
+            x = finals[steps[-1]][0]
+            row.update(status=NOT_PROVEN, where=steps[-1], reason=f"{PASSED_ON}; no result of a step that owes it "
+                                                                   f"was checked", agreed=_value(x.get("field", ""),
+                                                                                                 x.get("owed")),
+                       arrived="nothing proven")
+        elif steps and all(finals[s][0].get("status") in ("kept", "carried_by_other") or
+                           (s in briefs and finals[s][0].get("status") == "unchecked") for s in steps):
+            steps = [s for s in steps if s not in briefs]  # kept where a result was checked, never at a brief
             again = next((s for s in steps if any(x.get("status") in (CHANGED, LOST) for x, _ in per_step[s][:-1])),
                          None)
             x = finals[steps[-1]][0]

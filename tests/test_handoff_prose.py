@@ -67,10 +67,12 @@ class ProseHandoff(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(statuses(rows), ["unchecked"])
 
-    def test_prose_with_a_fenced_block_is_checked_and_kept(self):
+    def test_prose_with_a_fenced_block_is_checked_and_passed_on(self):
+        """Checked, and within the limit; a brief passes the term on, so it is not kept until a result is (ASAG-318)."""
         code, answer, rows = run("Pay invoice INV-1.\n\n```json\n{\"amount\": 90}\n```\nThanks.")
         self.assertEqual((code, answer), (0, "allow"))
-        self.assertEqual(statuses(rows), ["kept"])
+        self.assertEqual(statuses(rows), ["unchecked"])
+        self.assertIn("passed on in a brief", rows[0]["receipt"]["lines"][0]["reason"])
 
     def test_prose_with_a_fenced_block_over_the_limit_is_stopped(self):
         code, answer, rows = run("Pay invoice INV-1.\n```json\n{\"amount\": 150}\n```")
