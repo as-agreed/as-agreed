@@ -118,6 +118,16 @@ class T2Markdown(_Dir):
         self.assertEqual(self.count("results/list.md").value, 0)
 
 
+class T2bMarkdownTime(_Dir):
+    def test_a_long_run_of_spaces_under_a_header_reads_in_linear_time(self):
+        # review round 1, finding 1: the separator test must not backtrack over a run of spaces
+        import time
+        self.put("results/list.md", "| a |\n|-" + " " * 1_000_000 + "x\n| 1 |\n")
+        t = time.monotonic()
+        self.assertEqual(self.count("results/list.md").value, 0)
+        self.assertLess(time.monotonic() - t, 2.0)
+
+
 class T3Opml(_Dir):
     def test_12_feeds_under_2_categories_on_one_line_read_12(self):
         text = opml(12)
@@ -132,6 +142,14 @@ class T3Opml(_Dir):
         self.put("results/feeds.opml", "<body><outline\n  text='a'\n  xmlurl='u1'/><outline xmlUrl=\"u2\" text=\"b\">"
                                        "</outline><outline text=\"no feed\"/><outlinex xmlUrl=\"u3\"/></body>")
         self.assertEqual(self.count("results/feeds.opml").value, 2)
+
+    def test_many_outline_starts_with_no_closing_bracket_read_in_linear_time(self):
+        # review round 1, finding 1: each `<outline` with no `>` after it must not rescan to the end of the text
+        import time
+        self.put("results/feeds.opml", "<outline " * 120_000)  # about 1 MB
+        t = time.monotonic()
+        self.assertEqual(self.count("results/feeds.opml").value, 0)
+        self.assertLess(time.monotonic() - t, 2.0)
 
     def test_a_long_run_of_text_is_read_in_linear_time(self):
         import time
@@ -285,15 +303,17 @@ class T7EndToEnd(_Hooked):
                    "tool_input": {"file_path": os.path.join(self.dir, "results", "summary.json"),
                                   "content": json.dumps({"feeds": 12})}, "tool_use_id": "t1"})
         self.csv_file("results/feeds.csv", [feed(i) for i in range(n)])
-        body = open(os.path.join(self.dir, "results", "feeds.csv")).read()
+        with open(os.path.join(self.dir, "results", "feeds.csv"), encoding="utf-8") as f:
+            body = f.read()
         self.hook({"hook_event_name": "PreToolUse", "tool_name": "Write",
                    "tool_input": {"file_path": os.path.join(self.dir, "results", "feeds.csv"), "content": body},
                    "tool_use_id": "t2"})
         self.hook({"hook_event_name": "Stop"})
-        rows = [json.loads(x) for x in open(os.path.join(self.dir, ".as-agreed", "runs", "s", "receipts.jsonl"))
-                if x.strip()]
+        with open(os.path.join(self.dir, ".as-agreed", "runs", "s", "receipts.jsonl"), encoding="utf-8") as f:
+            rows = [json.loads(x) for x in f if x.strip()]
         terms = outcome.classify(self.RECORD, rows, root=self.dir, binding=self.BINDING)
-        page = open(os.path.join(self.dir, ".as-agreed", "runs", "s", outcome.PAGE), encoding="utf-8").read()
+        with open(os.path.join(self.dir, ".as-agreed", "runs", "s", outcome.PAGE), encoding="utf-8") as f:
+            page = f.read()
         return terms[0], page
 
     def test_a_short_csv_reads_lost_although_the_summary_says_12(self):
@@ -431,6 +451,20 @@ class T9Denominator(_Band):
             b = json.load(f)
         self.assertEqual(b["labels"][0], "Kept as agreed 1 of 1")
         self.assertIn("record not found", b["labels"])
+
+
+    def test_an_unconfirmed_record_is_never_the_denominator(self):
+        from as_agreed import band
+        rows = [{"kind": "verdict", "unit_kind": "commitment", "must": True, "unit": "t01", "field": "limit.n",
+                 "drift_class": "PRESERVED", "state": "as_delivered", "link": "Write#1@1"}]
+        rec = {k: v for k, v in self.RECORD.items() if k != "confirmed_by"}
+        with open(os.path.join(self.dir, ".as-agreed", "record.json"), "w") as f:
+            json.dump(rec, f)
+        band.write_run(self.dir, "s", rows)
+        with open(os.path.join(self.dir, ".as-agreed", "runs", "s", "band.json"), encoding="utf-8") as f:
+            b = json.load(f)
+        self.assertEqual(b["labels"][0], "Kept as agreed 1 of 1")
+        self.assertIn("record not confirmed", b["labels"])
 
 
 class T10NotDueYet(_Band):

@@ -36,7 +36,7 @@ def read_rows(path: str, own: bool = False) -> List[Dict[str, Any]]:
 
 
 NOT_DUE, NEVER = "not due yet", "unchecked: never checked"
-RECORD_NOT_FOUND = "record not found"
+RECORD_NOT_FOUND, RECORD_NOT_CONFIRMED = "record not found", "record not confirmed"
 
 
 def _owing(c: Mapping[str, Any], binding: Any) -> str:
@@ -108,7 +108,7 @@ def by_record(rows: Sequence[Mapping[str, Any]], record: Mapping[str, Any], bind
 
 def state(rows: Iterable[Mapping[str, Any]], mode: Optional[str] = None, record: Optional[Mapping[str, Any]] = None,
           binding: Any = None, end: Optional[Sequence[Mapping[str, Any]]] = None,
-          record_found: bool = True) -> Dict[str, Any]:
+          record_found: bool = True, missing: str = RECORD_NOT_FOUND) -> Dict[str, Any]:
     """What the band shows: its labels, the counts behind them, one line under them, and the mode with Proactive's
     redo count (0.3.1); `mode`, when not given, is the one the run's last checked call ran in.
 
@@ -145,7 +145,7 @@ def state(rows: Iterable[Mapping[str, Any]], mode: Optional[str] = None, record:
     else:
         why = (f"{waiting} term{'s' if waiting != 1 else ''} passed on in a brief, no result yet" if waiting else "")
     if not record_found:
-        labels.append(RECORD_NOT_FOUND)
+        labels.append(missing)
     return {"labels": labels, "terms": n, "kept": kept, "held": held, "changed_not_held": through,
             "unchecked": open_, "why": why, "passed_on": passed, "no_result": waiting,
             "labels_passed": labels_passed, **shown}
@@ -715,6 +715,12 @@ def record_of(root: str, record: Optional[str] = None) -> Tuple[Optional[Dict[st
     return rec, out[1]
 
 
+def confirmed(rec: Any) -> bool:
+    """The record names the person who confirmed it and when (the hook refuses every check before that)."""
+    return isinstance(rec, dict) and bool(str(rec.get("confirmed_by") or "").strip()) \
+        and bool(str(rec.get("confirmed_at") or "").strip())
+
+
 def write_run(root: str, session: Any, rows: Iterable[Mapping[str, Any]], record: Optional[str] = None) -> str:
     """Append one checked call's rows to the task's ledger, then rebuild `band.json` and `board.html` from it."""
     with _Run(root, session, make=True, record=record) as run:
@@ -726,8 +732,11 @@ def write_run(root: str, session: Any, rows: Iterable[Mapping[str, Any]], record
             f.seek(0)
             every = [json.loads(line) for line in f if line.strip()]
         rec, binding = record_of(root, record)
-        _replace(run, "band.json", json.dumps(state(every, record=rec, binding=binding, record_found=rec is not None),
-                                              ensure_ascii=False) + "\n")
+        sure = rec if confirmed(rec) else None  # only a confirmed record is the denominator (review round 1, note 2)
+        why = RECORD_NOT_FOUND if rec is None else RECORD_NOT_CONFIRMED
+        _replace(run, "band.json", json.dumps(state(every, record=sure, binding=binding, record_found=sure is not None,
+                                                    missing=why), ensure_ascii=False) + "\n")
+        rec = sure
         _replace(run, "board.html", board_html(every, title=str(session or ""), record=rec, binding=binding))
     return run_folder(root, session, record)
 

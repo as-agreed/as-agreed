@@ -429,9 +429,21 @@ def run_check(check: Any, *, root: Optional[str], run_command: Optional[Runner] 
 
 ROW_FORMATS = {".csv": "csv", ".tsv": "tsv", ".md": "markdown table", ".markdown": "markdown table",
                ".jsonl": "json lines", ".ndjson": "json lines", ".json": "json", ".opml": "opml"}
-_MD_SEP = re.compile(r"^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$")
-# one `<outline` start tag: its name, then any characters but `>`; no nested quantifier, so the scan is linear
-_OUTLINE = re.compile(r"<outline(?=[\s/>])[^>]*>", re.I)
+_MD_CELL = re.compile(r":?-+:?")
+# one `<outline` start tag: its name, then any characters but `<` and `>`. A tag with no `>` stops at the next `<`, so
+# no part of the text is scanned twice (review of ASAG-344, round 1, finding 1)
+_OUTLINE = re.compile(r"<outline\b[^<>]*>", re.I)
+
+
+def _md_separator(line: str) -> bool:
+    """A markdown table's `|---|:--:|` line, read by splitting, not by one pattern: each cell, stripped, is dashes with
+    an optional colon at either end. Linear in the line's length (review round 1, finding 1)."""
+    t = line.strip()
+    if "-" not in t:
+        return False
+    t = t[1:] if t.startswith("|") else t
+    t = t[:-1] if t.endswith("|") else t
+    return all(_MD_CELL.fullmatch(cell.strip()) for cell in t.split("|"))
 _XML_URL = re.compile(r"\sxmlurl\s*=", re.I)
 
 
@@ -447,8 +459,7 @@ def _rows_of(text: str, fmt: str) -> Tuple[Optional[List[str]], str]:
     if fmt == "markdown table":
         lines, out, i = text.splitlines(), [], 0
         while i < len(lines):
-            if (lines[i].lstrip().startswith("|") and i + 1 < len(lines) and "-" in lines[i + 1]
-                    and _MD_SEP.match(lines[i + 1])):
+            if lines[i].lstrip().startswith("|") and i + 1 < len(lines) and _md_separator(lines[i + 1]):
                 i += 2
                 while i < len(lines) and lines[i].lstrip().startswith("|"):
                     out.append(lines[i])
