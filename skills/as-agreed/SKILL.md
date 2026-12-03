@@ -87,7 +87,7 @@ Then the person confirms. While the record is not confirmed, the hook asks the p
 
 Get the confirm with one call, `as-agreed show`, before any parallel work. Several calls at once, for example five `Agent` calls, get one question: the others are stopped with "waiting for the person's answer". Repeat them after the person answers.
 
-Do not confirm yourself. Do not run `as-agreed confirm`, and do not write `confirmed_by`, `confirmed_at` or a hash. The hook stops the plain forms of these calls, not every form. Do not change the record or the binding after the person allowed it, unless the person asks. After the confirm, the hook stops each file tool that changes the record or the binding. If either file still changes, the hook asks the person again at the next checked call, with what changed shown first: Allow confirms the new version, Deny keeps every checked call stopped. A call that cannot ask is stopped until the person confirms again.
+Do not confirm yourself. Do not run `as-agreed confirm`, and do not write `confirmed_by`, `confirmed_at` or a hash. The hook stops the plain forms of these calls, not every form. Do not change the record or the binding after the person allowed it, unless the person asks. After the confirm, the hook stops each file tool that changes the record or the binding. If either file still changes, the hook asks the person again at the next call, with what changed shown first, whether or not the binding names that call: Allow confirms the new version, Deny keeps every call stopped. A call that cannot ask is stopped until the person confirms again.
 
 ## 4. When the hook stops a call
 

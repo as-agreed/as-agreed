@@ -153,6 +153,35 @@ class ReconfirmInPlace(unittest.TestCase):
         self.assertEqual(decision, "ask")
         self.assertIn("cannot be read", why.split(" 1. ")[0])
 
+    # send-back 1, finding 1: a step re-pointed after Allow must not run its old path unasked
+    def test_a_step_re_pointed_after_allow_does_not_run_its_old_path_unasked(self):
+        self.agent_edits(lambda b: b["steps"][0].update(path="*/elsewhere/never.json"), "binding.json")
+        for tid in ("toolu_14", "toolu_15"):
+            decision, why = self.decision(self.call(event("faithful", tool_use_id=tid)))
+            self.assertIn(decision, ("ask", "deny"), tid)  # never runs unasked while the change is not confirmed
+        decision, why = self.decision(self.call(event("faithful")))  # a call that cannot ask
+        self.assertEqual(decision, "deny")
+
+    def test_while_changed_any_call_that_can_ask_asks_and_shows_the_binding_change(self):
+        self.agent_edits(lambda b: b["steps"][0].update(path="*/elsewhere/never.json"), "binding.json")
+        ls = {"session_id": "example", "hook_event_name": "PreToolUse", "tool_name": "Bash",
+              "tool_use_id": "toolu_16", "tool_input": {"command": "ls"}}
+        decision, why = self.decision(self.call(ls))
+        self.assertEqual(decision, "ask", why)
+        top = why.split(" 1. ")[0]
+        self.assertIn("*/outbox/payment.json", top)
+        self.assertIn("*/elsewhere/never.json", top)
+
+    def test_allow_at_an_unbound_call_confirms_the_change_then_work_is_checked(self):
+        self.lower_the_limit()
+        ls = {"session_id": "example", "hook_event_name": "PreToolUse", "tool_name": "Bash",
+              "tool_use_id": "toolu_17", "tool_input": {"command": "ls"}}
+        self.assertEqual(self.decision(self.call(ls))[0], "ask")
+        self.post(ls)
+        self.assertIsNone(capture.stale(self.folder, self.rec()))
+        self.assertIsNone(self.decision(self.call(dict(ls, tool_use_id="toolu_18")))[0])  # unbound again: runs
+        self.assertEqual(self.decision(self.call(event("widened", tool_use_id="toolu_19")))[0], "deny")
+
     def test_a_call_with_no_id_keeps_the_terminal_path(self):
         self.lower_the_limit()
         decision, why = self.decision(self.call(event("faithful")))
@@ -170,7 +199,7 @@ class TheAgentIsToldOnce(unittest.TestCase):
             self.assertIn("then ask once", text)
             self.assertIn("Do not change the record or the binding after the person allowed it, unless the person "
                           "asks", text)
-        self.assertIn("asks the person again at the next checked call", " ".join(skill.split()))
+        self.assertIn("asks the person again at the next call", " ".join(skill.split()))
         self.assertNotIn("the hook stops every call until the person confirms again", " ".join(skill.split()))
 
 

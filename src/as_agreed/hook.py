@@ -26,7 +26,7 @@ same call, by its tool_use_id, writes the confirm if the two files are still the
 term is refused, not asked; the guard is that the agent cannot know a call's id before it is made), or, as in 0.1.0 to 0.1.2, `confirmed_by` by hand; a file tool is judged on the record it would leave.
 An agent's call whose text runs confirm is denied (not one that builds the command at run time). After a
 confirm that wrote the two hashes, while `record.json` or `binding.json` no longer matches its hash, whoever changed
-it, the next checked call asks the person again with what changed shown first (ASAG-318; the confirm keeps a copy,
+it, the next call, bound or not, asks the person again with what changed shown first (ASAG-318; the confirm keeps a copy,
 `confirmed-copy.json`, read only when its hashes match), and a call that cannot ask is denied, until the person
 confirms again. Once confirmed, file tools may not change `record.json` or
 `binding.json`, and, for a record found
@@ -344,6 +344,7 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
                                f"`as-agreed show` and confirms it again: Allow at the next checked call in Claude "
                                f"Code, or `as-agreed confirm` in their own terminal"] + route[1][1:], []
         confirmed = False  # from here on it is a draft: shown, then confirmed by the person's Allow or refused
+    restale = bool(changed)  # while it differs from what was confirmed, no call runs unasked (send-back 1, finding 1)
     if aimed:
         return "unbound", [], []  # drafting or repairing the two files before the person confirms them
     # 0.3.2: the agent shows the record and the person confirms it here; when it cannot ask, show runs as before
@@ -360,7 +361,8 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
         return "refused", [f"as-agreed: {where}binding.json cannot be read ({type(e).__name__}); repair it "
                            f"with a file tool"], []
     if step is None:
-        return "unbound", [], []
+        # a call the changed binding no longer names (a step re-pointed or dropped) is asked too, never let through
+        return _asked(folder, where, rec, conf, info) if restale else ("unbound", [], [])
     if not confirmed:
         refusal = _ask_route(event, folder, where, rec, conf)
         if refusal:

@@ -557,10 +557,16 @@ def changed_lines(folder: str, rec: Dict[str, Any], binding: Any) -> List[str]:
     if others:
         out.append(f" - changed outside the terms: {_safe(', '.join(others))}")
     if binding_sha256(was) != binding_sha256(binding):
-        steps = lambda b: [canonical_sha256(x) for x in (b or {}).get("steps") or []] if isinstance(b, dict) else []  # noqa: E731
+        steps = lambda b: [x for x in (b or {}).get("steps") or [] if isinstance(x, dict)] if isinstance(b, dict) else []  # noqa: E731
         s0, s1 = steps(was), steps(binding)
-        out.append(f" - the binding changed: {len([x for x in s1 if x not in s0])} step(s) added or changed, "
-                   f"{len([x for x in s0 if x not in s1])} removed or changed")
+        h0, h1 = [canonical_sha256(x) for x in s0], [canonical_sha256(x) for x in s1]
+        said = lambda x: _safe(f"{x.get('name') or x.get('tool')} {x.get('path') or ''} "  # noqa: E731
+                               f"{(x.get('binding') or {}).get('kind') or ''} serves "
+                               f"{', '.join(map(str, (x.get('binding') or {}).get('serves') or [])) or 'nothing'}"
+                               .replace("  ", " "))
+        out.append(" - the binding changed:")
+        out += [f"   - step before: {said(x)}" for x, h in zip(s0, h0) if h not in h1]
+        out += [f"   - step now: {said(x)}" for x, h in zip(s1, h1) if h not in h0]
     return [head + ":"] + (out or [" - no term changed"])
 
 
