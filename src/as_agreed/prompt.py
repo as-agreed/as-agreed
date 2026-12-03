@@ -26,7 +26,9 @@ LINE = ("As-Agreed: this folder has no confirmed record. If this order has must 
         "show`, nor in the call that asks: make every change first, then run `as-agreed show` alone. Do not change the record or the binding after the person allowed it, "
         "unless the person asks. "
         "A brief only passes the terms on: bind each step whose result the next step uses, and the final deliverable, "
-        "as the write of its result file, so each result is checked against the record.")
+        "as the write of its result file, so each result is checked against the record. A step serves a term only "
+        "when what it writes or passes on holds every value of that term; a step that checks a value serves the "
+        "check's own term, not the term whose value it checks.")
 
 
 def confirmed(start: str) -> bool:

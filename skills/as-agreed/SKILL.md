@@ -45,7 +45,7 @@ The hook checks a tool call only when the folder where Claude Code starts has `.
 - Set `kind` to `takes_effect` for the call that does the work.
 - Set `kind` to `sets_terms` for a call that gives the task to a different agent.
 - Set `kind` to `mentions` for a call that must have no commitment.
-- `serves` gives the commitments that this step must have. `author` is the person or agent who writes the step.
+- `serves` gives the commitments that this step must have. A step serves a term only when what it writes or passes on holds every value of that term, each under its key: a check result with the amount and no currency does not serve a term on the amount and the currency. A step that checks a value serves the check's own term, not the term whose value it checks. The hook reads every key of each term a step serves, and a key that is missing reads lost. `author` is the person or agent who writes the step.
 
 When you give work to a subagent, bind that call too. Use the tool `Agent`, and read the JSON from `prompt`:
 
@@ -54,7 +54,7 @@ When you give work to a subagent, bind that call too. Use the tool `Agent`, and 
  "binding": {"serves": ["pay-invoice"], "kind": "sets_terms", "author": "main-agent"}}
 ```
 
-Write the prompt in plain words. End it with a `json` block that has the key of each term this step serves, for example `{"amount": 4200, "pay_by": "2026-12-15"}`. The hook checks the values in that block. A prompt with no block is not stopped. Then the receipt marks each term of the step as not checked.
+Write the prompt in plain words. End it with a `json` block that has every key of each term this step serves, for example `{"amount": 4200, "pay_by": "2026-12-15"}`. The hook checks the values in that block. A prompt with no block is not stopped. Then the receipt marks each term of the step as not checked.
 
 A brief only passes the terms on. The band counts its values as "passed on", never as "Kept as agreed": a value copied into a prompt shows that it was passed on, not that a result meets it.
 

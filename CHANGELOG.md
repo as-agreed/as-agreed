@@ -3,6 +3,7 @@
 ## Next patch
 
 - A script run on a file is checked on the file. A bound call such as `python3 pay.py work/instruction.json` is checked on the values in the JSON files it names. A value the hook cannot find there reads unchecked, never lost.
+- A step serves a term only when its result writes every value of that term. The skill and the prompt line now say so, and say that a step which checks a value serves the check's own term. A correct check result bound to the amount term no longer reads its currency as lost.
 
 ## 0.3.6, 2026-12-03
 
