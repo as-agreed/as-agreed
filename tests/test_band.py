@@ -31,8 +31,9 @@ FIX = ROOT / "tests" / "fixtures" / "band"
 MOCK = {"kept": ["Kept as agreed 2 of 2", "held 0", "unchecked 0"],
         "held": ["Kept as agreed 1 of 2", "held 1", "unchecked 0"],
         "unchecked": ["Kept as agreed 1 of 2", "held 0", "unchecked 1"]}
-WHY = {"kept": "", "held": "Held: pay, amount: 19800 where at most 18400 USD was agreed",
-       "unchecked": "1 term waits for your read · Board shows which"}
+# ASAG-350: the term in words, never its record id; the one term that waits, named
+WHY = {"kept": "", "held": "Held: amount: 19800 where at most 18400 USD was agreed",
+       "unchecked": "1 term waits for your read: amount"}
 LOADS = re.compile(r"src=|url\((?!#)|http")  # url(#id) names a pattern in the page itself: it loads nothing
 
 
@@ -109,7 +110,7 @@ class TheBand(unittest.TestCase):
                     "link": "brief#1@1", "drift_class": "WIDENED", "state": "as_briefed", "reason": "r"}]
         self.assertEqual(band.labels(through), ["Kept as agreed 0 of 1", "held 0", "unchecked 0",
                                                 "changed and not held 1, first at call 1"])
-        self.assertEqual(band.state(through)["why"], "Changed, not held: pay, amount: r")
+        self.assertEqual(band.state(through)["why"], "Changed, not held: amount: r")  # ASAG-350: no record id
 
     def test_no_checked_term_reads_as_such(self):
         self.assertEqual(band.labels([]), ["No binding term checked yet"])
@@ -313,7 +314,7 @@ class TheBoard(unittest.TestCase):
         html = band.board_html(rows("held"))
         lost = re.findall(r'<tr class="held">(.*?)</tr>', html, re.S)
         self.assertEqual(len(lost), 1)
-        self.assertIn("pay · limit: amount", lost[0])
+        self.assertIn("<td>Amount</td>", lost[0])  # ASAG-350: the term in words, no record id or field path
         self.assertIn("at most 18,400 USD", lost[0])  # agreed
         self.assertIn("19800", lost[0])               # arrived
         self.assertIn("the step was stopped", lost[0])
@@ -370,7 +371,7 @@ class TheBoard(unittest.TestCase):
         lead = re.search(r'<p class="lead">(.*?)</p>', band.board_html(rs)).group(1)
         self.assertNotIn("Nothing was lost", lead)
         self.assertIn("after a hold", lead)
-        self.assertIn("an earlier try of pay (limit: amount) was stopped", lead)
+        self.assertIn("an earlier try of amount was stopped", lead)  # ASAG-350: the term in words
         one = re.search(r'<p class="lead">(.*?)</p>', band.board_html(self.one_term(rs))).group(1)
         self.assertNotRegex(one, r"\b1 terms\b")
         self.assertIn("Kept as agreed 1 of 1 term,", one)
@@ -415,14 +416,14 @@ class TheBoard(unittest.TestCase):
         many = []
         for r in base:
             if r.get("kind") == "commitment":
-                many += [dict(r, commitment_id=f"term-{i}") for i in range(9)]
+                many += [dict(r, commitment_id=f"term-{i}", act=f"term-{i}") for i in range(9)]  # drawn by act
             elif r.get("kind") == "verdict" and r.get("unit") == "pay":
                 many += [dict(r, unit=f"term-{i}") for i in range(9)]
             else:
                 many.append(r)
         html = band.board_html(many)
         self.assertIn("3 more agreements", html)
-        drawn = re.findall(r'<text class="nl" [^>]*>term-(\d)', html)
+        drawn = re.findall(r'<text class="nl" [^>]*>Term-(\d)', html)
         self.assertEqual(sorted(set(drawn)), [str(i) for i in range(6)])
         self.assertEqual(html.count('class="band '), html.count('class="band-text"'))
 

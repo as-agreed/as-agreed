@@ -182,7 +182,7 @@ class ATwoStepChainIsCheckedAtBothResults(_Project):
         self.result("shortlist.json", GOOD)
         s = band.state(self.rows())
         self.assertEqual(s["changed_not_held"], 1)  # a loss no hold stopped stands, as before (Watch)
-        self.assertIn("Changed, not held: shortlist, close:", s["why"])  # band-words row 6 (ASAG-304 M2)
+        self.assertIn("Changed, not held: close:", s["why"])  # band-words row 6 (ASAG-304 M2); ASAG-350: no record id
 
 
 class TheAgentIsToldToBindResults(unittest.TestCase):
