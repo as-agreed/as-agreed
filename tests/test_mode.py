@@ -203,13 +203,12 @@ class TheSwitch(Example):
     """Done when 4: `/as-agreed <mode>` and the band click change the mode, and the band text shows it. The command and
     the click both run `as-agreed mode` (hooks/band/register.tsx); the module's own test drives the click."""
 
-    def test_no_word_prints_the_mode_and_the_three_choices(self):
+    def test_no_word_prints_the_help(self):
+        """ASAG-326 item 2: `/as-agreed` alone is help: the version, the mode, the three modes, how to switch, Board
+        and the Statement."""
+        from as_agreed import __version__
         out = self.cli("mode", "--project", self.dir)
-        self.assertEqual(out.splitlines(), [
-            "as-agreed: mode is Proactive. Choose with /as-agreed watch, ask or proactive:",
-            "  proactive  Proactive · fixes breaks",
-            "  ask        Ask me · you decide each break",
-            "  watch      Watch · nothing stopped"])
+        self.assertEqual(out.splitlines(), help_lines(__version__, "Proactive"))
 
     def test_a_word_sets_the_mode_and_says_so(self):
         out = self.cli("mode", "ask", "--project", self.dir)
@@ -249,6 +248,92 @@ class TheSwitch(Example):
             self.assertIn(f"'{label}'", tsx)
         self.assertIn("'as-agreed'", tsx)
         self.assertIn("'--next'", tsx)
+
+
+def help_lines(version, now, recorded=True):
+    lines = [f"As-Agreed {version}. Mode: {now}."]
+    if not recorded:
+        lines.append("No record in this folder yet. The mode you pick is kept for the record drafted here.")
+    return lines + [
+        "  /as-agreed watch       Watch: shows and counts each break, stops nothing.",
+        "  /as-agreed ask         Ask me: asks you at each break.",
+        "  /as-agreed proactive   Proactive: stops the step and has the agent redo it, then asks you after 2 tries.",
+        "Switch: type one of these lines, or click the mode on the band. Only you switch it, never the agent.",
+        "Board: the Board button on the band, once a step has been checked.",
+        "Statement: run `as-agreed statement <folder>` in your terminal; it writes the Statement page."]
+
+
+class BeforeARecord(Example):
+    """ASAG-326 item 1: in a folder with no record, the person's switch writes the folder's mode, says so in one line,
+    and the record drafted there later runs in it; the agent's own call cannot switch it there either."""
+
+    def setUp(self):
+        super().setUp()
+        self.empty = os.path.join(self.base, "empty")
+        os.mkdir(self.empty)
+
+    def test_a_switch_in_an_empty_folder_sets_the_mode_and_says_so_in_one_line(self):
+        out = self.cli("mode", "ask", "--project", self.empty)
+        self.assertEqual(out.strip().splitlines(), [
+            "as-agreed: mode is now Ask me. It is kept for the record drafted in this folder."])
+        self.assertEqual(mode.read(os.path.join(self.empty, ".as-agreed")), "ask")
+
+    def test_the_click_cycles_in_an_empty_folder_from_watch(self):
+        seen = []
+        for _ in range(3):
+            self.cli("mode", "--next", "--project", self.empty)
+            seen.append(mode.read(os.path.join(self.empty, ".as-agreed")))
+        self.assertEqual(seen, ["proactive", "ask", "watch"])
+
+    def test_the_help_in_an_empty_folder_says_there_is_no_record_yet(self):
+        from as_agreed import __version__
+        out = self.cli("mode", "--project", self.empty)
+        self.assertEqual(out.splitlines(), help_lines(__version__, "Watch", recorded=False))
+        self.assertFalse(os.path.exists(os.path.join(self.empty, ".as-agreed")))
+
+    def test_a_record_drafted_later_keeps_the_mode(self):
+        self.cli("mode", "ask", "--project", self.empty)
+        for name in os.listdir(self.folder):
+            if name != mode.FILE and os.path.isfile(os.path.join(self.folder, name)):
+                shutil.copy(os.path.join(self.folder, name), os.path.join(self.empty, ".as-agreed", name))
+        self.dir = self.empty
+        self.assertEqual(self.decision(self.call("dropped")), "ask")
+        self.assertEqual(self.band()["mode"], "ask")
+
+    def test_the_agent_cannot_switch_in_an_empty_folder(self):
+        self.dir = self.empty
+        for tool, tool_input in (("Bash", {"command": "as-agreed mode proactive"}),
+                                 ("Bash", {"command": "python3 -m as_agreed mode --next"}),
+                                 ("Bash", {"command": "echo '{}' > .as-agreed/mode.json"}),
+                                 ("Write", {"file_path": os.path.join(self.empty, ".as-agreed", "mode.json"),
+                                            "content": json.dumps({"mode": "watch"})})):
+            answer = self.call({"session_id": "example", "hook_event_name": "PreToolUse", "tool_name": tool,
+                                "tool_input": tool_input})
+            self.assertEqual(self.decision(answer), "deny", (tool, tool_input))
+            self.assertEqual(self.reason(answer), mode.ONLY_THE_PERSON)
+        for command in ("ls", "as-agreed mode", "cat config/mode.json"):  # reading, and a project's own file
+            answer = self.call({"session_id": "example", "hook_event_name": "PreToolUse", "tool_name": "Bash",
+                                "tool_input": {"command": command}})
+            self.assertEqual(answer, {}, command)
+
+    def test_a_folder_named_as_agreed_that_is_a_link_is_not_written_through(self):
+        target = os.path.join(self.base, "elsewhere")
+        os.mkdir(target)
+        os.symlink(target, os.path.join(self.empty, ".as-agreed"))
+        self.cli("mode", "ask", "--project", self.empty, code=2)
+        self.assertEqual(os.listdir(target), [])
+
+
+class FoundWherePeopleLook(unittest.TestCase):
+    """ASAG-326 item 3: README and the guide page carry a Commands section with the help's own lines."""
+
+    def test_readme_and_guide_carry_the_help_lines(self):
+        for page in (ROOT / "README.md", ROOT / "docs" / "FIRST-RUN.md"):
+            text = page.read_text(encoding="utf-8")
+            self.assertIn("## Commands", text, page)
+            section = text.split("## Commands", 1)[1].split("\n## ", 1)[0]
+            for line in mode.HELP:
+                self.assertIn(line.strip(), section, page)
 
 
 if __name__ == "__main__":

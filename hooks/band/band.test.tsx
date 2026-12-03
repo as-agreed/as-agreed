@@ -58,7 +58,7 @@ function engine(on: On, files: Record<string, string>, setup: Setup = {}) {
       const now = files[file] === undefined ? 'watch' : JSON.parse(files[file]).mode // the library's start, D-402
       const word = e.argv[4] === '--next' ? CYCLE[(CYCLE.indexOf(now) + 1) % 3] : e.argv[4]
       if (word !== '--project') files[file] = JSON.stringify({ mode: word })
-      const stdout = word === '--project' ? `as-agreed: mode is ${now}` : `as-agreed: mode is now ${word}`
+      const stdout = word === '--project' ? `As-Agreed 0.3.9. Mode: ${now}.` : `as-agreed: mode is now ${word}`
       return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
     const built = e.argv[0] === 'python3'
@@ -111,7 +111,7 @@ test('a page that could not be built opens nothing', async ($, on) => {
   await pressBoard($)
 
   expect(ran.map(r => r.argv[0])).toEqual(['python3'])
-  expect(toasts).toEqual(['as-agreed: could not open the Board page'])
+  expect(toasts).toEqual(['could not open the Board page'])
 })
 
 test('on Windows, Board opens the page with explorer, its slashes turned, never through cmd', async ($, on) => {
@@ -140,7 +140,7 @@ test('on Windows, a page path that cmd would read opens nothing and shows the pa
   await pressBoard($)
 
   expect(ran.map(r => r.argv[0])).toEqual(['python3'])
-  expect(toasts).toEqual([`as-agreed: open the Board page yourself: ${page}`])
+  expect(toasts).toEqual([`open the Board page yourself: ${page}`])
 })
 
 test('a folder with no record shows no Board button', async ($, on) => {
@@ -194,7 +194,7 @@ test('/as-agreed watch typed by the person switches the mode and the band shows 
   const { ran } = engine(on, { ...BINDING, [`${FOLDER}/band.json`]: JSON.stringify(KEPT) })
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
   const answer = await $.command.run({ command: 'as-agreed', args: 'watch', origin: { kind: 'composer' } })
-  expect(answer.text).toBe('as-agreed: mode is now watch')
+  expect(answer.text).toBe('mode is now watch')
   expect(ran[0]?.argv).toEqual(['python3', '-m', 'as_agreed', 'mode', 'watch', '--project', ROOT])
 
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
@@ -208,7 +208,7 @@ test('/as-agreed run by anything but the person changes nothing', async ($, on) 
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
   for (const origin of [{ kind: 'sdk' }, { kind: 'peer' }, { kind: 'plugin', name: 'other' }] as const) {
     const answer = await $.command.run({ command: 'as-agreed', args: 'watch', origin })
-    expect(answer.text).toBe('as-agreed: only the person changes the mode, with /as-agreed <mode> or the band.')
+    expect(answer.text).toBe('only the person changes the mode, with /as-agreed <mode> or the band.')
   }
   expect(ran.length).toBe(0)
 })
@@ -229,33 +229,67 @@ test('an empty project folder shows the idle line and the mode button, Watch, an
   }
 })
 
-test('a click on the idle mode button asks the library, which answers that there is no record yet', async ($, on) => {
-  const ran: string[][] = []
-  const toasts: string[] = []
-  on('session.root', () => ({ value: ROOT }))
-  on('session.id', () => ({ value: SESSION }))
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('fs.read', () => ({ deny: 'no such file' }))
-  on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_ROOT: PLUGIN } }))
-  on('ui.toast', (_, e) => {
-    toasts.push(e.text)
-    return { value: undefined }
-  })
-  on('process.run', (_, e) => {
-    ran.push([...e.argv])
-    const stderr = `as-agreed: no record found from ${ROOT}`
-    return { value: { exitCode: 2, stdout: '', stderr, isStdoutTruncated: false, isStderrTruncated: false } }
-  })
+// ASAG-326: the switch works before a record. Claude Code puts the plugin's name before its toasts and command
+// text, so the band strips the library's own "as-agreed:" and the person reads it once.
+test('a click on the idle mode button switches the mode before a record, and says so once', async ($, on) => {
+  const { ran, toasts } = engine(on, {})
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
   await ui.press({ key: 'mode' })
   await ui.unmount()
 
-  expect(ran).toEqual([['python3', '-m', 'as_agreed', 'mode', '--next', '--project', ROOT]])
-  expect(toasts).toEqual([`as-agreed: no record found from ${ROOT}`])
+  expect(ran).toEqual([{ argv: ['python3', '-m', 'as_agreed', 'mode', '--next', '--project', ROOT], cwd: `${PLUGIN}/src` }])
+  expect(toasts).toEqual(['mode is now proactive'])
   const after = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect((await after.find({ type: 'Button', key: 'mode' }))?.text).toBe('Watch')
+  expect((await after.find({ type: 'Button', key: 'mode' }))?.text).toBe('Proactive')
+  expect((await after.find({ type: 'Text', text: IDLE[1] }))?.text).toBe(IDLE[1])
   await after.unmount()
+})
+
+test('/as-agreed ask typed in an empty folder switches the mode, and the idle line shows it', async ($, on) => {
+  engine(on, {})
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  const answer = await $.command.run({ command: 'as-agreed', args: 'ask', origin: { kind: 'composer' } })
+  expect(answer.text).toBe('mode is now ask')
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await ui.find({ type: 'Button', key: 'mode' }))?.text).toBe('Ask me')
+  await ui.unmount()
+})
+
+test('/as-agreed alone shows the help the library prints', async ($, on) => {
+  const { ran } = engine(on, {})
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  const answer = await $.command.run({ command: 'as-agreed', args: '', origin: { kind: 'composer' } })
+  expect(ran[0].argv).toEqual(['python3', '-m', 'as_agreed', 'mode', '--project', ROOT])
+  expect(answer.text).toBe('As-Agreed 0.3.9. Mode: watch.')
+})
+
+test('the idle line carries the version from the plugin manifest', async ($, on) => {
+  engine(on, { [`${PLUGIN}/.claude-plugin/plugin.json`]: JSON.stringify({ name: 'as-agreed', version: '0.3.9' }) })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...BAND, surface })
+    expect((await ui.find({ type: 'Text', text: 'As-Agreed 0.3.9 ·' }))?.text).toBe('As-Agreed 0.3.9 ·')
+    expect((await ui.find({ type: 'Button', key: 'mode' }))?.text).toBe('Watch')
+    await ui.unmount()
+  }
+})
+
+test('the command is in the slash menu with its words and a help line', async ($, on) => {
+  const registered: unknown[] = []
+  engine(on, {})
+  on('command.register', (_, e) => {
+    registered.push(e)
+    return { value: undefined }
+  })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  expect(registered).toEqual([
+    {
+      name: 'as-agreed',
+      description: 'As-Agreed help: the mode, Board and the Statement; or switch: watch, ask or proactive',
+      argumentHint: '[watch|ask|proactive]',
+    },
+  ])
 })
 
 test('a record in the folder draws the 0.3.2 band, not the idle line', async ($, on) => {

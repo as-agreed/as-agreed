@@ -157,7 +157,7 @@ The hook has three modes. Watch is the default. It stops nothing, a payment or a
 /as-agreed proactive
 ```
 
-`/as-agreed` alone shows the current mode.
+`/as-agreed` alone shows the help. See [Commands](#commands).
 
 Run the hook on the example, with no agent. The package has the example:
 
@@ -173,6 +173,22 @@ If the shell does not find `as-agreed`, use `python3 -m as_agreed` in place of `
 The output stops the call, because the field `limit.amount` is `DROPPED`. The file `events/faithful.json` passes. The command `as-agreed example` writes only into a new or empty folder.
 
 An agent can start in a throwaway folder, for example a task folder, a CI job or a cloud workdir. That folder has no `.as-agreed/`. Then set `AS_AGREED_RECORD` to the folder that holds `record.json` and `binding.json`. Or put a file `.as-agreed-record` in the start folder or a parent folder. Its one line is the path of that folder. If the folder that you name is missing or cannot be read, the hook stops the call.
+
+## Commands
+
+Type `/as-agreed` in Claude Code. The slash menu shows it, with its words. Alone, it shows this help, the version and the current mode. It works before the first record too: the mode you pick is kept for the record drafted in that folder.
+
+```
+/as-agreed watch       Watch: shows and counts each break, stops nothing.
+/as-agreed ask         Ask me: asks you at each break.
+/as-agreed proactive   Proactive: stops the step and has the agent redo it, then asks you after 2 tries.
+```
+
+Switch: type one of these lines, or click the mode on the band. Only you switch it, never the agent.
+
+Board: the Board button on the band, once a step has been checked.
+
+Statement: run `as-agreed statement <folder>` in your terminal; it writes the Statement page.
 
 ## Read your traces
 

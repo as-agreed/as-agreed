@@ -13,6 +13,8 @@ export type Band = {
   redone?: number
   // 0.3.3 (ASAG-303): no record in the project folder; the band draws only that As-Agreed is on, its mode and the next step
   idle?: boolean
+  // ASAG-326: the plugin's version on the idle line, from .claude-plugin/plugin.json
+  version?: string
   // ASAG-310: terms a brief passed on as agreed, apart from kept; `no result yet N` while their results have not arrived
   passed_on?: number
   no_result?: number

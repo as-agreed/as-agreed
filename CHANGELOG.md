@@ -5,8 +5,15 @@
 - A break shows at the step that made it. A result that carries the key of a term a later step serves is checked on that key when it is written. Before, a wrong total in an intermediate file was first shown at the next step that served the term. At a step that does not serve the term, a break is written on the receipt only, in every mode: it never asks or stops, since a step's own value under that key (a subtotal) may be correct.
 - A result file changed outside a file tool is checked too. After each call, the hook looks at the files a `Write` step of the binding names. One with new content since it was last checked, changed since the confirm and not by this call's own file tool, is checked as that step, and its receipt line says `noticed_after`: the call after which the change was found, which is not always the call that made it. The same content is checked once. The call has run by then, so nothing is stopped: in Watch the break is written on the receipt; in Ask me and Proactive the agent is also told to redo it.
 
+- The mode switches before the first record. In a folder with no record, a click on the band's mode or `/as-agreed watch`, `ask` or `proactive` sets the folder's mode and says so in one line. The record drafted there later runs in that mode. Before, both answered "no record found" and nothing changed. The agent's own call still cannot switch it, in a folder with no record too.
+- `/as-agreed` alone is the help: the version, the current mode, one line for each mode, how to switch, and where Board and the Statement are. README and the first-run page have the same lines under "Commands".
+- The slash menu shows `/as-agreed [watch|ask|proactive]` with a help line. The band's idle line shows the version: "As-Agreed 0.3.x · Watch · no record in this folder yet".
+- The band's messages no longer read "as-agreed: as-agreed:". Claude Code already puts the plugin's name in front.
+
 Known limits:
 
+- In a folder with no record, the agent's shell call is refused when it runs the switch or names `.as-agreed/mode.json`. A call made after `cd .as-agreed` that names `mode.json` alone is not seen there. With a record, it is, as before.
+- That Claude Code puts the plugin's name before the band's toasts and command text was read from the doubled line seen in 0.3.5, not from its documentation.
 - A result changed outside a file tool is checked after it took effect, so it is shown, never stopped. Only files a `Write` step names are found, only inside the project folder (a file outside it, or reached through a link out of it, is not read), and at most 200 of them per call. A step's path pattern is read from the project folder down, so `*/work/a.json` finds `work/a.json` in the project, not deeper.
 
 ## 0.3.5, 2026-12-03

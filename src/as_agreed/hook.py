@@ -554,12 +554,12 @@ def _words(v: Any, rows: List[Dict[str, Any]]) -> Tuple[str, str, str]:
     return f"{v.unit} {v.field}", agreed_, arrived
 
 
-def _switches_mode(tool: str, tool_input: Dict[str, Any], path: str, folder: str) -> bool:
+def _switches_mode(tool: str, tool_input: Dict[str, Any], path: str, folder: str, named: str = mode.FILE) -> bool:
     """An agent's call that would change the mode: a file tool aimed at the record's `mode.json`, or a shell call
     whose text runs the switch or names that file (`mode.agent_switches`)."""
     if tool in WRITE_TOOLS and path and _same(path, os.path.join(folder, mode.FILE)):
         return True
-    return mode.agent_switches(tool_input, folder)
+    return mode.agent_switches(tool_input, folder, named)
 
 
 def _arrived(root: str, session: Any, found: Located, rec: Optional[Dict[str, Any]] = None) -> set:
@@ -873,8 +873,15 @@ def main(stdin: str) -> int:
         return 2
     if found.how == "none":
         try:  # no record here: still, the agent never runs confirm (it could confirm a record elsewhere)
-            if _event_name(stdin) in (None, "PreToolUse") and runs_confirm((json.loads(stdin or "{}") or {}).get("tool_input")):
+            event = json.loads(stdin or "{}") or {}
+            tool_input = event.get("tool_input") or {}
+            if _event_name(stdin) in (None, "PreToolUse") and runs_confirm(tool_input):
                 _deny([CONFIRM_IS_THE_PERSONS])
+                sys.stdout.flush()
+            elif _event_name(stdin) in (None, "PreToolUse") and _switches_mode(  # nor switches the mode (ASAG-326)
+                    str(event.get("tool_name", "")), tool_input, _path(tool_input, found.start),
+                    os.path.join(found.start, FOLDER), named=f"{FOLDER}/{mode.FILE}"):
+                _deny([mode.ONLY_THE_PERSON])
                 sys.stdout.flush()
         except (ValueError, AttributeError):
             pass

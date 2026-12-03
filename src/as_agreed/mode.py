@@ -9,7 +9,9 @@ What the hook does once code has found a break (a binding term changed or lost);
 A term's own `setting` in the record (hold, ask, record; `setting.py`) overrides the mode for that term.
 
 The mode is `mode.json` beside `record.json`: `{"mode": "<word>"}`. No file, or one that cannot be read or names no
-known mode: Watch (D-402; the examples carry `mode.json` set to Proactive, so they show a stop). Only the person
+known mode: Watch (D-402; the examples carry `mode.json` set to Proactive, so they show a stop). A folder with no
+record yet keeps the person's switch in its own `.as-agreed/mode.json`, read by the record drafted there (ASAG-326),
+and the hook refuses the agent's switch there too. Only the person
 changes it, with `/as-agreed <mode>` or a click on the band in Claude Code (both
 run `as-agreed mode`, `hooks/band/register.tsx`), or by running `as-agreed mode <word>` in their own terminal. The
 hook refuses an agent's file tool aimed at `mode.json` and a shell call whose text runs the switch or names the file
@@ -23,7 +25,7 @@ import os
 import re
 from typing import Any, Dict, Optional, Tuple
 
-__all__ = ["MODES", "DEFAULT", "CAP", "FILE", "LABELS", "NAMES", "read", "write", "next_of", "agent_switches", "cli"]
+__all__ = ["MODES", "DEFAULT", "CAP", "FILE", "LABELS", "NAMES", "HELP", "help_text", "read", "write", "next_of", "agent_switches", "cli"]
 
 MODES = ("proactive", "ask", "watch")  # the band's click cycles in this order
 DEFAULT = "watch"
@@ -76,37 +78,75 @@ _SWITCH = re.compile(r"(?:as-agreed|as_agreed(?:\.__main__)?)['\"]?(?:\s+-\S+)*\
                      r"|as_agreed\.mode|from\s+as_agreed\s+import\s+(?:[\w\s,]*\b)?mode\b")
 
 
-def agent_switches(tool_input: Any, folder: Optional[str] = None) -> bool:
+def agent_switches(tool_input: Any, folder: Optional[str] = None, named: str = FILE) -> bool:
     """A shell call whose text runs the switch, or names the mode file anywhere (a call made after `cd .as-agreed` names
     the file alone). Its words are read with the quotes the shell removes, so `as-agreed  mode  'watch'` and
     `mode.js""on` are seen; a command built at run time, or a pattern such as `mode.j*`, is not (as for confirm).
-    `folder` is kept for callers; the file's name alone decides."""
+    `folder` is kept for callers; the file's name alone decides. `named` is what a call must name: in a folder with
+    no record, `.as-agreed/mode.json`, so a project's own file called mode.json is not refused (ASAG-326)."""
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
     if not isinstance(command, str):
         return False
     plain = re.sub(r"\s+", " ", command.replace("'", " ").replace('"', " ").replace("\\", ""))
     if _SWITCH.search(command) or _SWITCH.search(plain):
         return True
-    return FILE in re.sub(r"['\"\\]", "", command)
+    return named in re.sub(r"['\"\\]", "", command)
+
+
+HELP = ("  /as-agreed watch       Watch: shows and counts each break, stops nothing.",
+        "  /as-agreed ask         Ask me: asks you at each break.",
+        "  /as-agreed proactive   Proactive: stops the step and has the agent redo it, then asks you after 2 tries.",
+        "Switch: type one of these lines, or click the mode on the band. Only you switch it, never the agent.",
+        "Board: the Board button on the band, once a step has been checked.",
+        "Statement: run `as-agreed statement <folder>` in your terminal; it writes the Statement page.")
+NO_RECORD_YET = "No record in this folder yet. The mode you pick is kept for the record drafted here."
+
+
+def help_text(now: str, recorded: bool = True) -> str:
+    """`/as-agreed` alone (ASAG-326): the version, the mode, the three modes, how to switch, Board and the Statement."""
+    from . import __version__
+    lines = [f"As-Agreed {__version__}. Mode: {NAMES.get(now, NAMES[DEFAULT])}."]
+    return "\n".join(lines + ([] if recorded else [NO_RECORD_YET]) + list(HELP))
+
+
+def _project_folder(start: str) -> str:
+    """A folder with no record yet (ASAG-326): its own `.as-agreed/`, where the record will be drafted, made for the
+    person (only they can read it) when missing; one that is a link or not a folder is refused, never written through."""
+    from .locate import FOLDER
+    folder = os.path.join(start, FOLDER)
+    try:
+        os.mkdir(folder, 0o700)
+    except FileExistsError:
+        pass
+    if os.path.islink(folder) or not os.path.isdir(folder):
+        raise ValueError(f"{folder} is not a plain folder; nothing changed")
+    return folder
 
 
 def cli(word: Optional[str], cycle: bool, project: Optional[str]) -> Tuple[int, str]:
-    """`as-agreed mode [proactive|ask|watch] [--next] [--project <dir>]`: no word prints the mode and the three
-    choices; a word, or `--next` (the band's click), sets it. The record is the one the hook finds from `project`."""
+    """`as-agreed mode [proactive|ask|watch] [--next] [--project <dir>]`: no word prints the help; a word, or `--next`
+    (the band's click), sets the mode of the record the hook finds from `project`. With no record yet, the project
+    folder's own `.as-agreed/mode.json` is set, and the record drafted there later runs in it (ASAG-326)."""
     from .locate import locate
-    found = locate(os.path.abspath(project or os.getcwd()))
-    if found.how == "none" or found.error or not found.folder:
-        return 2, (f"no record found from {project or os.getcwd()}" if not found.error else str(found.error))
-    folder = str(found.folder)
-    now = read(folder)
+    start = os.path.abspath(project or os.getcwd())
+    found = locate(start)
+    if found.error:
+        return 2, str(found.error)
+    recorded = found.how != "none" and bool(found.folder)
     if word is None and not cycle:
-        lines = [f"as-agreed: mode is {NAMES[now]}. Choose with /as-agreed watch, ask or proactive:"]
-        lines += [f"  {m:<10} {LABELS[m]}" for m in MODES]
-        return 0, "\n".join(lines)
+        from .locate import FOLDER
+        return 0, help_text(read(str(found.folder) if recorded else os.path.join(start, FOLDER)), recorded)
+    try:
+        folder = str(found.folder) if recorded else _project_folder(start)
+    except ValueError as e:
+        return 2, str(e)
+    now = read(folder)
     new = next_of(now) if cycle else str(word).strip().lower()
     if new not in MODES:
         return 2, f"the mode is one of proactive, ask or watch, not {word!r}; nothing changed"
     write(folder, new)
+    if not recorded:
+        return 0, f"as-agreed: mode is now {NAMES[new]}. It is kept for the record drafted in this folder."
     out = [f"as-agreed: mode is now {NAMES[new]}. It applies from the next call. Terms with their own setting keep it."]
     if new == "watch" and now != "watch":
         out.append(WATCH_ON)

@@ -24,7 +24,23 @@ const MODES = {
 type Mode = keyof typeof MODES
 // The mode's name alone, for the idle line.
 const MODE_WORD: Record<Mode, string> = { proactive: 'Proactive', ask: 'Ask me', watch: 'Watch' }
-const ONLY_THE_PERSON = 'as-agreed: only the person changes the mode, with /as-agreed <mode> or the band.'
+const ONLY_THE_PERSON = 'only the person changes the mode, with /as-agreed <mode> or the band.'
+// Claude Code puts the plugin's name before its toasts and command text (ASAG-326): the library's own
+// "as-agreed:" is taken off each line, so the person reads the name once.
+const once = (text: string) => text.replace(/^as-agreed:\s*/gm, '')
+
+// The plugin's version, from its manifest, for the idle line; none when it cannot be read.
+async function version($: EngineInterface): Promise<string> {
+  const plugin = (await $.process.hookEnv()).CLAUDE_PLUGIN_ROOT
+  if (plugin === undefined || plugin === '') return ''
+  const text = await $.fs.read(`${plugin}/.claude-plugin/plugin.json`).catch(() => '')
+  try {
+    const v: unknown = text === '' ? undefined : JSON.parse(text).version
+    return typeof v === 'string' && /^[0-9][0-9A-Za-z.+-]{0,30}$/.test(v) ? v : ''
+  } catch {
+    return ''
+  }
+}
 
 // The record's mode (.as-agreed/mode.json); none, or one that cannot be read, is Watch, as the hook reads it (D-402).
 async function readMode($: EngineInterface): Promise<Mode> {
@@ -55,7 +71,7 @@ async function refresh($: EngineInterface) {
       () => false,
     )
     next = { labels: [], terms: 0, kept: 0, held: 0, changed_not_held: 0, unchecked: 0, why: '', redone: 0 }
-    if (!bound) next.idle = true
+    if (!bound) next = { ...next, idle: true, version: await version($).catch(() => '') }
   }
   if (next !== null) {
     const mode = await readMode($)
@@ -69,13 +85,13 @@ async function refresh($: EngineInterface) {
 // project. The agent's own calls cannot run it: the hook refuses them (src/as_agreed/mode.py).
 async function switchMode($: EngineInterface, args: string[]): Promise<string> {
   const plugin = (await $.process.hookEnv()).CLAUDE_PLUGIN_ROOT
-  if (plugin === undefined || plugin === '') return 'as-agreed: no plugin folder; run `as-agreed mode` in your terminal'
+  if (plugin === undefined || plugin === '') return 'no plugin folder; run `as-agreed mode` in your terminal'
   const ran = await $.process.run(
     ['python3', '-m', 'as_agreed', 'mode', ...args, '--project', await $.session.root()],
     { cwd: `${plugin}/src`, timeoutMs: 30000 },
   )
   await refresh($).catch(() => undefined)
-  return (ran.exitCode === 0 ? ran.stdout : ran.stderr).trim()
+  return once((ran.exitCode === 0 ? ran.stdout : ran.stderr).trim())
 }
 
 // The page is built at the click, by the library, from the task's ledger into a new private temporary file. The run
@@ -101,7 +117,7 @@ async function openBoard($: EngineInterface) {
   const file = await buildBoard($)
   if ((await $.env.get('OS')) === 'Windows_NT') {
     if (CMD_READS.test(file)) {
-      $.ui.toast(`as-agreed: open the Board page yourself: ${file}`)
+      $.ui.toast(`open the Board page yourself: ${file}`)
       return
     }
     // explorer.exe reads "/" as a switch, and returns 1 when it has opened the file, so its code is not read.
@@ -118,8 +134,8 @@ export const register: Register = on => {
     await $.command
       .register({
         name: 'as-agreed',
-        description: 'How strict As-Agreed is: proactive, ask or watch (default); no word shows the mode',
-        argumentHint: '[proactive|ask|watch]',
+        description: 'As-Agreed help: the mode, Board and the Statement; or switch: watch, ask or proactive',
+        argumentHint: '[watch|ask|proactive]',
       })
       .catch(() => undefined)
     await refresh($).catch(() => undefined)
@@ -159,18 +175,18 @@ export const register: Register = on => {
     const [kept, held, unchecked, through] = b.labels
     const [modeLabel, redone] = b.labels_mode ?? [MODES.watch]
     const [passedOn, noResult] = b.labels_passed ?? []
-    const board = () => openBoard($).catch(() => $.ui.toast('as-agreed: could not open the Board page'))
+    const board = () => openBoard($).catch(() => $.ui.toast('could not open the Board page'))
     // a click on the mode moves it on: Proactive, Ask me, Watch, Proactive; the band shows the new mode at once
     const cycle = () =>
       switchMode($, ['--next'])
         .then(text => $.ui.toast(text))
-        .catch(() => $.ui.toast('as-agreed: the mode did not change; use /as-agreed <mode>'))
+        .catch(() => $.ui.toast('the mode did not change; use /as-agreed <mode>'))
 
-    // No record here yet: one line that says As-Agreed is on, the mode (a click asks the library, which names what is
-    // missing) and the next step. No Board: there is no ledger to build it from.
+    // No record here yet: one line that says As-Agreed is on, with its version, the mode (a click switches it for the
+    // record drafted here, ASAG-326) and the next step. No Board: there is no ledger to build it from.
     const mine = b.idle ? (
       <Box flexDirection="row" alignItems="center" gap={1} width={width}>
-        <Text bold>As-Agreed ·</Text>
+        <Text bold>{b.version ? `As-Agreed ${b.version} ·` : 'As-Agreed ·'}</Text>
         <Button key="mode" plain label={MODE_WORD[(b.mode as Mode) ?? 'watch'] ?? 'Watch'} onPress={cycle} />
         <Text dimColor wrap="truncate-end">
           · no record in this folder yet · say your task with its limit or date

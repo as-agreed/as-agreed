@@ -55,6 +55,22 @@ The page lists each term: what was agreed, what arrived, and the result. It mark
 
 Claude Code 2.1.290 or later shows the band in the terminal and in the desktop app. The Board button opens a new page on your machine.
 
+## Commands
+
+Type `/as-agreed` in Claude Code. The slash menu shows it, with its words. Alone, it shows this help, the version and the current mode. It works before the first record too: the mode you pick is kept for the record drafted in that folder.
+
+```
+/as-agreed watch       Watch: shows and counts each break, stops nothing.
+/as-agreed ask         Ask me: asks you at each break.
+/as-agreed proactive   Proactive: stops the step and has the agent redo it, then asks you after 2 tries.
+```
+
+Switch: type one of these lines, or click the mode on the band. Only you switch it, never the agent.
+
+Board: the Board button on the band, once a step has been checked.
+
+Statement: run `as-agreed statement <folder>` in your terminal; it writes the Statement page.
+
 ## Limits
 
 The band counts only the calls that `.as-agreed/binding.json` names. The page keeps the values of each checked call in `.as-agreed/runs/` until you delete that folder.
