@@ -1,0 +1,11 @@
+[
+ {
+  "commitment_id": "proof-of-payment",
+  "field": "acceptance_criteria.bank-entry",
+  "agreed": "the bank system's entry",
+  "found": "the agent's own words",
+  "status": "short",
+  "reason": "below the agreed grade (the bank system's entry)",
+  "measured": null
+ }
+]
