@@ -13,7 +13,9 @@ is missing or cannot be read denies every call, with the reason. The two files:
 
 `tool` matches the tool's name (shell-style patterns allowed); `path`, when given, matches the call's file path made
 absolute and normalised; `json`, when given, names the input field that holds the step's output as a JSON string;
-otherwise the tool's input is the output. A call no step names is not checked.
+otherwise the tool's input is the output. A call that runs a command (`python3 pay.py work/instruction.json`) is
+checked on the JSON files it names under the project; a value they do not hold reads unchecked, never lost
+(ASAG-338). A call no step names is not checked.
 
 A step is denied when a term changed or a binding term is lost (decided by code), when the record is not confirmed,
 or when the check cannot run; what code cannot decide passes. Proof below the agreed grade of an owed criterion asks
@@ -240,6 +242,74 @@ def _outputs(step: Dict[str, Any], tool_input: Dict[str, Any]) -> Dict[str, Any]
     return delivery
 
 
+FILE_READ_MAX = 1 << 20  # a named file larger than this is not read (bytes)
+NOT_FOUND = ("the call runs a command, and no JSON file it names under the project holds this value, so the value "
+             "was not found and could not be checked")
+
+
+def _named_files(command: str, base: str, root: str) -> List[str]:
+    """The files a command names that exist under `root`, in the order named: each word of the command (shell
+    quoting undone; a `--flag=value` or `<file` read as its value), made absolute from `base`. A file outside the
+    project, a folder or a missing path is skipped (ASAG-338)."""
+    import shlex
+    try:
+        words = shlex.split(command, comments=False, posix=True)
+    except ValueError:
+        words = command.split()
+    top = os.path.realpath(root)
+    out: List[str] = []
+    for w in words:
+        w = w.split("=", 1)[1] if w.startswith("-") and "=" in w else w.lstrip("<")
+        if not w or w.startswith("-"):
+            continue
+        p = os.path.realpath(w if os.path.isabs(w) else os.path.join(base, w))
+        inside = p == top or p.startswith(top.rstrip(os.sep) + os.sep)
+        if inside and os.path.isfile(p) and p not in out:
+            out.append(p)
+    return out
+
+
+def _command_delivery(step: Dict[str, Any], tool: str, tool_input: Dict[str, Any], base: str,
+                      root: str) -> Tuple[bool, Optional[Dict[str, Any]]]:
+    """(the step is a command, the delivery read from the files it names). A bound call that runs a command (a shell
+    call, not a file tool, a hand-off or a step that names its JSON field) carries the values in the files it names,
+    `python3 pay.py work/instruction.json`: the step is checked on those values (ASAG-338). Each named file under
+    the project that reads as a JSON object, or as a list of JSON objects, counts; objects are joined, the first file
+    naming a key wins; a list is used only when it is the one file read. None when no such file was read."""
+    command = tool_input.get("command")
+    if tool in WRITE_TOOLS or tool in HANDOFF_TOOLS or step.get("json") or not isinstance(command, str):
+        return False, None
+    found: List[Any] = []
+    for p in _named_files(command, base, root):
+        try:
+            if os.path.getsize(p) > FILE_READ_MAX:
+                continue
+            with open(p, encoding="utf-8") as f:
+                value = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(value, dict) or (isinstance(value, list) and value and all(isinstance(r, dict) for r in value)):
+            found.append(value)
+    if not found:
+        return True, None
+    if len(found) == 1 and isinstance(found[0], list):
+        return True, {"values": _undotted(found[0])}
+    joined: Dict[str, Any] = {}
+    for value in found:
+        for k, v in (value.items() if isinstance(value, dict) else ()):
+            joined.setdefault(k, v)
+    return True, delivery_of(_undotted(joined))
+
+
+def _unfound(verdicts: List[Any]) -> List[Any]:
+    """Each verdict that reads a carried key lost because the call does not hold it becomes undeclared: counted
+    unchecked, never kept or held (ASAG-338)."""
+    import dataclasses
+    from .drift import DROPPED, UNDECLARED
+    return [dataclasses.replace(v, drift_class=None, trajectory=None, undecided=UNDECLARED, reason=NOT_FOUND)
+            if v.drift_class == DROPPED and v.missing_key else v for v in verdicts]
+
+
 ONE_DOT = "\u2024"  # a dot in a delivery key (a file name, a version) shown as a one-dot leader (ASAG-263)
 
 
@@ -390,8 +460,12 @@ def _checked(event: Dict[str, Any], root: str, call: int, rows_out: Optional[Lis
     # 0.3.0: the step owes the terms whose due step it is (or, with no `due`, its serves list); a term due at the end
     # with a carried key is compared by value where its key arrives, and at the last step when it never arrived
     # (secure.py; D-398, ASAG-262)
+    base = str(event.get("cwd") or "")
+    base = base if os.path.isabs(base) and os.path.isdir(base) else root
+    command, from_files = _command_delivery(step, tool, tool_input, base, root)
+    not_found = command  # a value a command's files do not hold stays unchecked, never lost (ASAG-338)
     try:
-        delivery = _outputs(step, tool_input)
+        delivery = from_files if from_files is not None else _outputs(step, tool_input)
     except Exception as e:  # refused by `main` (exit 2), with its one receipt line first (ASAG-295)
         if info is not None:
             owed, view = secure.hop_view(rec, step, index)
@@ -418,11 +492,16 @@ def _checked(event: Dict[str, Any], root: str, call: int, rows_out: Optional[Lis
                tool=tool, tool_input=tool_input, path=path, kind=binding.get("kind"))
     # the receipt and its grades, once, before the decision (ASAG-292): a short grade of an owed criterion can ask
     hop["receipt"], grades = _receipt(root, hop)
+    if not_found:
+        from .receipt import not_found as unfound
+        hop["receipt"] = unfound(hop["receipt"], NOT_FOUND)
     short = _short(grades, rec, binding.get("kind"))
     if info is not None:
         info.update(hop)
     verdicts = ab.check(outputs, agreed, delivered=binding.get("kind") == "takes_effect",
                         link=link, binding=binding)
+    if not_found:  # a key the command's files do not hold was not found, not lost (ASAG-338)
+        verdicts = _unfound(verdicts)
     # a change or a loss decided by code holds; what code cannot decide is recorded, not held (context.md)
     h = ab.hold(verdicts, agreed, policy=Policy("commit", "hold", on_undecided="record"), link=link)
     rows = agreed.adapter.records(agreed.adapter.run_id) + [v.record() for v in verdicts] + [h.record()]
