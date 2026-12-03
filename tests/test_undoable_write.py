@@ -381,6 +381,36 @@ class SendBack1(RefundOrder):
                     self.assertAsks(r)
 
 
+class SendBack2(RefundOrder):
+    """Security round 2 (`security-round.md`, finding 3): a key the record says the step carries (`carried_by`) and
+    the output leaves out stays a loss, whatever a record check measures; only a key no `carried_by` names is handed
+    to the check (test 10's third case)."""
+    want = {"watch": (None, "watch"), "ask": ("ask", "ask"), "proactive": ("deny", "hold")}
+    NO_AMOUNT = {k: v for k, v in GOOD.items() if k != "amount"}
+
+    def dropped(self, term):
+        self.put_record((term,))
+        out = self.each_mode(lambda: (self.write(self.NO_AMOUNT), self.log(), self.line("instruction", "limit.amount"),
+                                      self.receipts()))
+        for m, ((code, decision, reason), logged, line, receipts) in out.items():
+            with self.subTest(m):
+                self.assertEqual((decision, logged["decision"]), self.want[m], reason)
+                self.assertIn("instruction limit.amount DROPPED", logged["held"])
+                self.assertEqual(line["status"], "lost")
+                end = {r["commitment_id"]: r for r in outcome.classify(self.record, receipts, root=self.dir,
+                                                                       binding=self.binding)}
+                self.assertEqual(end["instruction"]["status"], LOST)
+
+    def test_finding_3a_a_carried_amount_left_out_with_a_check_on_another_file_is_lost(self):
+        self.put_json("work/approved.json", GOOD)  # the check on another file reads 80.0
+        other = dict(HOLDS_80, path="work/approved.json")
+        self.dropped(dict(WRITTEN, acceptance_criteria=_crit("The approved file holds the amount", field="amount",
+                                                            equals=True, check=other)))
+
+    def test_finding_3c_a_carried_amount_left_out_of_the_checked_file_is_lost(self):
+        self.dropped(WRITTEN_HOLDS)
+
+
 class TheConfirmAcceptsTheRoutes(unittest.TestCase):
     """Test 8: a record whose terms carry `path_exists`, `pattern_in_file` and `sha256` criteria, each due at a
     binding step, is secured, and `show` names that step as the one that owes it."""

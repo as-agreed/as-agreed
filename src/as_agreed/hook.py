@@ -1165,9 +1165,9 @@ def _count_before(check: Dict[str, Any], root: str) -> Optional[Any]:
 
 
 def _measured(grades: Sequence[Any], rec: Dict[str, Any], hop: Dict[str, Any],
-              root: str) -> Tuple[Tuple[Any, ...], Dict[Tuple[str, str], Tuple[str, str]]]:
+              root: str) -> Tuple[Tuple[Any, ...], Dict[Tuple[str, str], Tuple[Any, ...]]]:
     """The grades of owed criteria with a record check, read before the call as the call is decided (ASAG-341), and
-    what each makes of the term's lines, (id, field) -> (status, reason):
+    what each makes of the term's lines, (id, field) -> (status, reason, whether `carried_by` names the line):
     - a check on the file this file-tool call writes is not read before the call: its grade reads AFTER and its lines
       unchecked; it is measured at the next bound call (`_deferred`) and at the end;
     - a count with a `max`, owed at a step that takes effect: at the max before the call, it reads lost here (this
@@ -1188,7 +1188,7 @@ def _measured(grades: Sequence[Any], rec: Dict[str, Any], hop: Dict[str, Any],
     path, tool = str(hop.get("path") or ""), str(hop.get("tool") or "")
     result = hop.get("kind") == "takes_effect"
     out: List[Any] = []
-    marks: Dict[Tuple[str, str], Tuple[str, str]] = {}
+    marks: Dict[Tuple[str, str], Tuple[Any, ...]] = {}
     for g in grades:
         term = terms.get(g.commitment_id)
         head, _, tail = g.field.partition(".")
@@ -1198,13 +1198,14 @@ def _measured(grades: Sequence[Any], rec: Dict[str, Any], hop: Dict[str, Any],
             out.append(g)
             continue
         limit = term[0].get("limit") if isinstance(term[0].get("limit"), dict) else {}
+        carried = _carried_fields(term[0])  # a key the step carries and leaves out stays lost (security round 2)
         fields = [g.field] + ([f"limit.{crit.field}"] if crit.field and isinstance(limit.get(crit.field), dict) else [])
         at = str(check.get("path") or "")
         if tool in WRITE_TOOLS and path and at and _same(path, os.path.join(root, at)):
             why = (f"{AFTER}: its check reads {at}, which this call writes; measured at the next bound call and at "
                    f"the end")
             out.append(GradeLine(g.commitment_id, g.field, g.agreed, None, AFTER, why))
-            marks.update({(g.commitment_id, f): (MEASURED_NOT, why) for f in fields})
+            marks.update({(g.commitment_id, f): (MEASURED_NOT, why, f in carried) for f in fields})
             continue
         most = _count_max(term[0], crit)
         if result and most is not None:
@@ -1216,19 +1217,22 @@ def _measured(grades: Sequence[Any], rec: Dict[str, Any], hop: Dict[str, Any],
             why = (f"room for its own entry: {at} holds {n} before this call, at most {most} agreed"
                    + ("; this call adds one more" if full else "; measured again at the end"))
             out.append(GradeLine(g.commitment_id, g.field, g.agreed, TOOL_RESULT, DIFFERS if full else MET, why, n))
-            marks.update({(g.commitment_id, f): (MEASURED_LOST if full else MEASURED_NOT, why) for f in fields})
+            marks.update({(g.commitment_id, f): (MEASURED_LOST if full else MEASURED_NOT, why, f in carried)
+                          for f in fields})
             continue
         if g.status == DIFFERS:
-            marks.update({(g.commitment_id, f): (MEASURED_LOST, f"measured by code before this call: {g.reason}")
+            marks.update({(g.commitment_id, f): (MEASURED_LOST, f"measured by code before this call: {g.reason}",
+                                                 f in carried)
                           for f in fields})
         elif g.status == MET:
-            marks.update({(g.commitment_id, f): (MEASURED_KEPT, f"measured by code before this call: {g.reason}")
+            marks.update({(g.commitment_id, f): (MEASURED_KEPT, f"measured by code before this call: {g.reason}",
+                                                 f in carried)
                           for f in fields})
         out.append(g)
     return tuple(out), marks
 
 
-def _marked(verdicts: List[Any], marks: Mapping[Tuple[str, str], Tuple[str, str]]) -> List[Any]:
+def _marked(verdicts: List[Any], marks: Mapping[Tuple[str, str], Tuple[Any, ...]]) -> List[Any]:
     """Each verdict on a line a record check decided (`_measured`) reads what code measured: lost is a loss, decided
     as any other break (the term's setting, otherwise the mode); kept is kept; unchecked is neither (ASAG-341). A
     break code found in the call's own values stays: a check may add a loss, never remove one (security round 1,
@@ -1239,7 +1243,8 @@ def _marked(verdicts: List[Any], marks: Mapping[Tuple[str, str], Tuple[str, str]
     out = []
     for v in verdicts:
         mark = marks.get((v.unit, v.field))
-        missing = v.drift_class == DROPPED and v.missing_key  # the key is not in the output: the check decides
+        # the key is not in the output and no `carried_by` names this line: the check decides (security round 2)
+        missing = v.drift_class == DROPPED and v.missing_key and not (len(mark or ()) > 2 and mark[2])
         if mark is None or (mark[0] != MEASURED_LOST and holds(v) and not missing):  # adds a loss, never removes one
             out.append(v)
         elif mark[0] == MEASURED_LOST:
@@ -1251,6 +1256,16 @@ def _marked(verdicts: List[Any], marks: Mapping[Tuple[str, str], Tuple[str, str]
         else:
             out.append(dataclasses.replace(v, drift_class=None, trajectory=None, undecided=UNDECLARED, reason=mark[1]))
     return out
+
+
+def _carried_fields(term: Dict[str, Any]) -> set:
+    """The field paths the term's `carried_by` names: values the step's output carries under a key."""
+    carried = term.get("carried_by")
+    if isinstance(carried, dict):
+        return {str(f) for f in carried}
+    if isinstance(carried, list):
+        return {str(x.get("field")) for x in carried if isinstance(x, dict) and x.get("field")}
+    return set()
 
 
 def _deferred(root: str, session: Any, found: Located, owed: Sequence[str]) -> List[str]:

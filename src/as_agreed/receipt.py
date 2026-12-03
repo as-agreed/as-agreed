@@ -385,14 +385,15 @@ def not_found(receipt: "Receipt", why: str) -> "Receipt":
                  receipt.fields, receipt.from_record, receipt.screened, receipt.grades)
 
 
-def measured(receipt: "Receipt", marks: Mapping[Tuple[str, str], Tuple[str, str]]) -> "Receipt":
+def measured(receipt: "Receipt", marks: Mapping[Tuple[str, str], Tuple[Any, ...]]) -> "Receipt":
     """The receipt with each line a record check decided set to what code measured (ASAG-341): `marks` maps
     (commitment id, field) to (status, reason). A line that already reads changed or lost keeps it unless the mark is
     lost too: a check may add a loss, never remove one (security round 1, finding 1). The receipt's id is made again
     over the new lines."""
     def keeps(x: TermLine) -> bool:
         mark = marks.get((x.commitment_id, x.field))
-        missing = x.status == LOST and x.value is None  # the key is not in the output: the check decides
+        # the key is not in the output and no `carried_by` names this line (a mark's third item): the check decides
+        missing = x.status == LOST and x.value is None and not (mark is not None and len(mark) > 2 and mark[2])
         return mark is None or (x.status in HELD and mark[0] != LOST and not missing)
     lines = tuple(x if keeps(x) else TermLine(x.commitment_id, x.field, x.owed, x.value,
                                               marks[(x.commitment_id, x.field)][0],
