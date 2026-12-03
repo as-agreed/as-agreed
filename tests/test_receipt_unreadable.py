@@ -28,7 +28,12 @@ RECORD = {"order": "invented", "commitments": [
 READABLE = json.dumps({"payment_ref": "PAY-123"})
 
 
-def run(kind, content, serves=("pay",), path="project/outbox/handoff.json", mode="watch"):
+# ASAG-341: a result Write under the project root can be undone, so a short proof there is recorded, not asked. These
+# tests pin the ask at a step that cannot be undone, so the bound Write goes to a file outside the project root.
+OUTSIDE = os.path.join(os.path.realpath(tempfile.gettempdir()), "as-agreed-outside-the-project", "outbox",
+                       "handoff.json")
+
+def run(kind, content, serves=("pay",), path=None, mode="watch"):
     binding = {"steps": [{"tool": "Write", "path": "*/outbox/handoff.json", "json": "content",
                           "binding": {"serves": list(serves), "kind": kind, "author": "payer"}}],
                "baseline_minutes": None}
@@ -40,7 +45,7 @@ def run(kind, content, serves=("pay",), path="project/outbox/handoff.json", mode
             with open(os.path.join(a, name), "w") as f:
                 json.dump(body, f)
         ev = {"session_id": "s", "hook_event_name": "PreToolUse", "tool_name": "Write",
-              "tool_input": {"file_path": path, "content": content}}
+              "tool_input": {"file_path": path or OUTSIDE, "content": content}}
         out = io.StringIO()
         with mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": d}), contextlib.redirect_stdout(out), \
                 contextlib.redirect_stderr(io.StringIO()):

@@ -34,12 +34,13 @@ from .evidence import follow_file, run_check, same, value_in
 from .grades import GRADES, JUDGMENT, OWN_WORDS, grade_in_text
 from .receipt import WHOLE_TERM, Evidence, Receipt, TermLine, load_terms
 
-__all__ = ["GRADES", "LADDER", "JUDGMENT", "OWN_WORDS", "MET", "SHORT", "DIFFERS", "UNGRADED", "GradeLine",
+__all__ = ["GRADES", "LADDER", "JUDGMENT", "OWN_WORDS", "MET", "SHORT", "DIFFERS", "UNGRADED", "AFTER", "GradeLine",
            "agreed_grade", "reaches", "check_grades"]
 
 LADDER = (OWN_WORDS, "tool result", "system entry", "system of record")
 TOOL_RESULT = "tool result"
 MET, SHORT, DIFFERS, UNGRADED = "met", "short", "differs", "no agreed grade"
+AFTER = "measured after this write"  # the hook's: a check on the file the call writes is read after it (ASAG-341)
 
 Follower = Callable[[Evidence], Optional[str]]
 

@@ -59,6 +59,14 @@ def _value(path: str, value: Any) -> str:
                                                                      json.dumps(value, ensure_ascii=False))
 
 
+def _measured_at_end(c: Dict[str, Any]) -> bool:
+    """A term with a record check code runs here (not a command): when its step left it owed, unchecked, and no
+    step read it changed or lost, the end measures it, as the proof (ASAG-341: room for one more entry before the
+    call, or a check on the file the call wrote)."""
+    return any(isinstance(a, dict) and isinstance(a.get("check"), dict) and a["check"].get("kind") != "command_exit"
+               for a in c.get("acceptance_criteria") or [])
+
+
 def _end_check(c: Dict[str, Any], root: Optional[str]) -> Dict[str, Any]:
     from .evidence import run_check, same
     for a in c.get("acceptance_criteria") or []:
@@ -165,17 +173,24 @@ def classify(record: Dict[str, Any], receipts: Sequence[Dict[str, Any]], *, root
         cid = str(c.get("commitment_id"))
         per_step: Dict[str, List[Tuple[Dict[str, Any], str]]] = {}
         briefs = set(bound_briefs)  # steps bound as briefs: they pass the terms on, and a term is kept only by a result (ASAG-318)
-        for r in receipts:
+        last_call: Dict[str, Tuple[int, List[Tuple[Dict[str, Any], str]]]] = {}
+        for i, r in enumerate(receipts):
             for x in (r.get("receipt") or {}).get("lines") or []:
                 if x.get("commitment_id") == cid:
                     per_step.setdefault(r.get("step"), []).append((x, r.get("decision")))
+                    if last_call.get(r.get("step"), (-1,))[0] != i:
+                        last_call[r.get("step")] = (i, [])
+                    last_call[r.get("step")][1].append((x, r.get("decision")))
                     if r.get("kind") == "sets_terms" or x.get("reason") == PASSED_ON:
                         briefs.add(r.get("step"))
         row: Dict[str, Any] = {"commitment_id": cid, "act": str(c.get("act") or cid),
                                "modality": str(c.get("modality") or "").upper(), "after_hold": False, "held": False,
                                "proven_by": secure.plain_route(c) or "no proof route", "agreed": "", "arrived": ""}
         steps = [s for s in order if s in per_step]
-        finals = {s: per_step[s][-1] for s in steps}
+        # each step's last call stands for it; a line of that call that reads changed or lost speaks for the step,
+        # whichever line of the term comes last (security round 1 of ASAG-341, finding 1)
+        finals = {s: next((y for y in last_call[s][1] if y[0].get("status") in (CHANGED, LOST)), per_step[s][-1])
+                  for s in steps}
         bad = next((s for s in steps if finals[s][0].get("status") in (CHANGED, LOST)), None)
         left = _left_out(c, cid, receipts, binding) if steps else None
         if left is not None:  # decision-w1: kept at hand-off N, and a later hand-off left the key out
@@ -206,6 +221,8 @@ def classify(record: Dict[str, Any], receipts: Sequence[Dict[str, Any]], *, root
             row.update(status=KEPT, where=again or steps[-1], after_hold=again is not None,
                        reason=x.get("reason", ""), agreed=_value(x.get("field", ""), x.get("owed")),
                        arrived=_value(x.get("field", ""), x.get("value")))
+        elif steps and _measured_at_end(c):  # a record check left owed at its step is measured here (ASAG-341)
+            row.update(_end_check(c, root))
         elif steps:
             x = next(finals[s][0] for s in steps if finals[s][0].get("status") == "unchecked")
             row.update(status=NOT_PROVEN, where=steps[0], reason=f"no proof came: {x.get('reason', '')}",
