@@ -67,7 +67,7 @@ Type `/as-agreed` in Claude Code. The slash menu shows it, with its words. Alone
 
 Switch: type one of these lines, or click the mode on the band. Only you switch it, never the agent.
 
-Board: the Board button on the band, once a step has been checked.
+Board: the Board button on the band, from the first screen.
 
 Statement: run `as-agreed statement <folder>` in your terminal; it writes the Statement page.
 

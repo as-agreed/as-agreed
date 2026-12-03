@@ -7,6 +7,8 @@
 - A result written inside your project is not asked about. Proof below the agreed grade at a file write under the project folder is written on the receipt, because the write can be undone. A command, a hand-off to a subagent, and a write outside the project or through a link that leaves it still ask. So does a term whose own setting is ask, and so does every session started in your home folder.
 - "At most once" and "check first" are checked at the call that runs the script. A check in the record that fails before that call reads lost there: the mode decides, as for any break. A ledger already at its limit reads lost before one more entry; a ledger not there yet counts 0. Room left is not "kept": the end counts the rows. A check on the file a call writes is read after that write.
 - The skill drafts these routes: the step that runs the script owes the term, "X before the effect" checks that X exists, "only if X passes" checks X's verdict, and "used as it stands" checks the template's hash.
+- One local file on your computer shows what you agreed, each step and what arrived. Claude Code opens it.
+- Before your first task, this file shows the demo, named as the demo.
 
 ## 0.3.6, 2026-12-03
 

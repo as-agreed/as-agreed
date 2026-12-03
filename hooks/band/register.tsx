@@ -132,20 +132,30 @@ async function buildBoard($: EngineInterface): Promise<string> {
 // What cmd.exe reads as its own. A path that holds one is handed to no opener; the toast shows it (finding 3).
 const CMD_READS = /[&|<>^%"()!]/
 
+// Where the page is, when nothing here can open it (band-words.md rows 2 and 3).
+const HERE = (file: string) => `the Board is at ${file}. Open it in a browser on this machine.`
+
 // The page loads nothing; the system's own opener shows it, and no shell reads its path.
 async function openBoard($: EngineInterface) {
   const file = await buildBoard($)
   if ((await $.env.get('OS')) === 'Windows_NT') {
     if (CMD_READS.test(file)) {
-      $.ui.toast(`open the Board page yourself: ${file}`)
+      $.ui.toast(`the Board is at ${file}. Open it in a browser.`)
       return
     }
     // explorer.exe reads "/" as a switch, and returns 1 when it has opened the file, so its code is not read.
     await $.process.run(['explorer.exe', file.replace(/\//g, '\\')])
     return
   }
+  // Over SSH the opener would show the page on the far machine, or nowhere: the toast gives its path (ASAG-304).
+  if ((await $.env.get('SSH_CONNECTION')) || (await $.env.get('SSH_TTY'))) {
+    $.ui.toast(HERE(file))
+    return
+  }
   const mac = (await $.process.run(['uname'])).stdout.trim() === 'Darwin'
-  await $.process.run([mac ? 'open' : 'xdg-open', file])
+  const opened = await $.process.run([mac ? 'open' : 'xdg-open', file]).catch(() => undefined)
+  // No opener, or none that can show a page (a container): the toast gives the path.
+  if (opened === undefined || opened.exitCode !== 0) $.ui.toast(HERE(file))
 }
 
 export const register: Register = on => {
@@ -203,7 +213,8 @@ export const register: Register = on => {
         .catch(() => $.ui.toast('the mode did not change; use /as-agreed <mode>'))
 
     // No record here yet: one line that says As-Agreed is on, with its version, the mode (a click switches it for the
-    // record drafted here, ASAG-326) and the next step. No Board: there is no ledger to build it from.
+    // record drafted here, ASAG-326) and the next step. Board opens the page that says no task was checked yet, with
+    // the demo (ASAG-304).
     const mine = b.idle ? (
       <Box flexDirection="row" alignItems="center" gap={1} width={width}>
         <Text bold>{b.version ? `As-Agreed ${b.version} ·` : 'As-Agreed ·'}</Text>
@@ -211,6 +222,8 @@ export const register: Register = on => {
         <Text dimColor wrap="truncate-end">
           {IDLE_LINE[b.stage ?? ''] ?? NOTHING_SAID}
         </Text>
+        <Box flexGrow={1} />
+        <Button key="board" plain label="Board ↗" onPress={board} />
       </Box>
     ) : (
       <Box flexDirection="column" width={width}>
@@ -240,7 +253,7 @@ export const register: Register = on => {
             </Text>
           )}
           <Box flexGrow={1} />
-          <Button key="board" plain label="Board" onPress={board} />
+          <Button key="board" plain label="Board ↗" onPress={board} />
         </Box>
         {b.why !== '' && (
           <Text dimColor wrap="truncate-end">

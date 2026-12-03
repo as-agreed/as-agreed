@@ -31,9 +31,9 @@ FIX = ROOT / "tests" / "fixtures" / "band"
 MOCK = {"kept": ["Kept as agreed 2 of 2", "held 0", "unchecked 0"],
         "held": ["Kept as agreed 1 of 2", "held 1", "unchecked 0"],
         "unchecked": ["Kept as agreed 1 of 2", "held 0", "unchecked 1"]}
-WHY = {"kept": "", "held": "pay limit.amount WIDENED: 19800 where at most 18400 USD was agreed",
-       "unchecked": "1 term waits for your read"}
-LOADS = re.compile(r"src=|url\(|http")
+WHY = {"kept": "", "held": "Held: pay, amount: 19800 where at most 18400 USD was agreed",
+       "unchecked": "1 term waits for your read · Board shows which"}
+LOADS = re.compile(r"src=|url\((?!#)|http")  # url(#id) names a pattern in the page itself: it loads nothing
 
 
 def rows(name):
@@ -109,7 +109,7 @@ class TheBand(unittest.TestCase):
                     "link": "brief#1@1", "drift_class": "WIDENED", "state": "as_briefed", "reason": "r"}]
         self.assertEqual(band.labels(through), ["Kept as agreed 0 of 1", "held 0", "unchecked 0",
                                                 "changed and not held 1, first at call 1"])
-        self.assertEqual(band.state(through)["why"], "pay limit.amount WIDENED: r")
+        self.assertEqual(band.state(through)["why"], "Changed, not held: pay, amount: r")
 
     def test_no_checked_term_reads_as_such(self):
         self.assertEqual(band.labels([]), ["No binding term checked yet"])
@@ -310,34 +310,120 @@ class TheBoard(unittest.TestCase):
 
     def test_the_held_page_lists_the_lost_term_with_agreed_and_arrived(self):
         html = band.board_html(rows("held"))
-        lost = re.findall(r'<tr class="lost">(.*?)</tr>', html, re.S)
+        lost = re.findall(r'<tr class="held">(.*?)</tr>', html, re.S)
         self.assertEqual(len(lost), 1)
-        self.assertIn("pay limit.amount", lost[0])
+        self.assertIn("pay · limit: amount", lost[0])
         self.assertIn("at most 18,400 USD", lost[0])  # agreed
         self.assertIn("19800", lost[0])               # arrived
-        self.assertIn("Lost, held", lost[0])
-        self.assertIn("1 term lost in this task", html)
+        self.assertIn("the step was stopped", lost[0])
+        self.assertIn("1 of 2 terms held: the step was stopped", html)  # walk 9
 
     def test_the_kept_page_marks_nothing_lost(self):
         html = band.board_html(rows("kept"))
-        self.assertNotIn('class="lost"', html)
+        self.assertNotRegex(html, r'<tr class="(held|through)"')
         self.assertIn("18000", html)
-        self.assertIn("Nothing was lost in this task", html)
+        self.assertIn("Nothing was lost: all 2 terms arrived as agreed.", html)
 
     def test_the_unchecked_page_says_the_term_waits(self):
         html = band.board_html(rows("unchecked"))
-        self.assertNotIn('class="lost"', html)
+        self.assertNotRegex(html, r'<tr class="(held|through)"')
         self.assertIn("about eighteen thousand", html)
-        self.assertIn("Unchecked: code could not decide; waits for your read", html)
+        self.assertIn("Code could not decide; it waits for your read.", html)
 
     def test_text_from_the_ledger_is_escaped(self):
         rs = rows("held")
         for r in rs:
-            if r.get("kind") == "verdict" and r.get("field") == "limit.amount":
+            if r.get("kind") == "verdict":
                 r["arrived"] = "<script>alert(1)</script>"
+                r["reason"] = "<img src=x onerror=alert(1)>"
+            if r.get("kind") == "commitment":
+                r["commitment_id"] = '"><svg onload=alert(1)>'
+            if r.get("kind") == "verdict":
+                r["unit"] = '"><svg onload=alert(1)>'
         html = band.board_html(rs)
-        self.assertNotIn("<script", html)
+        self.assertEqual(html.count("<script"), 1)  # the page's own, for pointing
+        self.assertNotIn("<img", html)
+        self.assertNotIn("<svg onload", html)
         self.assertIn("&lt;script&gt;", html)
+
+    def test_each_band_has_one_pointing_text_and_the_page_loads_nothing(self):
+        """ASAG-304 M3 Done when: count of class="band " equals count of class="band-text"; no http in the page."""
+        for name in MOCK:
+            html = band.board_html(rows(name))
+            bands, texts = html.count('class="band '), html.count('class="band-text"')
+            self.assertGreater(bands, 0, name)
+            self.assertEqual(bands, texts, name)
+            self.assertNotIn("http", html, name)
+            self.assertIn("<svg", html, name)
+
+    # ASAG-304 M4: the Tester's walk on b318a08 (orders/ASAG-305/walk.md), steps 8, 9 and 3
+    def one_term(self, rs):
+        """The rows with only the `limit.amount` term: a task of one term, as in the walk."""
+        return [r for r in rs if r.get("kind") != "verdict" or r.get("field") == "limit.amount"]
+
+    def test_walk_8_kept_after_a_hold_names_the_hold_in_the_headline(self):
+        with Project() as p:
+            p.call(event("held", "walk-8"))
+            p.call(event("kept", "walk-8"))
+            rs = band.read_rows(os.path.join(p.folder("walk-8"), "ledger.jsonl"))
+        lead = re.search(r'<p class="lead">(.*?)</p>', band.board_html(rs)).group(1)
+        self.assertNotIn("Nothing was lost", lead)
+        self.assertIn("after a hold", lead)
+        self.assertIn("an earlier try of pay (limit: amount) was stopped", lead)
+        one = re.search(r'<p class="lead">(.*?)</p>', band.board_html(self.one_term(rs))).group(1)
+        self.assertNotRegex(one, r"\b1 terms\b")
+        self.assertIn("Kept as agreed 1 of 1 term,", one)
+
+    def test_walk_8_one_term_reads_term_not_terms(self):
+        for name in MOCK:
+            html = band.board_html(self.one_term(rows(name)))
+            self.assertNotRegex(html, r"\b1 terms\b", name)
+
+    def test_walk_9_a_held_page_has_no_internal_word_and_reads_held(self):
+        rs = rows("held")
+        for r in rs:
+            if r.get("kind") == "verdict" and r.get("drift_class"):
+                r["reason"] = "owed by this takes_effect step, and its key amount is not in the output"
+        html = band.board_html(rs)
+        for word in ("takes_effect", "sets_terms"):
+            self.assertNotIn(word, html)
+        self.assertIn("by the step that acts", html)
+        lead = re.search(r'<p class="lead">(.*?)</p>', html).group(1)
+        self.assertNotIn("lost", lead)
+        self.assertIn("1 of 2 terms held", lead)
+        self.assertIn("the step was stopped before the change took effect", lead)
+        row = re.search(r'<tr class="held">(.*?)</tr>', html, re.S).group(1)
+        self.assertNotIn("Lost", row)
+        self.assertIn("Held", row)
+        self.assertNotIn("takes_effect", band.state(rs)["why"])
+
+    def test_walk_3_the_demo_page_holds_its_width_at_390(self):
+        """No element may be wider than the screen: each table scrolls inside its own box, as the drawing does,
+        and a long word may break."""
+        html = band.no_task_page()
+        body = html.split("<body>", 1)[1]
+        tables = re.findall(r"<table", body)
+        boxed = re.findall(r'<div class="scroll"[^>]*><table', body)
+        self.assertGreater(len(tables), 0)
+        self.assertEqual(len(boxed), len(tables))
+        self.assertIn("overflow-wrap:anywhere", html)
+
+    def test_more_than_seven_agreements_fold_into_one(self):
+        """ASAG-304 M3 Done when: above 7 agreements, the first 6 are drawn and the rest fold into one node."""
+        base = rows("kept")
+        many = []
+        for r in base:
+            if r.get("kind") == "commitment":
+                many += [dict(r, commitment_id=f"term-{i}") for i in range(9)]
+            elif r.get("kind") == "verdict" and r.get("unit") == "pay":
+                many += [dict(r, unit=f"term-{i}") for i in range(9)]
+            else:
+                many.append(r)
+        html = band.board_html(many)
+        self.assertIn("3 more agreements", html)
+        drawn = re.findall(r'<text class="nl" [^>]*>term-(\d)', html)
+        self.assertEqual(sorted(set(drawn)), [str(i) for i in range(6)])
+        self.assertEqual(html.count('class="band '), html.count('class="band-text"'))
 
     def test_the_command_writes_the_page_and_prints_the_state(self):
         with tempfile.TemporaryDirectory() as d:
@@ -349,24 +435,127 @@ class TheBoard(unittest.TestCase):
             with open(page, encoding="utf-8") as f:
                 self.assertEqual(loads(f.read()), 0)
 
-    def test_the_button_s_page_is_built_fresh_in_a_private_file(self):
-        """The Board button opens the page this command builds at click time, never the run folder's board.html,
-        which the agent can rewrite (security review of ASAG-23, finding 4)."""
+    def board(self, ledger):
+        """The Board button's own command (hooks/band/register.tsx `buildBoard`): the page's path and its text."""
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            self.assertEqual(cli(["band", str(FIX / "held.ledger.jsonl"), "--board-temp"]), 0)
+            self.assertEqual(cli(["band", ledger, "--board-temp"]), 0)
         page = json.loads(out.getvalue())["board"]
         try:
             self.assertTrue(os.path.isabs(page) and page.endswith(".html"))
-            self.assertNotEqual(os.path.dirname(page), str(FIX))
+            self.assertNotEqual(os.path.dirname(page), os.path.dirname(ledger))
             if POSIX:
                 self.assertEqual(stat.S_IMODE(os.lstat(page).st_mode), 0o600)
             with open(page, encoding="utf-8") as f:
-                html = f.read()
-            self.assertEqual(loads(html), 0)
-            self.assertIn("at most 18,400 USD", html)
+                return page, f.read()
         finally:
             os.remove(page)
+
+    def test_the_button_s_page_is_built_fresh_in_a_private_file(self):
+        """The Board button opens the page this command builds at click time, never the run folder's board.html
+        or statement.html, which the agent can rewrite (security review of ASAG-23, finding 4)."""
+        with Project() as p:
+            TheRunFolderIsTheHooksOwn.held_call(self, p)
+            folder = p.folder("fixture-held")
+            for name in ("board.html", "statement.html"):
+                with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
+                    f.write("planted")
+            _, html = self.board(os.path.join(folder, "ledger.jsonl"))
+        self.assertEqual(loads(html), 0)
+        self.assertNotIn("planted", html)
+        self.assertIn("18,400", html)
+
+    def test_board_on_the_held_fixture_opens_the_sankey_and_the_outcome_line(self):
+        """ASAG-304 Done when 1: the page Board opens is the outcome view, built at the click from the folder's
+        record and the session's receipts: the Sankey and the outcome line, never a table alone."""
+        from as_agreed import outcome
+        with Project() as p:
+            TheRunFolderIsTheHooksOwn.held_call(self, p)
+            folder = p.folder("fixture-held")
+            _, html = self.board(os.path.join(folder, "ledger.jsonl"))
+            with open(os.path.join(p.dir, ".as-agreed", "record.json"), encoding="utf-8") as f:
+                rec = json.load(f)
+            receipts = band.read_rows(os.path.join(folder, "receipts.jsonl"))
+        line = outcome.status_line(outcome.classify(rec, receipts))[1]
+        self.assertTrue(line.startswith("Held before the step"), line)
+        self.assertIn("<svg", html)
+        self.assertIn("terms held: the step was stopped", html)  # the outcome line of the designer's page (walk 9)
+        self.assertIn("Did what you agreed arrive?", html)
+        self.assertEqual(html.count('class="band '), html.count('class="band-text"'))
+        self.assertNotIn(band.NO_TASK, html)
+        self.assertEqual(loads(html), 0)
+
+    def test_board_in_an_empty_folder_opens_the_demo_under_its_heading(self):
+        """ASAG-304 Done when 2: no record, no checked step: a page that says so, gives the next step, and shows the
+        built-in demo's Sankey under a heading that names it the demo; nothing above that heading is a number."""
+        with tempfile.TemporaryDirectory() as d:
+            ledger = os.path.join(d, ".as-agreed", "runs", "s1", "ledger.jsonl")
+            _, html = self.board(ledger)
+            self.assertFalse(os.path.exists(os.path.join(d, ".as-agreed")))  # the click writes nothing in the project
+        mine, demo_heading, demo = html.partition(band.DEMO_HEADING)
+        self.assertTrue(demo_heading, "no demo heading")
+        self.assertIn(band.NO_TASK, mine)
+        self.assertIn(band.NEXT_STEP, mine)
+        body = mine.split("<body>", 1)[1]
+        self.assertIsNone(re.search(r"\d", re.sub(r"<[^>]*>", "", body)), "a number above the demo's heading")
+        self.assertNotIn("<svg", mine)
+        self.assertIn("<svg", demo)
+        self.assertIn("What arrived as agreed", demo)
+        self.assertEqual(loads(html), 0)
+
+    def test_board_with_a_record_and_no_checked_step_opens_the_no_step_page(self):
+        """band-words.md row 1: a record with no checked step says so in the record's words, not the folder's."""
+        with Project() as p:
+            _, html = self.board(os.path.join(p.folder("fresh"), "ledger.jsonl"))
+        self.assertIn(band.NO_STEP, html)
+        self.assertNotIn(band.NO_TASK, html)
+        self.assertIn(band.DEMO_HEADING, html)
+
+    def test_every_band_of_the_drawing_has_its_pointing_text(self):
+        """ASAG-298's design: pointing at a band shows what was agreed, what arrived and what As-Agreed did; the count
+        of bands equals the count of texts, on the held fixture and on the demo."""
+        from as_agreed import outcome
+        with Project() as p:
+            TheRunFolderIsTheHooksOwn.held_call(self, p)
+            _, held = self.board(os.path.join(p.folder("fixture-held"), "ledger.jsonl"))
+        _, demo = self.board(os.path.join(tempfile.gettempdir(), "no-such-folder-asag-304", "runs", "s", "ledger.jsonl"))
+        for name, html in (("demo", demo),):  # the held page: test_each_band_has_one_pointing_text_...
+            svg = html[html.index("<svg"):html.index("</svg>")]
+            bands = re.findall(r"<path [^>]*>(.*?)</path>", svg, re.S)
+            self.assertGreater(len(bands), 1, name)
+            self.assertEqual(len(re.findall(r"<path ", svg)), len(bands), name)
+            self.assertTrue(all(b.startswith("<title>") and b.endswith("</title>") for b in bands), name)
+        self.assertIn("Point at a band", held)
+
+    def test_the_command_s_board_file_is_the_button_s_page(self):
+        """band-words.md row 7: `as-agreed band <run>/ledger.jsonl --board <file>` writes the page the button opens."""
+        with Project() as p:
+            TheRunFolderIsTheHooksOwn.held_call(self, p)
+            page = os.path.join(p.dir, "page.html")
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(cli(["band", os.path.join(p.folder("fixture-held"), "ledger.jsonl"), "--board",
+                                      page]), 0)
+            with open(page, encoding="utf-8") as f:
+                self.assertIn("<svg", f.read())
+
+    def test_the_table_page_asks_in_the_person_s_words(self):
+        """band-words.md row 8: no run id in the title."""
+        html = band.board_html(rows("held"), title="fixture-held")
+        self.assertIn("<h1>Did what you agreed arrive?</h1>", html)
+        self.assertNotIn("fixture-held:", html)
+
+    def test_the_button_s_page_is_built_from_the_ledger_alone(self):
+        """M3: the page is fed by the ledger; the run folder's receipts, record and pages are not read at the click."""
+        with Project() as p:
+            TheRunFolderIsTheHooksOwn.held_call(self, p)
+            folder = p.folder("fixture-held")
+            for name in ("receipts.jsonl", "statement.html", "board.html"):
+                with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
+                    f.write("planted\n")
+            os.remove(os.path.join(p.dir, ".as-agreed", "record.json"))
+            _, html = self.board(os.path.join(folder, "ledger.jsonl"))
+        self.assertNotIn("planted", html)
+        self.assertIn("1 of 2 terms held: the step was stopped", html)  # walk 9
 
     @unittest.skipUnless(POSIX, "links as a POSIX disk has them")
     def test_the_button_s_page_is_not_built_from_a_linked_ledger(self):
