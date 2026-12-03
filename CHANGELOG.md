@@ -1,5 +1,14 @@
 # Changes
 
+## Next patch, not released
+
+- A break shows at the step that made it. A result that carries the key of a term a later step serves is checked on that key when it is written. Before, a wrong total in an intermediate file was first shown at the next step that served the term. At a step that does not serve the term, a break is written on the receipt only, in every mode: it never asks or stops, since a step's own value under that key (a subtotal) may be correct.
+- A result file changed outside a file tool is checked too. After each call, the hook looks at the files a `Write` step of the binding names. One with new content since it was last checked, changed since the confirm and not by this call's own file tool, is checked as that step, and its receipt line says `noticed_after`: the call after which the change was found, which is not always the call that made it. The same content is checked once. The call has run by then, so nothing is stopped: in Watch the break is written on the receipt; in Ask me and Proactive the agent is also told to redo it.
+
+Known limits:
+
+- A result changed outside a file tool is checked after it took effect, so it is shown, never stopped. Only files a `Write` step names are found, only inside the project folder (a file outside it, or reached through a link out of it, is not read), and at most 200 of them per call. A step's path pattern is read from the project folder down, so `*/work/a.json` finds `work/a.json` in the project, not deeper.
+
 ## 0.3.5, 2026-12-03
 
 - "Kept as agreed" now means a checked result. A brief that passes the agreed values on to a subagent is counted apart, as "passed on". A result written as a list of rows is checked row by row.

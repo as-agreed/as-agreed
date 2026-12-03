@@ -126,6 +126,7 @@ def _served(record: Dict[str, Any], binding: Any) -> set:
             and isinstance(s["binding"].get("serves"), list) for x in s["binding"]["serves"]}
 
 
+NOTED = "noted_only"  # the hop view's ids owed only because their key arrives at a step that does not serve them (ASAG-323)
 STICKY = False  # arm B of ASAG-262 (D-400): a key that arrived at an earlier hand-off and is missing now is a loss
 
 
@@ -175,8 +176,10 @@ def hop_view(record: Dict[str, Any], step: Dict[str, Any], index: int, *, output
     """(the ids the step at `index` owes, the record as this hand-off is checked against it).
 
     A step owes each term whose `due` names it, or, with no `due`, that its `serves` names: in full, as in 0.3.0.
-    With `outputs` (the step's delivery), a term due at the end, or served by no step of `binding`, that has a key
-    (D-398, D-400):
+    With `outputs` (the step's delivery), a term due at the end, or served by no step of `binding`, or, at a result
+    step (`takes_effect`), served by another step, that has a key (D-398, D-400; ASAG-323; such a term is listed in
+    the view's `NOTED`: its break is written on the receipt, never asked or held, as the step's own value under the
+    key, a subtotal, may be correct):
     - at a hand-off whose delivery holds some of its keys, it is owed and compared on those keys only (ASAG-269);
     - with `STICKY`, also on each key an earlier hand-off delivered that is missing now: a loss;
     - at the binding's `last` step, a term no hand-off delivered yet is owed in full, so a lost must term holds
@@ -187,9 +190,13 @@ def hop_view(record: Dict[str, Any], step: Dict[str, Any], index: int, *, output
     b = step.get("binding") if isinstance(step.get("binding"), dict) else {}
     serves = [str(x) for x in b.get("serves") or []] if isinstance(b.get("serves"), list) else []
     served = _served(record, binding) | set(serves)
+    # ASAG-323: a result (`takes_effect`) that carries the key of a term a later step serves is compared on that key
+    # where it is written, so a break shows at the step that made it, not at the step its result feeds
+    result = b.get("kind") == "takes_effect"
     seen = {x if isinstance(x, str) else str(x[0]) for x in arrived}
     seen_keys = {(str(x[0]), str(x[1])) for x in arrived if not isinstance(x, str)}
     owed, view = [], dict(record)
+    noted: List[str] = []
     terms = []
     for c in record.get("commitments") or []:
         if not isinstance(c, dict):
@@ -208,8 +215,16 @@ def hop_view(record: Dict[str, Any], step: Dict[str, Any], index: int, *, output
                 c = _only(c, here | gone)
             elif last and cid not in seen:
                 owed.append(cid)
+        elif outputs is not None and result and due is None and keys:  # served by another step: its keys that arrive
+            here = {k for k in keys if _arrives(outputs, k)}
+            if here:
+                owed.append(cid)
+                noted.append(cid)
+                c = _only(c, here)
         terms.append(c)
     view["commitments"] = terms
+    if noted:  # written on the receipt only: never asked or held at this step (review of ASAG-323, finding 1)
+        view[NOTED] = noted
     return owed, view
 
 
