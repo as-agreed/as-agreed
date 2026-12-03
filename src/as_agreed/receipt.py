@@ -373,6 +373,18 @@ def passed_on(receipt: "Receipt") -> "Receipt":
                  receipt.fields, receipt.from_record, receipt.screened, receipt.grades)
 
 
+def not_found(receipt: "Receipt", why: str) -> "Receipt":
+    """The receipt of a call whose values the hook could not find (a command that names no file it can read,
+    ASAG-338): a line that reads lost because its key is not in the call reads unchecked, with `why`; a value the hook
+    did find keeps its status. The receipt's id is made again over the new lines."""
+    lines = tuple(TermLine(x.commitment_id, x.field, x.owed, x.value, UNCHECKED, why, x.evidence, x.ran_by)
+                  if x.status == LOST and x.field != WHOLE_TERM else x for x in receipt.lines)
+    if lines == receipt.lines:
+        return receipt
+    return _make(receipt.hop, receipt.record_ref, receipt.at, receipt.delivers, dict(receipt.obligors), lines,
+                 receipt.fields, receipt.from_record, receipt.screened, receipt.grades)
+
+
 def _party(c: Commitment, x: TermLine) -> TermLine:
     """A passed line run by another agent than the obligor of record is carried, never held (D-374)."""
     if x.ran_by and _name(x.ran_by) != _name(c.obligor):

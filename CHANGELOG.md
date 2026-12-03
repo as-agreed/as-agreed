@@ -1,5 +1,9 @@
 # Changes
 
+## Next patch
+
+- A script run on a file is checked on the file. A bound call such as `python3 pay.py work/instruction.json` is checked on the values in the JSON files it names. A value the hook cannot find there reads unchecked, never lost.
+
 ## 0.3.6, 2026-12-03
 
 - The mode switches before the first record. In a folder without a record, `/as-agreed watch`, `ask` or `proactive` or a click on the band sets the mode. `/as-agreed` alone is the help: the version, the mode, how to switch, and where Board and the Statement are. The slash menu and the band's idle line show them too.
