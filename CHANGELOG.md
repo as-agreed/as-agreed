@@ -1,30 +1,24 @@
 # Changes
 
-## Next patch, not released
+## 0.3.6, 2026-12-03
 
-- A break shows at the step that made it. A result that carries the key of a term a later step serves is checked on that key when it is written. Before, a wrong total in an intermediate file was first shown at the next step that served the term. At a step that does not serve the term, a break is written on the receipt only, in every mode: it never asks or stops, since a step's own value under that key (a subtotal) may be correct.
-- A result file changed outside a file tool is checked too. After each call, the hook looks at the files a `Write` step of the binding names. One with new content since it was last checked, changed since the confirm and not by this call's own file tool, is checked as that step, and its receipt line says `noticed_after`: the call after which the change was found, which is not always the call that made it. The same content is checked once. The call has run by then, so nothing is stopped: in Watch the break is written on the receipt; in Ask me and Proactive the agent is also told to redo it.
-- The mode switches before the first record. In a folder with no record, a click on the band's mode or `/as-agreed watch`, `ask` or `proactive` sets the folder's mode and says so in one line. The record drafted there later runs in that mode. Before, both answered "no record found" and nothing changed. The agent's own call still cannot switch it, in a folder with no record too.
-- `/as-agreed` alone is the help: the version, the current mode, one line for each mode, how to switch, and where Board and the Statement are. README and the first-run page have the same lines under "Commands".
-- The slash menu shows `/as-agreed [watch|ask|proactive]` with a help line. The band's idle line shows the version: "As-Agreed 0.3.x · Watch · no record in this folder yet".
-- The band's messages no longer read "as-agreed: as-agreed:". Claude Code already puts the plugin's name in front.
-- The idle line says what is true once you have spoken. After you give the task, it reads "task received · the agent writes down the terms before the work". Once the record is drafted, it reads "terms drafted · waiting for your Allow", until you confirm it. Before you say anything, it reads as before. The band asks the library, which reads your approved prompts outside the project, and the record.
-- "At least 50 rows" is checked. A `line_count` or `count_matches` check whose field has a `min` or `max` in the term's limit is compared with that bound at the end. Before, it was compared with true, so 50 rows against "at least 50" read lost. A criterion with its own `equals` is compared as before.
-- The skill shows how to write a count term on a result file: a minimum on the number of rows, and a minimum on the rows that meet a condition. A test reads the example from the skill and runs it against the code.
-- "Approved, not in the record" lists only what is really missing. Claude Code's own markers around pasted text, and its other text around your words (reminders, command lines), are no longer counted as things you approved; the pasted text inside them still is.
-- An item no term quotes is "covered by" a term when that term carries each number of the item together with the words next to that number, in the same direction (a minimum, a maximum, a deadline); an item with two numbers may be covered by two terms. The confirm names them. "Never pay more than 500" reads as a maximum. Before, it read "approved, not in the record".
-- An item you changed later reads "replaced by your later answer", or "replaced by your later prompt": a later answer to the same question, or a later prompt that gives another number with the same word next to it, in the same direction. An item with no minimum, maximum or deadline is never read as replaced.
-- You are asked once. A call that runs `as-agreed show` together with other commands is stopped, with the reason, since they may change the record or the binding after you were asked. The skill and the prompt line: make every change first, then run `as-agreed show` alone.
+- The mode switches before the first record. In a folder with no record yet, `/as-agreed watch`, `ask` or `proactive` or a click on the band sets the mode. `/as-agreed` alone is the help: the version, the mode, how to switch, and where Board and the Statement are. The slash menu and the band's idle line show them too.
+- "Approved, not in the record" lists only what is really missing. Text that Claude Code puts around your words is no longer listed. An item that a term already carries reads "covered by" that term. An item you changed later reads "replaced by your later answer" or "replaced by your later prompt". You are asked once: a call that runs `as-agreed show` with other commands is stopped, with the reason.
+- A break shows at the step that made it. A wrong value in a result that a later step uses is shown when that result is written, not one step later. At a step that does not owe the term, it is written on the receipt only.
+
+To update from 0.3.5:
+
+- In Claude Code: `/plugin update as-agreed`, then open a new session.
+- In a terminal: `python3 -m pip install -U as-agreed`, then `as-agreed --version` reads 0.3.6.
 
 Known limits:
 
-- "Covered by" and "replaced" are matched by code on numbers and words: a key word is its first five letters, so two words with the same start meet. A number that a term carries in another direction is not covered. A term that changed one of your numbers is still listed as not in the record unless a later prompt or answer of yours changed it first. The list only shows; you decide.
-- Only a `cd <folder> &&` may stand before `as-agreed show` in the call that asks you, and no `$` or backtick in its quotes.
-- While a task has no band file yet, the band starts `python3` once at each refresh to read the stage: at the start, after each tool call and after a command.
-- A count check counts lines. A result file for a count term is written as JSON Lines, one row per line. A pretty-printed JSON file is counted by its lines, not its rows.
-- In a folder with no record, the agent's shell call is refused when it runs the switch or names `.as-agreed/mode.json`. A call made after `cd .as-agreed` that names `mode.json` alone is not seen there. With a record, it is, as before.
-- That Claude Code puts the plugin's name before the band's toasts and command text was read from the doubled line seen in 0.3.5, not from its documentation.
-- A result changed outside a file tool is checked after it took effect, so it is shown, never stopped. Only files a `Write` step names are found, only inside the project folder (a file outside it, or reached through a link out of it, is not read), and at most 200 of them per call. A step's path pattern is read from the project folder down, so `*/work/a.json` finds `work/a.json` in the project, not deeper.
+- A term due at the end is checked at the end. To have it checked at a step, name the step that owes it.
+- A step may not hand over the proof of a criterion. Then the criterion reads short.
+- The agent can write to your file of approved words too. So an item listed as your answer on the confirm does not prove you said it. The list only shows; it decides nothing.
+- "Covered by" and "replaced" are matched by code on numbers and the words next to them. A key word is its first five letters, so two words with the same start meet. You decide.
+- A result changed outside a file tool is shown after it took effect, never stopped.
+- On the confirm question, Claude Code may offer "Yes, and don't ask again" for a tool. As of 2026-12-03, we have not checked if that choice skips a later question for this tool. Until then, pick "Yes".
 
 ## 0.3.5, 2026-12-03
 
