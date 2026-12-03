@@ -630,10 +630,14 @@ def _short(grades: Optional[Sequence[Any]], rec: Dict[str, Any],
     settings = {c.get("commitment_id"): c.get("setting") for c in rec.get("commitments") or [] if isinstance(c, dict)}
     noted = set(rec.get(secure.NOTED) or [])
     picks = []
+    from .grade import AFTER
     for g in grades:
-        if g.status != SHORT or g.commitment_id in noted:  # a term this step does not serve is not asked here
-            continue
         own = settings.get(g.commitment_id)
+        # a check measured after this write proves nothing yet: a term whose own setting is ask or hold still acts
+        # before the write (security round 1, finding 2: a file whose appearance acts)
+        after = g.status == AFTER and own in ("ask", "hold")
+        if (g.status != SHORT and not after) or g.commitment_id in noted:  # a term this step does not serve: not here
+            continue
         picks.append((own if own in ("hold", "ask", "record") else ("ask" if takes_effect else "record"), g))
     if not picks:
         return None
@@ -1226,13 +1230,17 @@ def _measured(grades: Sequence[Any], rec: Dict[str, Any], hop: Dict[str, Any],
 
 def _marked(verdicts: List[Any], marks: Mapping[Tuple[str, str], Tuple[str, str]]) -> List[Any]:
     """Each verdict on a line a record check decided (`_measured`) reads what code measured: lost is a loss, decided
-    as any other break (the term's setting, otherwise the mode); kept is kept; unchecked is neither (ASAG-341)."""
+    as any other break (the term's setting, otherwise the mode); kept is kept; unchecked is neither (ASAG-341). A
+    break code found in the call's own values stays: a check may add a loss, never remove one (security round 1,
+    finding 1)."""
     import dataclasses
     from .drift import DROPPED, PRESERVED, UNDECLARED
+    from .hold import holds
     out = []
     for v in verdicts:
         mark = marks.get((v.unit, v.field))
-        if mark is None:
+        missing = v.drift_class == DROPPED and v.missing_key  # the key is not in the output: the check decides
+        if mark is None or (mark[0] != MEASURED_LOST and holds(v) and not missing):  # adds a loss, never removes one
             out.append(v)
         elif mark[0] == MEASURED_LOST:
             out.append(dataclasses.replace(v, drift_class=DROPPED, trajectory=None, undecided=None, reason=mark[1],

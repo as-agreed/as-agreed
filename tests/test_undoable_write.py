@@ -338,6 +338,49 @@ class NumberInTheInstruction(RefundOrder):
         self.assertEqual(self.line("names-order-here")["status"], "lost")
 
 
+HOLDS_80 = {"kind": "pattern_in_file", "path": INSTRUCTION, "pattern": "\"amount\": 80.0"}  # "holds the value"
+PAY_HOLDS = dict(PAY, acceptance_criteria=_crit("The instruction holds the amount", field="amount", equals=True,
+                                                check=HOLDS_80))
+WRITTEN_HOLDS = dict(WRITTEN, acceptance_criteria=_crit("The instruction holds the amount", field="amount",
+                                                        equals=True, check=HOLDS_80))
+
+
+class SendBack1(RefundOrder):
+    """Security round 1 (`security-round.md`): a record check may add a loss, never remove one; and a check measured
+    after its own write keeps the term's own `ask` setting."""
+    terms = (PAY_HOLDS,)
+    want = {"watch": (None, "watch"), "ask": ("ask", "ask"), "proactive": ("deny", "hold")}
+
+    def test_finding_1a_a_met_check_does_not_hide_a_changed_amount_at_the_call(self):
+        self.put_json(INSTRUCTION, GOOD)  # the checked file holds 80.0
+        self.put_json("work/refund-instruction-2.json", dict(GOOD, amount=800.0))  # the call runs 800.0
+        cmd = "python3 refund.py work/refund-instruction-2.json"
+        for m, r in self.each_mode(lambda: (self.call("Bash", {"command": cmd}), self.log(),
+                                            self.line("refund", "limit.amount"))).items():
+            (code, decision, reason), logged, line = r
+            with self.subTest(m):
+                self.assertEqual((decision, logged["decision"]), self.want[m], reason)
+                self.assertEqual(line["status"], "changed")
+        end = {r["commitment_id"]: r for r in outcome.classify(self.record, self.receipts(), root=self.dir,
+                                                               binding=self.binding)}
+        self.assertNotEqual(end["refund"]["status"], KEPT)
+
+    def test_finding_1b_a_check_after_the_write_does_not_hide_a_changed_amount(self):
+        self.put_record((WRITTEN_HOLDS,))
+        for m, r in self.each_mode(lambda: (self.write(dict(GOOD, amount=800.0)), self.log())).items():
+            (code, decision, reason), logged = r
+            with self.subTest(m):
+                self.assertEqual((decision, logged["decision"]), self.want[m], reason)
+                self.assertIn("instruction limit.amount WIDENED", logged["held"])
+
+    def test_finding_2_a_term_set_to_ask_still_asks_at_the_write_of_its_checked_file(self):
+        self.put_record((WRITTEN_HOLDS,), instruction="ask")
+        for amount in (80.0, 800.0):
+            for m, r in self.each_mode(lambda: self.write(dict(GOOD, amount=amount))).items():
+                with self.subTest(m, amount=amount):
+                    self.assertAsks(r)
+
+
 class TheConfirmAcceptsTheRoutes(unittest.TestCase):
     """Test 8: a record whose terms carry `path_exists`, `pattern_in_file` and `sha256` criteria, each due at a
     binding step, is secured, and `show` names that step as the one that owes it."""
