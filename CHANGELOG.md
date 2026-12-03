@@ -2,7 +2,7 @@
 
 ## 0.3.6, 2026-12-03
 
-- The mode switches before the first record. In a folder with no record yet, `/as-agreed watch`, `ask` or `proactive` or a click on the band sets the mode. `/as-agreed` alone is the help: the version, the mode, how to switch, and where Board and the Statement are. The slash menu and the band's idle line show them too.
+- The mode switches before the first record. In a folder without a record, `/as-agreed watch`, `ask` or `proactive` or a click on the band sets the mode. `/as-agreed` alone is the help: the version, the mode, how to switch, and where Board and the Statement are. The slash menu and the band's idle line show them too.
 - "Approved, not in the record" lists only what is really missing. Text that Claude Code puts around your words is no longer listed. An item that a term already carries reads "covered by" that term. An item you changed later reads "replaced by your later answer" or "replaced by your later prompt". You are asked once: a call that runs `as-agreed show` with other commands is stopped, with the reason.
 - A break shows at the step that made it. A result that a later step uses is checked when it is written. A wrong value in it is shown there, not one step later. At a step that does not owe the term, it is written on the receipt only.
 
