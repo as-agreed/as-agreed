@@ -36,6 +36,12 @@ as-agreed demo --no-retry
 
 If the shell does not find `as-agreed`, use `python3 -m as_agreed` in place of `as-agreed`.
 
+## Updating
+
+- In Claude Code: /plugin update as-agreed, then start a new session.
+- In a terminal: python3 -m pip install -U as-agreed
+- Check your version: python3 -m pip show as-agreed
+
 ## What you see
 
 <p align="center"><img src="https://asagreed.dev/drawings/outcome-one.svg" width="760" alt="Four terms agreed for an invented supplier payment. Two arrived as agreed. The payment arrived as 19,800 where at most 18,400 USD was agreed, and was held before it took effect. One term is not proven: a person decides."></p>
