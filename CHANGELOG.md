@@ -41,19 +41,90 @@ Known limits:
 - A result changed outside a file tool is checked after the change took effect. So it is shown, not stopped.
 - On the confirm question, Claude Code may offer "Yes, and don't ask again" for a tool. As of 2026-12-03, we have not checked if that choice skips a later question for this tool. Until then, pick "Yes".
 
-## Next patch
+## 0.3.9, 2026-12-04
 
-- A script run on a file is checked on the file. A bound call such as `python3 pay.py work/instruction.json` is checked on the values in the JSON files it names. A value the hook cannot find there reads unchecked, never lost.
-- A step serves a term only when its result writes every value of that term. The skill and the prompt line now say so, and say that a step which checks a value serves the check's own term. A correct check result bound to the amount term no longer reads its currency as lost.
-- A result written inside your project is not asked about. Proof below the agreed grade at a file write under the project folder is written on the receipt, because the write can be undone. A command, a hand-off to a subagent, and a write outside the project or through a link that leaves it still ask. So does a term whose own setting is ask, and so does every session started in your home folder.
-- "At most once" and "check first" are checked at the call that runs the script. A check in the record that fails before that call reads lost there: the mode decides, as for any break. A ledger already at its limit reads lost before one more entry; a ledger not there yet counts 0. Room left is not "kept": the end counts the rows. A check on the file a call writes is read after that write.
-- The skill drafts these routes: the step that runs the script owes the term, "X before the effect" checks that X exists, "only if X passes" checks X's verdict, and "used as it stands" checks the template's hash.
-- One local file on your computer shows what you agreed, each step and what arrived. Claude Code opens it.
-- Before your first task, this file shows the demo, named as the demo.
+- A proof in plain text reads a figure glued to its unit. "paid 120EUR" and "5kg" state 120 and 5, as the screen reads. A glued scale is not read as the bare figure: "5k" is not 5. A glued ordinal ("1st") and a figure with a leading zero stay unread.
+- A count is proven by counting the delivered file. The check `row_count` counts rows. It reads a CSV or a TSV, its header left out. It reads the body rows of a markdown table. It reads the lines of JSON Lines and the items of a JSON list. It reads the feeds of an OPML, with no XML parser. A file in another format is not measured. Its term then reads unchecked.
+- The confirm asks for that file. A limit counted in rows (`"unit": "rows"`) with only a value from the agent's own summary is not accepted. `show` names the file a carried value is read from. A count checked at the end names the file, its format and the count on the Statement. The skill drafts `row_count` on the delivered file.
+- The band counts every term you confirmed. It reads "Kept as agreed 1 of 13, held 0, unchecked 0, not due yet 12". It does not read "1 of 1" while 12 terms are still owed. A term reads "not due yet" until the step that owes it has run. This holds even when an earlier step passed it. The Board says where it passed and where it is owed. A loss shows at once. At the end, nothing reads "not due yet". A term no check reached reads unchecked.
+- The Board and the band name the term that waits for you, in its own words. A condition is named by its text. The page's lead names it and tells you to read it in what the agent delivered. A single agreed value reads as the value, as "4,800 EUR", not "one of 4800". The page names the agreement by what it asks for, not by its id. A task of one step has "The agent's step", not "Hand-off 1". The page opens with one sentence on what it is for. A held step reads "did not match what was agreed". The counts are unchanged.
+
+To update from 0.3.8:
+
+- In Claude Code: `/plugin update as-agreed`, then open a new session.
+- In a terminal: `python3 -m pip install -U as-agreed`, then `as-agreed --version` reads 0.3.9.
+
+Known limits:
+
+- A term due at the end is checked at the end. To have it checked at a step, name the step that owes it.
+- A step may not hand over the proof of a criterion. Then the criterion reads short.
+- The agent can write to your file of approved words too. So an item listed as your answer on the confirm does not prove you said it. The list only shows; it decides nothing.
+- "Covered by" and "replaced" are matched by code on numbers and the words next to them. A key word is its first five letters, so two words with the same start meet. You decide.
+- A result changed outside a file tool is checked after the change took effect. So it is shown, not stopped.
+- On the confirm question, Claude Code may offer "Yes, and don't ask again" for a tool. As of 2026-12-03, we have not checked if that choice skips a later question for this tool. Until then, pick "Yes".
+
+## 0.3.8, 2026-12-04
+
+- The GitHub page reads short. The README shows what As-Agreed does and a start in three steps. Add the plugin. Give your agent a task with a limit. Say Yes to the terms, then watch the band.
+- The long page is not gone. It moved whole to `docs/reference.md` in the repository, so every detail keeps its place.
+
+To update from 0.3.7:
+
+- In Claude Code: `/plugin update as-agreed`, then open a new session.
+- In a terminal: `python3 -m pip install -U as-agreed`, then `as-agreed --version` reads 0.3.8.
+
+Known limits:
+
+- A term due at the end is checked at the end. To have it checked at a step, name the step that owes it.
+- A step may not hand over the proof of a criterion. Then the criterion reads short.
+- The agent can write to your file of approved words too. So an item listed as your answer on the confirm does not prove you said it. The list only shows; it decides nothing.
+- "Covered by" and "replaced" are matched by code on numbers and the words next to them. A key word is its first five letters, so two words with the same start meet. You decide.
+- A result changed outside a file tool is checked after the change took effect. So it is shown, not stopped.
+- On the confirm question, Claude Code may offer "Yes, and don't ask again" for a tool. As of 2026-12-03, we have not checked if that choice skips a later question for this tool. Until then, pick "Yes".
+
+## 0.3.7, 2026-12-04
+
+- Board opens from the first screen. One local file on your computer shows what you agreed, each step and what arrived. Before your first task, it shows the demo, named as the demo.
+- A script run on a file is checked on the file. For `python3 pay.py work/instruction.json`, the values in that JSON file are checked. A value the hook cannot find there reads unchecked, not lost.
+- A step serves a term only when its result writes every value of that term. A correct check result bound to the amount term no longer reads its currency as lost.
+- A result written inside your project is not asked about. Proof below the agreed grade at such a write goes on the receipt, because the write can be undone. A command, a hand-off to a subagent and a write outside the project still ask.
+- "At most once" and "check first" are checked at the call that runs the script. A check that fails before that call reads lost there, and the mode decides.
+
+To update from 0.3.6:
+
+- In Claude Code: `/plugin update as-agreed`, then open a new session.
+- In a terminal: `python3 -m pip install -U as-agreed`, then `as-agreed --version` reads 0.3.7.
+
+Known limits:
+
+- A term due at the end is checked at the end. To have it checked at a step, name the step that owes it.
+- A step may not hand over the proof of a criterion. Then the criterion reads short.
+- The agent can write to your file of approved words too. So an item listed as your answer on the confirm does not prove you said it. The list only shows; it decides nothing.
+- "Covered by" and "replaced" are matched by code on numbers and the words next to them. A key word is its first five letters, so two words with the same start meet. You decide.
+- A result changed outside a file tool is checked after the change took effect. So it is shown, not stopped.
+- On the confirm question, Claude Code may offer "Yes, and don't ask again" for a tool. As of 2026-12-03, we have not checked if that choice skips a later question for this tool. Until then, pick "Yes".
+
+## 0.3.9, 2026-12-04
+
+- A proof in plain text reads a figure glued to its unit. "paid 120EUR" and "5kg" state 120 and 5, as the screen reads. A glued scale ("5k", "1.2M", "3bn") is not read as the bare figure: "5k" is not 5. A glued ordinal ("1st") and a figure with a leading zero stay unread.
 - A count is proven by counting the file you receive. The new check `row_count` counts the rows of a CSV or TSV (header excluded), the body rows of every markdown table, the lines of JSON Lines, the items of a JSON list, and the feeds of an OPML, without an XML parser. A file in another format is not measured, and its term reads unchecked, never kept.
 - The confirm asks for that file. A limit counted in rows (`"unit": "rows"`) whose only proof is a value the agent writes into its own summary is refused, with "a count of rows is proven on the file you deliver: add a row_count check on it". `show` names the file a carried value is read from, and a count checked at the end names the file, its format and the count on the Statement. The skill drafts `row_count` on the delivered file and no longer asks for JSON Lines.
 - The band counts every term you confirmed. It reads "Kept as agreed 1 of 13, held 0, unchecked 0, not due yet 12", never "1 of 1" while 12 terms are still owed. A term reads "not due yet" until the step that owes it has run, even when an earlier step passed it; the Board says where it passed and where it is owed. A loss shows at once. At the end nothing is "not due yet", and a term no check reached reads "unchecked: never checked".
 - The Board and the band say which term waits for you, in its own words. A condition such as "every party is made up" is named by its text, never by a code; the page's lead names it and tells you to read it in what the agent delivered. A single agreed value reads as the value ("4,800 EUR", not "one of 4800"), an agreement by what it asks for, not its id, and a task of one step has "The agent's step", not "Hand-off 1". The page opens with one sentence on what it is for. A held step reads "did not match what was agreed", never "changed or lost". The counts are unchanged.
+
+To update from 0.3.8:
+
+- In Claude Code: `/plugin update as-agreed`, then open a new session.
+- In a terminal: `python3 -m pip install -U as-agreed`, then `as-agreed --version` reads 0.3.9.
+
+Known limits:
+
+- A term due at the end is checked at the end. To have it checked at a step, name the step that owes it.
+- A step may not hand over the proof of a criterion. Then the criterion reads short.
+- The agent can write to your file of approved words too. So an item listed as your answer on the confirm does not prove you said it. The list only shows; it decides nothing.
+- "Covered by" and "replaced" are matched by code on numbers and the words next to them. A key word is its first five letters, so two words with the same start meet. You decide.
+- A result changed outside a file tool is checked after the change took effect. So it is shown, not stopped.
+- On the confirm question, Claude Code may offer "Yes, and don't ask again" for a tool. As of 2026-12-03, we have not checked if that choice skips a later question for this tool. Until then, pick "Yes".
 
 ## 0.3.6, 2026-12-03
 
