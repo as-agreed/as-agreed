@@ -2,7 +2,7 @@
 
 ## 0.3.8, 2026-12-04
 
-- The GitHub page reads short. The README shows what As-Agreed does and a start in three steps: add the plugin, give your agent a task with a limit, say Yes to the terms, then watch the band.
+- The GitHub page reads short. The README shows what As-Agreed does and a start in three steps. Add the plugin. Give your agent a task with a limit. Say Yes to the terms, then watch the band.
 - The long page is not gone. It moved whole to `docs/reference.md` in the repository, so every detail keeps its place.
 
 To update from 0.3.7:
