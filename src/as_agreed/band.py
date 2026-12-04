@@ -276,7 +276,9 @@ ul.reasons>li.saved{border-color:var(--aa);border-left-style:solid}ul.reasons ul
 ul.reasons li{overflow-wrap:anywhere}.keptline{color:var(--aa);margin:6px 0 0}
 .stake{border-color:var(--red);background:var(--rdbg)}.stake ul{margin:0;padding-left:18px}
 .stake li{margin:0 0 6px;font-weight:600;overflow-wrap:anywhere}.next{border:2px solid var(--aa)}
-code{font-family:var(--mono);font-size:15px;background:var(--zone);padding:2px 6px;border-radius:6px}"""
+code{font-family:var(--mono);font-size:15px;background:var(--zone);padding:2px 6px;border-radius:6px}
+.move{margin:28px 0 0}.move p{margin:8px 0}.move .k{font-weight:600}
+.move ul.waits{padding-left:18px;margin:8px 0}.move ul.waits li{margin:0 0 8px;overflow-wrap:anywhere}"""
 
 # The page's one script: pointing at a band (mouse, Tab, tap or Enter) shows its text beside the drawing. It reads
 # only the page's own elements; it loads nothing and sends nothing.
@@ -368,6 +370,135 @@ def _commitments(rows: Iterable[Mapping[str, Any]]) -> Dict[Any, Mapping[str, An
     return {r.get("commitment_id"): r for r in rows if r.get("kind") == "commitment"}
 
 
+# The Board's last block, "Your move" (ASAG-370; his words of 2026-12-05: "I'm confused with what should I (as a
+# user) should do next?"): what the state means, what waits on the person, and the exact words that resolve it.
+# Derived from the stored state only (the ledger, the record, the binding), never from the agreed words; every
+# resolution the words name is an act the agent performs on the person's yes, never a hand-edit of a machine file.
+NOTHING_WAITS = "Nothing waits on you."
+
+
+def move_part(rows: Iterable[Mapping[str, Any]], record: Optional[Mapping[str, Any]] = None,
+              binding: Any = None, now: Optional[str] = None) -> str:
+    """The "Your move" block that ends every Board render: one plain line on the current state, what waits on the
+    person (the held terms, each with why it matters, else the words `NOTHING_WAITS`), and the exact words to type
+    next, sourced from the record and the ledger — an agreed value, a step number, what arrived. The case order is
+    held, then changed and not held, then unchecked, then work still going, then nothing lost."""
+    rows = list(rows)
+    t = tally(rows)
+    s = state(rows, record=record, binding=binding)
+    cs = _commitments(rows)
+    terms = list(t.last.keys())
+    n = len(terms)
+    units = list(dict.fromkeys(u for u, _ in terms))
+    many = len(units) > 1
+    links: List[Any] = []  # the steps in the order they first ran, as the drawing numbers them
+    for r in rows:
+        if (r.get("kind") == "verdict" and r.get("unit_kind") == "commitment" and r.get("must")
+                and (r.get("unit"), r.get("field")) in t.last and r.get("link") not in links):
+            links.append(r.get("link"))
+    e = lambda v: html.escape(str(v), quote=True)  # noqa: E731
+
+    def term_of(key):
+        return _term(cs.get(key[0]) or {}, key[0], key[1], many, first=False)
+
+    def agreed_of(key):
+        c = cs.get(key[0]) or {}
+        field = str(key[1])
+        if field.startswith("acceptance_criteria."):
+            want = field.partition(".")[2]
+            for item in c.get("acceptance_criteria") or []:
+                if isinstance(item, Mapping) and want in (item.get("id"), item.get("name"), item.get("criterion_id")):
+                    return str(item.get("text") or want)
+            return "stated in the record's acceptance criteria"
+        v = get_path(c, field)
+        return _agreed(None if v is MISSING else v)
+
+    def step_of(link):
+        if len(links) <= 1:
+            return "the step"
+        try:
+            return f"step {links.index(link) + 1}"
+        except ValueError:
+            return "the step"
+
+    def arrived_of(r: Mapping[str, Any]) -> str:
+        v = _arrived(r)
+        m = re.fullmatch(r"-?\d[\d,]*(?:\.\d+)?", str(v))
+        return _number(float(m.group(0).replace(",", ""))) if m else v
+
+    def say(words: str) -> str:
+        return f'<code>{html.escape("say: " + chr(34) + words + chr(34), quote=False)}</code>'
+
+    going = len(t.waiting)
+    notdue = s.get("not_due", 0) or 0
+    still = (f" The agent's work is still going: {going} term{'s' if going != 1 else ''} not checked yet."
+             if going else "")
+    li, nexts = [], []
+    if not terms:
+        means = "No step of this task has been checked against what you agreed yet."
+        waits = NOTHING_WAITS
+        nxt = ("Give the agent your task with its limit or its date, and let it start; this page fills in after "
+               "its first checked step.")
+    elif t.held:
+        means = (f"{len(t.held)} of {n} checked term{'s' if n != 1 else ''} held: a step tried to change what you "
+                 "agreed, and the step was stopped before the change took effect — nothing wrong went through."
+                 + still)
+        for r in t.held:
+            key = (r.get("unit"), r.get("field"))
+            tw, ag, ar = e(term_of(key)), e(agreed_of(key)), e(arrived_of(r))
+            sw = step_of(r.get("link"))
+            li.append(f"<li><b>{tw}</b> — you agreed {ag}; the step brought {ar}. It matters because your order "
+                      "runs on the agreed value until you say otherwise.</li>")
+            nexts += [f"run {sw} again with the agreed value ({agreed_of(key)})",
+                      f"{term_of(key)}: the new value ({arrived_of(r)}) is right — agree it and update the record"]
+        waits = '<ul class="waits">' + "".join(li) + "</ul>"
+        nxt = " or ".join(say(x) for x in nexts)
+    elif t.through:
+        means = (f"{len(t.through)} of {n} checked term{'s' if n != 1 else ''} changed and went through: no hold "
+                 "stopped the step, so the change took effect." + still)
+        for r in t.through:
+            key = (r.get("unit"), r.get("field"))
+            tw, ag, ar = e(term_of(key)), e(agreed_of(key)), e(arrived_of(r))
+            sw = step_of(r.get("link"))
+            li.append(f"<li><b>{tw}</b> — you agreed {ag}; what arrived was {ar}. This is a loss code can show."
+                      "</li>")
+            nexts += [f"put the agreed value ({agreed_of(key)}) back for {term_of(key)}",
+                      f"{term_of(key)}: what arrived ({arrived_of(r)}) is right — agree it and update the record"]
+        waits = '<ul class="waits">' + "".join(li) + "</ul>"
+        nxt = " or ".join(say(x) for x in nexts)
+    elif t.open_:
+        means = (f"{len(t.open_)} of {n} checked term{'s' if n != 1 else ''} could not be compared by code: "
+                 f"{'it waits' if len(t.open_) == 1 else 'they wait'} for your read." + still)
+        for r in t.open_:
+            key = (r.get("unit"), r.get("field"))
+            tw = e(term_of(key))
+            li.append(f"<li><b>{tw}</b> — code could not compare it; read it in what the agent delivered.</li>")
+            nexts += [f"I read {term_of(key)}; it is as it should be",
+                      f"{term_of(key)} is not right — fix it"]
+        waits = '<ul class="waits">' + "".join(li) + "</ul>"
+        nxt = " or ".join(say(x) for x in nexts)
+    elif t.waiting or notdue:
+        detail = (f"{going} term{'s' if going != 1 else ''} passed on in a brief, no result yet" if going else
+                  f"{notdue} term{'s' if notdue != 1 else ''} not checked yet: each is checked at the step that "
+                  "owes it")
+        means = f"The agent's work is still going: {detail}."
+        waits = NOTHING_WAITS
+        nxt = ("Nothing yet — let the agent work. The band above your prompt counts each checked step; open the "
+               "Board again after the agent's next step.")
+    else:
+        means = (f"Nothing was lost: all {n} checked terms arrived as agreed." if n != 1 else
+                 "Nothing was lost: the checked term arrived as agreed.")
+        waits = NOTHING_WAITS
+        nxt = "Nothing — nothing here needs a move from you."
+    when = now or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    return (f'<h2 class="move">Your move</h2>\n<div class="card move">\n'
+            f'<p><span class="k">What this means:</span> {e(means)}</p>\n'
+            f'<p><span class="k">What waits on you:</span> {waits}</p>\n'
+            f'<p><span class="k">What to type next:</span> {nxt}</p>\n'
+            f'<p class="hint">This page was built {e(when)}; it does not update by itself. After your move, the '
+            f"next checked step rebuilds it.</p>\n</div>")
+
+
 def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional[str] = None, fold: int = FOLD,
                record: Optional[Mapping[str, Any]] = None, binding: Any = None,
                grades: Iterable[Mapping[str, Any]] = (), version: str = "", update: str = "") -> str:
@@ -377,8 +508,9 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
     under it, every term in one table, then what the outcome means for the person (`outcome_part`, ASAG-348; `grades`:
     a receipt's grade lines, which the ledger does not hold). The header names the version that built the page and
     the as-of time, so a page reopened later tells its own age (ASAG-368; `version` empty reads "local build"), with
-    the update-hint line under it when a newer published version is known. One file; one inline script for pointing;
-    it loads nothing. Every value from the ledger is escaped."""
+    the update-hint line under it when a newer published version is known. The page ends with the person's move
+    (`move_part`, ASAG-370): what the state means, what waits on them, the exact words that resolve it. One file;
+    one inline script for pointing; it loads nothing. Every value from the ledger is escaped."""
     from .hold import _rank
     rows = list(rows)
     t = tally(rows)
@@ -602,7 +734,8 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
         main_html = ("<h1>No step of this task has been checked yet</h1>\n<p class=\"lead\">The Board fills in when the "
                      "agent's first step that carries an agreed term is checked against your record. Until then there "
                      "is nothing to draw.</p>\n<p>Next: give the agent your task with its limit or its date, and let "
-                     "it start. The band above your prompt counts each checked step; click Board again then.</p>")
+                     "it start. The band above your prompt counts each checked step; click Board again then.</p>\n"
+                     ) + move_part(rows, record=record, binding=binding, now=when)
     else:
         note = ""
         if unchecked_units:
@@ -633,7 +766,8 @@ stopped before the change took effect; red went through changed; grey is for you
 </tr></thead><tbody>
 {chr(10).join(trs)}
 </tbody></table></div>{note}
-{outcome_part(rows, grades=grades, record=record, binding=binding)}"""
+{outcome_part(rows, grades=grades, record=record, binding=binding)}
+{move_part(rows, record=record, binding=binding, now=when)}"""
     source = f"the ledger {e(title)}" if title else "this task's ledger"
     shown_version = e(version or LOCAL)
     update_line = f'\n<p class="note">{e(update)}</p>' if update else ""
