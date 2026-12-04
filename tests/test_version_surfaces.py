@@ -197,7 +197,8 @@ class Confirm(Temp):
         lines = shown.splitlines()
         self.assertEqual(lines[1], "You have 0.3.9. 9.9.9 is out; it fixes a glued unit is read. To update: "
                                    "python3 -m pip install -U as-agreed.")
-        self.assertTrue(lines[2].strip() == "" or lines[2].startswith((" ", "1.")), lines[2])
+        # ASAG-367: the hint sits first in the question's block, so the question follows it directly
+        self.assertTrue(lines[2].strip() == "" or lines[2].startswith((" ", "1.", "You will get")), lines[2])
 
     def test_2_confirm_without_a_cache_has_no_update_line(self):  # counterexample 2
         code, shown = capture.confirm_text(str(self.folder))
