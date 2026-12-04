@@ -442,6 +442,23 @@ class ValueInReview3(unittest.TestCase):
         self.assertTrue(value_in("status: sent\nlater, status: sent\n", "sent", key="status"))
 
 
+class GluedUnitsInPlainText(unittest.TestCase):
+    """ASAG-192: a proof in plain text that glues a unit to its figure states the figure."""
+
+    def test_the_glued_figure_is_stated(self):
+        self.assertTrue(value_in("paid 120EUR", 120))
+        self.assertTrue(value_in("shipped 5kg today", 5))
+        self.assertTrue(value_in("paid 120.50EUR", 120.5))
+
+    def test_a_different_glued_figure_is_not_stated(self):
+        self.assertFalse(value_in("paid 150EUR", 120))
+        self.assertFalse(value_in("the 120th payment", 120))
+        self.assertFalse(value_in("commit 120abc4", 120))
+
+    def test_the_spaced_form_reads_as_before(self):
+        self.assertTrue(value_in("paid 120 EUR", 120))
+
+
 LIMIT = "a scan of the syntax tree: it catches plain and accidental calls; code written to get past a scan can still pass"
 
 
