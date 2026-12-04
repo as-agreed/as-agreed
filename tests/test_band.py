@@ -33,7 +33,7 @@ MOCK = {"kept": ["Kept as agreed 2 of 2", "held 0", "unchecked 0"],
         "held": ["Kept as agreed 1 of 2", "held 1", "unchecked 0"],
         "unchecked": ["Kept as agreed 1 of 2", "held 0", "unchecked 1"]}
 # ASAG-350: the term in words, never its record id; the one term that waits, named
-WHY = {"kept": "", "held": "Held: amount: 19800 where at most 18400 USD was agreed",
+WHY = {"kept": "", "held": "Held — I'm fixing it; nothing needed from you: amount: 19800 where at most 18400 USD was agreed",
        "unchecked": "1 term waits for your read: amount"}
 LOADS = re.compile(r"src=|url\((?!#)|http")  # url(#id) names a pattern in the page itself: it loads nothing
 

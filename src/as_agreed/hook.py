@@ -161,12 +161,29 @@ def _left_text(tool: str, tool_input: Dict[str, Any], current: Optional[str]) ->
     return None, f"{tool} is not how the record is written"
 
 
-def _sets_confirmed(tool: str, tool_input: Dict[str, Any], folder: str) -> Optional[str]:
+class _DuplicateField(ValueError):
+    pass
+
+
+def _no_duplicate_fields(pairs: Any) -> Dict[Any, Any]:
+    """JSON object read that refuses a document carrying one field twice: which copy counts is a reader's guess."""
+    out: Dict[Any, Any] = {}
+    for k, v in pairs:
+        if k in out:
+            raise _DuplicateField(str(k))
+        out[k] = v
+    return out
+
+
+def _sets_confirmed(tool: str, tool_input: Dict[str, Any], folder: str, confirmed: bool = False
+                    ) -> Optional[str]:
     """Why a file tool aimed at record.json may not run, or None. It is judged on the record the call would leave
     (security review of S2, finding 2): a call that leaves `confirmed_by`, `confirmed_at` or a confirm hash with a
     value other than the one record.json holds now is refused, whatever its own text names. A draft may hold them
     empty; a rewrite may keep the values the person left (a record they cleared by hand to change it); a result that
-    is not a JSON object holds no confirm (the hook reads the same text) and passes as a draft."""
+    is not a JSON object holds no confirm (the hook reads the same text) and passes as a draft. ASAG-371: on a
+    confirmed record a file tool may amend the terms on the person's word, but the person's confirm fields travel
+    whole — a call that would change or clear any of them is refused, so the amendment never buries the confirm."""
     try:
         with open(os.path.join(folder, "record.json"), encoding="utf-8") as f:
             current: Optional[str] = f.read()
@@ -181,12 +198,16 @@ def _sets_confirmed(tool: str, tool_input: Dict[str, Any], folder: str) -> Optio
     if text is None:
         return why
     try:
-        data = json.loads(text)
+        data = json.loads(text, object_pairs_hook=_no_duplicate_fields)
+    except _DuplicateField:
+        return "it would leave one field written twice, so what it writes cannot be checked"
     except ValueError:
         return None
-    if isinstance(data, dict) and any(str(data.get(f) or "").strip() and data.get(f) != now.get(f)
-                                      for f in CONFIRM_FIELDS):
-        return "it would write confirmed_by, confirmed_at or a hash"
+    if isinstance(data, dict):
+        if any(str(data.get(f) or "").strip() and data.get(f) != now.get(f) for f in CONFIRM_FIELDS):
+            return "it would write confirmed_by, confirmed_at or a hash"
+        if confirmed and any(data.get(f) != now.get(f) for f in CONFIRM_FIELDS):
+            return "it would write over or clear what the person confirmed"
     return None
 
 
@@ -416,11 +437,17 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
         confirmed = isinstance(rec, dict) and bool(str(rec.get("confirmed_by") or "").strip())
     except (OSError, ValueError):
         rec, confirmed = None, False
-    # a confirmed record is frozen against every file tool: that reason first, whatever else the call would do (T1)
-    if aimed and confirmed:
-        return "refused", [f"as-agreed: the confirmed record and binding in {where} are frozen; a change needs the "
-                           f"person: they edit the files themselves, then run `as-agreed confirm` again"], []
-    why = _sets_confirmed(tool, tool_input, folder) if aimed == "record.json" else None
+    # ASAG-371, the amend path: on a confirm that carries hashes, the agent may edit the record or binding itself —
+    # the person's ask or yes is the authority — and the changed files then face the screen below: nothing runs
+    # until the person confirms the changed version. A confirm with no hashes (by hand, 0.1.0 to 0.1.2) has nothing
+    # to screen a change by, so it stays frozen as before, with the copy that routes the agent, never the person.
+    if aimed and confirmed and not (rec.get("confirmed_sha256") or rec.get("binding_sha256")):
+        return "refused", [f"as-agreed: the confirmed record and binding in {where} are frozen, and their confirm "
+                           f"carries no hashes, so a change cannot be screened: the person re-confirms them once "
+                           f"(`as-agreed show`, then Allow, or `as-agreed confirm` in their own terminal), and then "
+                           f"you amend on their word with a file tool and the changed version is screened at the "
+                           f"next call. Never ask the person to edit these files"], []
+    why = _sets_confirmed(tool, tool_input, folder, confirmed) if aimed == "record.json" else None
     if why:
         return "refused", [f"as-agreed: only the person writes confirmed_by, confirmed_at and the two hashes in "
                            f"{where}record.json, by running `as-agreed confirm` in their own terminal after reading "
@@ -578,7 +605,9 @@ def _checked(event: Dict[str, Any], root: str, call: int, rows_out: Optional[Lis
                         f'{mode.CAP} the person decides.'] + detail, held
     if action == "ask" and current == "proactive" and tries > mode.CAP:
         return "ask", [f'as-agreed: the agent tried {mode.CAP} times and still breaks "{term}" (agreed {agreed_}, '
-                       f'now {arrived}). Allow this change, or deny and tell the agent what to do.'] + detail, held
+                       f'now {arrived}). Allow this change, or deny and tell the agent what to do. To change the '
+                       f'plan instead, say so: on your word it amends the record and shows you the change to '
+                       f'approve.'] + detail, held
     if action == "ask":
         return "ask", [f'as-agreed: this call changes "{term}": agreed {agreed_}, now {arrived}. Allow keeps going '
                        f'with the change; deny keeps the term.'] + detail, held
@@ -793,7 +822,8 @@ def _confirm_post(event: Dict[str, Any], root: str, folder: str, record: Optiona
                 return None
             _replace(run, ASK_FILE, "{}\n")  # one Allow confirms once
         rec = _load(folder, "record.json")
-        if isinstance(rec, dict) and str(rec.get("confirmed_by") or "").strip() and not stale(folder, rec):
+        changed = stale(folder, rec) if isinstance(rec, dict) else None
+        if isinstance(rec, dict) and str(rec.get("confirmed_by") or "").strip() and not changed:
             return None  # confirmed and unchanged; a record changed since its confirm is confirmed again (ASAG-318)
         if files_sha256(folder) != asked.get("sha256"):
             return ("as-agreed: the record or the binding changed after you were asked; it is not confirmed. The next "
@@ -801,6 +831,14 @@ def _confirm_post(event: Dict[str, Any], root: str, folder: str, record: Optiona
         out = write_confirm(folder, _confirmer())
         from .approved import clear
         clear(root)  # the dialog showed what was approved (ASAG-316); words kept after it show at the next confirm
+        if changed:  # ASAG-371: the person confirmed a changed version — the amendment landed. The ledger notes it,
+            try:     # and the band and the Board rebuild from it now: holds the change resolved clear at once
+                from .band import write_run
+                stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                write_run(root, event.get("session_id"), [{"kind": "amend", "ts": stamp, "what": changed}],
+                          record=record)
+            except Exception:  # noqa: BLE001 (the confirm is written; a rebuild that fails waits for the next call)
+                pass
     except Exception:  # noqa: BLE001 (no ask of ours for this call, or it cannot be read: nothing is confirmed)
         return None
     return (f"as-agreed: confirmed by {out['confirmed_by']} at {out['confirmed_at']}: "
@@ -1329,9 +1367,13 @@ def _stop(stdin: str, root: str, folder: str, record: Optional[str]) -> int:
         rec = _load(folder, "record.json")
     except Exception:  # noqa: BLE001 (a record that cannot be read changes no ending)
         rec = None
-    if isinstance(rec, dict) and not str(rec.get("confirmed_by") or "").strip():
+    if isinstance(rec, dict) and (not str(rec.get("confirmed_by") or "").strip() or stale(folder, rec)):
+        # ASAG-371: the one question is named — the changed plan when an amendment awaits the person, else the plan
         from .endings import paused
-        print(json.dumps({"systemMessage": f"as-agreed: {paused()}"}, ensure_ascii=False))
+        question = ("Do you approve the changed plan? Allow at the hook dialog, or type `! as-agreed confirm`."
+                    if stale(folder, rec) else
+                    "Do you approve this plan? Allow at the hook dialog, or type `! as-agreed confirm`.")
+        print(json.dumps({"systemMessage": f"as-agreed: {paused(question=question)}"}, ensure_ascii=False))
         return 0
     try:
         event = json.loads(stdin or "{}")

@@ -249,6 +249,12 @@ class TheFreeze(Tree):
         os.symlink(self.record, os.path.join(self.work, "rec"))
         self.refused(write(os.path.join("rec", "binding.json"), '{"steps": []}'), "frozen")
 
+    def test_the_freeze_copy_routes_the_agent_never_the_person(self):
+        """ASAG-371: even the freeze names the amend path — never a hand-edit of a machine file by the person."""
+        why = self.refused(write(os.path.join(self.work, POINTER), "x"), "frozen")
+        self.assertNotIn("they edit the files", why)
+        self.assertNotIn("you edit", why)
+
     def test_another_unicode_form_of_a_parent_is_the_same_folder(self):
         composed, decomposed = os.path.join(self.dir, "Caf\u00e9"), os.path.join(self.dir, "Cafe\u0301")
         shutil.copytree(str(FIX / "workspace"), composed)
@@ -263,10 +269,13 @@ class TheFreeze(Tree):
         self.held_and_kept()
 
     def test_the_located_record_and_binding_are_frozen(self):
+        """This fixture's confirm carries no hashes (as a hand-confirm does not), so it stays frozen as before;
+        the freeze's copy routes the agent to the amend path, never to the person's hands (ASAG-371)."""
         for name in ("record.json", "binding.json"):
             edit = {"tool_name": "Edit", "tool_input": {"file_path": os.path.join(self.record, name),
                                                          "old_string": "18400", "new_string": "19800"}}
-            self.refused(edit, "frozen")
+            why = self.refused(edit, "frozen")
+            self.assertNotIn("they edit the files", why)
             self.refused(edit, "frozen", {ENV: self.record})
 
     def test_the_agent_cannot_write_the_confirmation(self):

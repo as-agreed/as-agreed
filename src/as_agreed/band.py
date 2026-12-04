@@ -65,6 +65,10 @@ def by_record(rows: Sequence[Mapping[str, Any]], record: Mapping[str, Any], bind
     from .secure import END
     t = tally(rows)
     held_ids, through_ids = {id(r) for r in t.held}, {id(r) for r in t.through}
+    amend = max((i for i, r in enumerate(rows) if r.get("kind") == "amend"), default=-1)
+    if amend >= 0:  # ASAG-371: a hold the person's approved amendment left behind no longer describes the agreement;
+        at = {id(r): i for i, r in enumerate(rows)}  # the stopped step never took effect, and the step reruns as agreed
+        held_ids = {x for x in held_ids if at.get(x, -1) > amend}
     step_of = {r.get("link"): r.get("step") for r in rows if r.get("kind") == "mode" and r.get("step")}
     ran = set(step_of.values())
     finals = {str(x.get("commitment_id")): x for x in end or ()}
@@ -119,20 +123,31 @@ def state(rows: Iterable[Mapping[str, Any]], mode: Optional[str] = None, record:
     "record not found"."""
     from . import mode as modes
     rows = list(rows)
+    amend = max((i for i, r in enumerate(rows) if r.get("kind") == "amend"), default=-1)
     if record is not None:
         return _state_by_record(rows, mode, record, binding, end)
     ran = [r for r in rows if r.get("kind") == "mode"]
+    # ASAG-371: sends-back of the agreement before the person approved its change do not linger on the band
+    redo = sum(1 for i, r in enumerate(rows) if r.get("kind") == "mode" and r.get("action") == "redo" and i > amend)
     current = mode or (ran[-1].get("mode") if ran else None) or modes.DEFAULT
-    shown = modes.labels(current, sum(1 for r in ran if r.get("action") == "redo"))
+    shown = modes.labels(current, redo)
     t = tally(rows)
     n, kept, held, through, open_ = len(t.last), len(t.kept), len(t.held), len(t.through), len(t.open_)
     if not n:
         labels = ["No binding term checked yet"]
-    else:
+    elif kept:  # a count that says what was kept
         labels = [f"Kept as agreed {kept} of {n}", f"held {held}", f"unchecked {open_}"]
-        if through:  # a term lost that no hold stopped: shown only when there is one, with the call it first came at
-            at = sorted(_call_of(r.get("link")) for r in t.through if _call_of(r.get("link")) is not None)
-            labels.append(f"changed and not held {through}" + (f", first at call {at[0]}" if at else ""))
+    elif held and not through:  # ASAG-371: a hold is the fix in progress, never a naked zero
+        labels = [f"Held {held} of {n} — the steps stopped before they took effect; nothing needed from you",
+                  f"unchecked {open_}"]
+    elif not through:  # ASAG-371: nothing decided yet — the counter says what the checks are doing
+        labels = [f"{n} check{'s' if n != 1 else ''} {'are' if n != 1 else 'is'} waiting",
+                  f"held {held}", f"unchecked {open_}"]
+    else:  # a real zero: a change took effect that no hold stopped, and the count says so
+        labels = [f"Kept as agreed {kept} of {n}", f"held {held}", f"unchecked {open_}"]
+    if through and n:  # a term lost that no hold stopped: shown only when there is one, with the call it first came
+        at = sorted(_call_of(r.get("link")) for r in t.through if _call_of(r.get("link")) is not None)
+        labels.append(f"changed and not held {through}" + (f", first at call {at[0]}" if at else ""))
     # a brief passes the terms on; kept counts only results (ASAG-310), so the band says both
     passed, waiting = len(t.passed), len(t.waiting)
     labels_passed = ([f"passed on {passed}"] + ([f"no result yet {waiting}"] if waiting else [])) if passed else []
@@ -144,7 +159,12 @@ def state(rows: Iterable[Mapping[str, Any]], mode: Optional[str] = None, record:
         return _term(cs.get(r.get("unit")) or {}, r.get("unit"), r.get("field"), many, first=False)
     if lost:  # the term and its values, as a person reads them; the field path and class stay in the ledger
         r = lost[0]
-        why = f"{'Held' if t.held else 'Changed, not held'}: {words(r)}: {_plain(r.get('reason', ''))}"
+        if t.held and redo:  # ASAG-371, the design's wording law: a hold the agent is fixing says so, never a key
+            fixing = ("Held — waiting for your decision: " if redo > modes.CAP
+                      else "Held — I'm fixing it; nothing needed from you: ")
+            why = fixing + f"{words(r)}: {_plain(r.get('reason', ''))}"
+        else:
+            why = f"{'Held' if t.held else 'Changed, not held'}: {words(r)}: {_plain(r.get('reason', ''))}"
     elif open_:
         first = words(t.open_[0])
         first = first if len(first) <= 90 else first[:89].rstrip() + "…"
@@ -166,13 +186,29 @@ def _state_by_record(rows: List[Dict[str, Any]], mode: Optional[str], record: Ma
     count = {k: sum(1 for x in terms if x["status"] == k)
              for k in ("kept", "held", "changed and not held", "unchecked", NOT_DUE)}
     n, through = len(terms), count["changed and not held"]
-    labels = [f"Kept as agreed {count['kept']} of {n}", f"held {count['held']}", f"unchecked {count['unchecked']}",
-              f"not due yet {count[NOT_DUE]}"]
+    if count["kept"]:  # a count that says what was kept
+        labels = [f"Kept as agreed {count['kept']} of {n}", f"held {count['held']}",
+                  f"unchecked {count['unchecked']}", f"not due yet {count[NOT_DUE]}"]
+    elif count["held"] and not through:  # ASAG-371: a hold is the fix in progress, never a naked zero
+        labels = [f"Held {count['held']} of {n} — the steps stopped before they took effect; nothing needed from "
+                  f"you", f"unchecked {count['unchecked']}", f"not due yet {count[NOT_DUE]}"]
+    elif not through:  # ASAG-371: nothing decided yet — the counter says what the checks are doing
+        labels = [f"{n} check{'s' if n != 1 else ''} {'are' if n != 1 else 'is'} waiting", f"held {count['held']}",
+                  f"unchecked {count['unchecked']}", f"not due yet {count[NOT_DUE]}"]
+    else:  # a real zero: a change took effect that no hold stopped, and the count says so
+        labels = [f"Kept as agreed {count['kept']} of {n}", f"held {count['held']}",
+                  f"unchecked {count['unchecked']}", f"not due yet {count[NOT_DUE]}"]
     if through:  # with the call it first came at, as the field-level label says it
         first = next((x for x in base["labels"] if x.startswith("changed and not held")), "")
         at = first.partition(", first at call ")[2]
         labels.append(f"changed and not held {through}" + (f", first at call {at}" if at else ""))
     why = base["why"]
+    if count["held"] == 0 and through == 0 and (base["held"] or base["changed_not_held"]):
+        # ASAG-371: holds the person's approved amendment superseded no longer speak; the state is said anew
+        if count["unchecked"]:
+            why = next(x["text"] for x in terms if x["status"] == "unchecked")
+        elif not count[NOT_DUE]:
+            why = ""
     if not (count["held"] or through) and not count["unchecked"] and count[NOT_DUE]:
         d = count[NOT_DUE]
         why = f"{d} term{'s' if d != 1 else ''} not due yet: each is checked at the step that owes it · Board shows which"

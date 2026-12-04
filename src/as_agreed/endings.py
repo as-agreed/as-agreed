@@ -11,13 +11,17 @@ from typing import Optional
 
 __all__ = ["PAUSED", "paused", "failed", "finished"]
 
-PAUSED = "Paused — waiting for your answer. Nothing runs until you reply."
+_PREFIX = "Paused — waiting for your answer"
+PAUSED = f"{_PREFIX}. Nothing runs until you reply."
 _TYPE = "Type `! as-agreed confirm` (or Allow when the hook asks) to start the work."
 
 
-def paused(resume: Optional[str] = None) -> str:
-    """The waiting ending: the paused line, what to type, and the wakeup's resume when there is one."""
-    line = f"{PAUSED} {_TYPE}"
+def paused(resume: Optional[str] = None, question: Optional[str] = None) -> str:
+    """The waiting ending: the paused line with the one question (ASAG-371), what to type, and the wakeup's resume
+    when there is one."""
+    q = str(question).strip() if question and str(question).strip() else None
+    core = f"{_PREFIX}: {q}. Nothing runs until you reply." if q else PAUSED
+    line = f"{core} {_TYPE}"
     if resume and str(resume).strip():
         line += f" It resumes by itself: {' '.join(str(resume).split())}."
     return line
@@ -29,6 +33,10 @@ def failed(why: str) -> str:
             f"was sent.")
 
 
-def finished(kept: int, total: int) -> str:
-    """A finished run: the kept count. A different ending from both above."""
+def finished(kept: int, total: int, held: Optional[int] = None) -> str:
+    """A finished run: the kept count; a count of zero says what happened, never a naked "0 of N" (ASAG-371).
+    A different ending from both above."""
+    if kept == 0:
+        why = (f" — {held} were held: the steps stopped before they took effect" if held else "")
+        return f"Done. Of {total} terms, none finished kept{why}."
     return f"Done. Kept as agreed {kept} of {total}."
