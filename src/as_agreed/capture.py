@@ -42,6 +42,7 @@ import unicodedata
 from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 from . import secure
+from . import version as version_mod  # ASAG-368: the confirm question's version line and the update hint
 from .quantity import figures
 
 CONFIRM_FIELDS = ("confirmed_by", "confirmed_at", "confirmed_sha256", "binding_sha256")
@@ -585,6 +586,14 @@ def changed_lines(folder: str, rec: Dict[str, Any], binding: Any) -> List[str]:
 ORDER_SHOWN = 200  # characters of the order the confirm dialog shows; `as-agreed show` prints it whole
 
 
+def _update_cache(folder: str) -> Any:
+    """The update cache of the record folder, or None (the hint then shows nothing; ASAG-368)."""
+    try:
+        return version_mod.read_cache(folder_of(folder))
+    except (OSError, ValueError):
+        return None
+
+
 def confirm_text(folder: str) -> Tuple[int, str]:
     """0.3.4 (ASAG-309): what the confirm dialog in Claude Code shows: the folder's name, one line per commitment (its
     values, the step that owes it, how it is proven), the marks in plain words, then the order, cut short."""
@@ -603,8 +612,12 @@ def confirm_text(folder: str) -> Tuple[int, str]:
     found = marks(rec, binding, texts(project_dir()))
     skipped = not_compared(rec)
     plural = lambda n, w: f"{n} {w}{'s' if n != 1 else ''}"  # noqa: E731
-    lines = [f'as-agreed: confirm what was agreed in the folder "{_safe(name)}": {plural(len(cs), "term")}, '
-             f'{plural(len(found), "mark")}', ""]
+    from .version import hint as update_hint, installed  # ASAG-368: the version on the first line, the hint under it
+    have = installed()
+    head = (f'as-agreed {have}: confirm what was agreed in the folder "{_safe(name)}": {plural(len(cs), "term")}, '
+            f'{plural(len(found), "mark")}')
+    newer = update_hint(have, _update_cache(f))
+    lines = [head] + ([newer, ""] if newer else []) + [""]
     from .approved import lines as approved_lines, project_dir
     top, quoted = approved_lines(rec, _safe, project_dir())
     if top:
