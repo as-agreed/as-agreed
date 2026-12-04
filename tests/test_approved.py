@@ -150,7 +150,7 @@ class Ledger(Base):
         approved.keep_answers(answer_event(RU_QUESTIONS, RU_ANSWERS), str(self.dir))
         self.assertEqual(sorted(p.name for p in self.folder.iterdir()), ["binding.json", "record.json"])
         code, text = capture.confirm_text(str(self.folder))
-        self.assertIn('"Только Европа" (your answer to "Какие страны брать?"): approved, not in the record', text)
+        self.assertIn("Только Европа (your answer): approved, not in the record", text)
 
     def test_two_projects_keep_two_ledgers(self):
         other = Path(os.path.realpath(tempfile.mkdtemp()))
@@ -206,8 +206,7 @@ class Coverage(Base):
         self.assertEqual(code, 0)
         head = text.split("\n\n")[1]
         self.assertIn("Approved, not in the record (1)", head)
-        self.assertIn("Только Европа", head)
-        self.assertIn("Какие страны брать?", head)
+        self.assertIn("Только Европа (your answer)", head)
         self.assertNotIn("Не меньше 2", head)
         self.assertIn("approved, not in the record", text)
 
@@ -307,8 +306,7 @@ class Milestone2(Base):
         approved.keep_answers(ev, str(self.dir))
         self.write_record(en_record())
         code, text = capture.confirm_text(str(self.folder))
-        self.assertIn('"under 250 euros a night" (your answer to "Which nights?"): approved, not in the record',
-                      text)
+        self.assertIn("under 250 euros a night (your answer): approved, not in the record", text)
 
 
 class LargeLedger(Base):
@@ -362,7 +360,7 @@ class LargeLedger(Base):
         self.fill(2)
         code, text = capture.confirm_text(str(self.folder))
         top = [x for x in text.splitlines() if x.endswith("approved, not in the record")]
-        self.assertEqual(len(top), approved.SHOWN_ITEMS)
+        self.assertEqual(len(top), approved.DIALOG_ITEMS)  # the dialog caps at 5 one-liners (ASAG-367)
         self.assertRegex(text, r"and \d+ more not in the record")
 
     def test_a_confirm_clears_the_ledger_it_showed(self):

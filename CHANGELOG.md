@@ -43,6 +43,8 @@ Known limits:
 
 ## 0.3.9, 2026-12-04
 
+- The confirm question opens in business words: what will be delivered, what it will not do, then "Approve?" — the exact terms stay behind `as-agreed show`, and the dialog lists at most 5 terms and 5 one-line approved items, the rest counted (ASAG-367). "Deny — or say change it — sends the plan back to draft, and nothing starts."
+- A run that ends while the record waits for the person's confirm ends with "Paused — waiting for your answer. Nothing runs until you reply." and, when a wakeup is set, when it resumes by itself; a failed and a finished run keep their own endings (ASAG-367).
 - A proof in plain text reads a figure glued to its unit. "paid 120EUR" and "5kg" state 120 and 5, as the screen reads. A glued scale is not read as the bare figure: "5k" is not 5. A glued ordinal ("1st") and a figure with a leading zero stay unread.
 - A count is proven by counting the delivered file. The check `row_count` counts rows. It reads a CSV or a TSV, its header left out. It reads the body rows of a markdown table. It reads the lines of JSON Lines and the items of a JSON list. It reads the feeds of an OPML, with no XML parser. A file in another format is not measured. Its term then reads unchecked.
 - The confirm asks for that file. A limit counted in rows (`"unit": "rows"`) with only a value from the agent's own summary is not accepted. `show` names the file a carried value is read from. A count checked at the end names the file, its format and the count on the Statement. The skill drafts `row_count` on the delivered file.

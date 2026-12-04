@@ -133,7 +133,7 @@ class EnglishOrder(Base):
         self.write_record(self.rec())
         code, text = capture.confirm_text(str(self.folder))
         self.assertNotIn("not in the record", text)
-        self.assertIn('"At most 200 EUR" (your answer to "Price per night?"): replaced by your later answer', text)
+        self.assertIn("At most 200 EUR (your answer): replaced by your later answer", text)
 
     def test_an_unrelated_later_prompt_replaces_nothing(self):
         approved.keep_prompt(prompt_event("At most 3 rooms."), str(self.dir), now="2026-12-03T10:00:00Z")

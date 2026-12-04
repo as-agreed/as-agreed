@@ -746,9 +746,10 @@ def _asked(folder: str, where: str, rec: Dict[str, Any], conf: Any, info: Option
     if info is not None:
         info["confirm_sha256"] = files_sha256(folder)
     return "confirm", [shown, "", f"as-agreed: Allow confirms this record and its binding as {_confirmer()}, and "
-                                  f"lets this call run; the hook then checks every call against them. Deny leaves "
-                                  f"the record unconfirmed and the call does not run. You can also run `as-agreed "
-                                  f"confirm` in your own terminal."], []
+                                  f"starts the work; the hook then checks every call against them. Deny — or tell "
+                                  f"the agent \"change it\" — sends the plan back to draft: the record stays "
+                                  f"unconfirmed and nothing starts until it is confirmed. You can also run "
+                                  f"`as-agreed confirm` in your own terminal."], []
 
 
 def _post(stdin: str, root: str, folder: str, record: Optional[str], found: Optional[Located] = None) -> int:
@@ -1320,8 +1321,18 @@ def _screened(root: str, engine: Dict[str, Any], info: Dict[str, Any]) -> tuple:
 
 
 def _stop(stdin: str, root: str, folder: str, record: Optional[str]) -> int:
-    """Claude Code's Stop event: write the session's Statement from its receipts (outcome.py). Always exit 0 and never
-    print a decision: a Stop hook that exits 2 or answers "block" would keep the agent working."""
+    """Claude Code's Stop event: write the session's Statement from its receipts (outcome.py). A turn that ends
+    while the record is still a draft — the run is waiting for the person's confirm — ends with the paused line, so
+    a waiting run never reads as finished (ASAG-367). Always exit 0 and never print a decision: a Stop hook that
+    exits 2 or answers "block" would keep the agent working."""
+    try:
+        rec = _load(folder, "record.json")
+    except Exception:  # noqa: BLE001 (a record that cannot be read changes no ending)
+        rec = None
+    if isinstance(rec, dict) and not str(rec.get("confirmed_by") or "").strip():
+        from .endings import paused
+        print(json.dumps({"systemMessage": f"as-agreed: {paused()}"}, ensure_ascii=False))
+        return 0
     try:
         event = json.loads(stdin or "{}")
         from .outcome import write_session

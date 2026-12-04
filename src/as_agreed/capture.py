@@ -584,6 +584,7 @@ def changed_lines(folder: str, rec: Dict[str, Any], binding: Any) -> List[str]:
 
 
 ORDER_SHOWN = 200  # characters of the order the confirm dialog shows; `as-agreed show` prints it whole
+DIALOG_TERMS = 5  # terms the confirm dialog lists; the rest are counted and read behind `as-agreed show` (ASAG-367)
 
 
 def _update_cache(folder: str) -> Any:
@@ -613,13 +614,26 @@ def confirm_text(folder: str) -> Tuple[int, str]:
     skipped = not_compared(rec)
     plural = lambda n, w: f"{n} {w}{'s' if n != 1 else ''}"  # noqa: E731
     from .version import hint as update_hint, installed  # ASAG-368: the version on the first line, the hint under it
+    from .approved import clean, lines as approved_lines, project_dir
     have = installed()
     head = (f'as-agreed {have}: confirm what was agreed in the folder "{_safe(name)}": {plural(len(cs), "term")}, '
             f'{plural(len(found), "mark")}')
     newer = update_hint(have, _update_cache(f))
-    lines = [head, newer, ""] if newer else [head, ""]
-    from .approved import lines as approved_lines, project_dir
-    top, quoted = approved_lines(rec, _safe, project_dir())
+    # The question in business words next (ASAG-367, the Experience designer's verdict): what is delivered, what
+    # it will not do, one choice. The exact promises stay behind `as-agreed show`. The version and the update hint
+    # sit first in the question's block (ASAG-368 kept above ASAG-367), and the question shares the header's block,
+    # so the lists the person must read keep their places.
+    order_head = _norm(clean(rec.get("order") or ""))  # the person's words without tool scaffolding (ASAG-327)
+    cut_order = len(order_head) > ORDER_SHOWN
+    lines = [head] + ([newer] if newer else [])
+    lines += [f'You will get: "{_safe(order_head[:ORDER_SHOWN])}{"..." if cut_order else ""}"'
+              if order_head else f"You will get what the {plural(len(cs), 'term')} of this record promise.",
+              "It stops for nothing else, sends nothing anywhere, and stays within a fixed budget.",
+              "Approve?",
+              f"The exact promises ({plural(len(cs), 'term')}, each with its value, proof and mark): run "
+              f"`as-agreed show`. Allow confirms and starts the work; deny — or say \"change it\" — sends the "
+              f"plan back to draft, and nothing starts.", ""]
+    top, quoted = approved_lines(rec, _safe, project_dir(), dialog=True)
     if top:
         lines += top + [""]
     changed = changed_lines(f, rec, binding)
@@ -628,12 +642,15 @@ def confirm_text(folder: str) -> Tuple[int, str]:
     if filled:  # after what was approved and not recorded, which stays first (ASAG-316)
         lines += secure.filled_lines(filled, esc=_safe) + [""]
     b = None if binding is None else binding
-    for i, c in enumerate(cs, 1):
+    for i, c in enumerate(cs[:DIALOG_TERMS], 1):
         values = [f"{_safe(p)} {_safe(_value_text(p, v))}" for p, v in terms(c)
                   if p not in ("act", "obligor", "obligee", "modality") and not p.startswith("acceptance_criteria.")]
         lines.append(f" {i}. {_safe(secure._modality(c))} {_safe(c.get('act') or c.get('commitment_id') or '?')}: "
                      f"{'; '.join(values) or 'no value'} · owed by {_safe(secure.owed_text(c, b))} · proven by "
                      f"{_safe(secure.plain_route(c) or 'NONE: no proof route')}")
+    if len(cs) > DIALOG_TERMS:  # behind the expand: `as-agreed show` lists every term (ASAG-367)
+        lines.append(f" - and {len(cs) - DIALOG_TERMS} more terms: `as-agreed show` prints every term, its value "
+                     f"and its proof")
     if quoted:
         lines += [""] + quoted
     if found:

@@ -33,7 +33,9 @@ HOME_FOLDER = ".as-agreed"  # in the person's home folder, never in the project
 MAX_TEXT = 20000  # characters kept of one prompt or answer
 MAX_READ = 256 * 1024  # bytes of the ledger read at confirm: its newest part
 SHOWN = 160  # characters of one item the confirm shows
-SHOWN_ITEMS = 20  # items each list of the confirm shows; the rest are counted
+SHOWN_ITEMS = 20  # items each list of `as-agreed show` shows; the rest are counted
+DIALOG_ITEMS = 5  # items the confirm dialog lists; the rest are one line each and counted (ASAG-367)
+BRIEF = 100  # characters of one one-line item in the dialog (ASAG-367)
 REPLACE_LOOK = 50  # newest prompt items each key word looks at for a later number (ASAG-327)
 
 _EN = (r"must|mustn't|shall|never|only|required?|exactly|every|each|within|before|until|till|deadline|limit|"
@@ -541,35 +543,58 @@ def _shown(it: Item, esc) -> str:
     return f'"{esc(text)}" (your prompt{", " + esc(it.time) if it.time else ""})'
 
 
-def lines(rec: Dict[str, Any], esc, project: str) -> Tuple[List[str], List[str]]:
+# The dialog's one-line items never carry a file path, a clock time or a timestamp (ASAG-367: counts and verdicts,
+# never raw prompt lines); the exact words stay in `as-agreed show`.
+_PATHISH = re.compile(r"(?<!\w)(?:~|\.{1,2})?/[^\s,;)\"]*")
+_TIMEISH = re.compile(r"\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?Z?)?|\d{1,2}:\d{2}(?::\d{2})?\s*"
+                      r"(?:a\.?m\.?|p\.?m\.?)?", re.I)
+_DANGLING = re.compile(r"\s+(?:from|by|at|on|in|and|or|to|for|with|due|draft|of|the)+\s*$", re.I)
+
+
+def one_line(it: Item) -> str:
+    """What the confirm dialog shows for one item when its list is long (ASAG-367): the item's first words, its
+    file paths and clock times left out, one line of at most BRIEF characters. Code only shows; the person still
+    decides, and `as-agreed show` lists the item whole."""
+    text = " ".join(_TIMEISH.sub("", _PATHISH.sub("a file", it.text)).split())
+    if len(text) > BRIEF:
+        text = _DANGLING.sub("", text[:BRIEF].rsplit(" ", 1)[0]) + "..."
+    tag = " (your answer)" if it.kind == "answer" else ""
+    return _DANGLING.sub("", text) + tag
+
+
+def lines(rec: Dict[str, Any], esc, project: str, dialog: bool = False) -> Tuple[List[str], List[str]]:
     """The lines for the top (approved, not in the record) and for after the terms (approved and quoted or covered,
     then approved and replaced by a later word of the person), each list
     at most SHOWN_ITEMS items and a count of the rest; both empty when nothing was kept. `esc` writes record text
-    safely for the terminal (capture._safe)."""
+    safely for the terminal (capture._safe). `dialog` (ASAG-367): the confirm dialog lists at most DIALOG_ITEMS
+    one-line items per list — no raw prompt fragments, timestamps or paths — and counts the rest; `as-agreed show`
+    keeps the fuller SHOWN_ITEMS list."""
     kept = items(load(project))
     if not kept:
         return [], []
+    cap, shown = (DIALOG_ITEMS, lambda it: esc(one_line(it))) if dialog else \
+        (SHOWN_ITEMS, lambda it: _shown(it, esc))
     missing, covered, gone = sort(rec, kept)
     top: List[str] = []
     if missing:
         top = [f"Approved, not in the record ({len(missing)}): what you approved in this folder that no term quotes. "
                f"Add a term, or confirm without it:"]
-        top += [f" - {_shown(it, esc)}: approved, not in the record" for it in missing[:SHOWN_ITEMS]]
-        if len(missing) > SHOWN_ITEMS:
-            top.append(f" - and {len(missing) - SHOWN_ITEMS} more not in the record (`as-agreed show` lists the "
+        top += [f" - {shown(it)}: approved, not in the record" for it in missing[:cap]]
+        if len(missing) > cap:
+            top.append(f" - and {len(missing) - cap} more not in the record (`as-agreed show` lists the "
                        f"first {SHOWN_ITEMS} too)")
     after: List[str] = []
     if covered:
         after = [f"Approved and quoted ({len(covered)}):"]
-        after += [f" - {_shown(it, esc)} -> {esc(unit)} {esc(path)}" if path else
-                  f" - {_shown(it, esc)}: covered by {esc(unit)}" for it, unit, path in covered[:SHOWN_ITEMS]]
-        if len(covered) > SHOWN_ITEMS:
-            after.append(f" - and {len(covered) - SHOWN_ITEMS} more quoted")
+        after += [f" - {shown(it)} -> {esc(unit)} {esc(path)}" if path else
+                  f" - {shown(it)}: covered by {esc(unit)}" for it, unit, path in covered[:cap]]
+        if len(covered) > cap:
+            after.append(f" - and {len(covered) - cap} more quoted")
     if gone:
         after += [f"Approved, then changed by you later ({len(gone)}):"]
-        after += [f" - {_shown(it, esc)}: replaced by your later {kind}" for it, kind in gone[:SHOWN_ITEMS]]
-        if len(gone) > SHOWN_ITEMS:
-            after.append(f" - and {len(gone) - SHOWN_ITEMS} more replaced")
+        after += [f" - {shown(it)}: replaced by your later {kind}" for it, kind in gone[:cap]]
+        if len(gone) > cap:
+            after.append(f" - and {len(gone) - cap} more replaced")
     return top, after
 
 

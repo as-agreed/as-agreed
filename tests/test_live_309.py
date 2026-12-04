@@ -112,7 +112,9 @@ class ReadableConfirm(_Drafted):
         term = next(line for line in why.splitlines() if "at most 18,400 USD" in line)
         self.assertIn("owed by", term)
         self.assertIn("proven by", term)
-        self.assertLess(why.index("at most 18,400 USD"), why.index("Northwind Freight, up to"))
+        # ASAG-367: the question in business words first, then the term lines, then the whole order
+        self.assertLess(why.index("Approve?"), why.index("at most 18,400 USD"))
+        self.assertLess(why.index("at most 18,400 USD"), why.index('The order: "'))
         self.assertIn("Allow confirms", why)
 
     def test_marks_read_in_plain_words_and_a_long_order_is_cut(self):
