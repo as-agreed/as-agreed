@@ -1286,13 +1286,14 @@ def write_run(root: str, session: Any, rows: Iterable[Mapping[str, Any]], record
     return run_folder(root, session, record)
 
 
-# The Board's page when this folder has no checked step yet (ASAG-304): what is missing, the next step, and the
-# built-in demo under a heading that names it. Nothing above that heading is a number.
-NO_TASK = "No task has been checked in this folder yet."
+# The Board's page when this folder has no checked step yet (ASAG-304): the nothing-agreed line leads (ASAG-360:
+# the agreed words — what is missing and what makes the page count), the next step, and the built-in demo collapsed
+# under it, marked as an example. Nothing above the demo's block is a number.
+NO_TASK = "Nothing agreed in this folder yet — agree terms and this page counts your task."
 NO_STEP = "No step of this task has been checked yet."  # a record is here (band-words.md row 1)
 NEXT_STEP = ("Next step: give your agent the task with its limit or its date. As-Agreed writes down what was agreed, "
              "checks each step against it, and this page then shows your own task.")
-DEMO_HEADING = "The built-in demo: an invented order, not your task"
+DEMO_HEADING = "The built-in demo: an example, not your task"
 
 
 def _own_json(path: str) -> Any:
@@ -1318,10 +1319,11 @@ def no_task_page(line: str = NO_TASK) -> str:
     e = lambda s: html.escape(s, quote=True)  # noqa: E731
     return outcome.page("As-Agreed Board", [
         '<p class="sub">As-Agreed &middot; Board</p>', f"<h1>{e(line)}</h1>", f"<p>{e(NEXT_STEP)}</p>",
-        "<p>Below, the built-in demo shows what this page looks like once a task has been checked.</p>",
-        f'<h2 class="demo">{e(DEMO_HEADING)}</h2>',
+        # ASAG-360: the demo is collapsed under the agreed line — an example, opened only on the reader's click
+        '<details><summary class="demo">', e(DEMO_HEADING), "</summary>",
         '<p class="sub">Every term, hand-off and amount below belongs to the demo\'s invented order, run on its own '
-        "in a temporary folder. None of it is yours.</p>", *demo], style="body{overflow-wrap:anywhere}")
+        "in a temporary folder. None of it is yours.</p>", *demo, "</details>"],
+        style="body{overflow-wrap:anywhere}")
 
 
 def board_page(ledger: str, rows: Sequence[Mapping[str, Any]] = ()) -> str:

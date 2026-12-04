@@ -508,6 +508,28 @@ class TheBoard(unittest.TestCase):
         self.assertIn("What arrived as agreed", demo)
         self.assertEqual(loads(html), 0)
 
+    def test_the_empty_board_leads_with_the_agreed_line(self):
+        """ASAG-360 Done when 3: a folder with no record leads with the nothing-agreed line that says what makes the
+        page count — the first heading of the page, before anything else."""
+        h1 = re.search(r"<h1>(.*?)</h1>", band.no_task_page(), re.S).group(1)
+        self.assertIn("Nothing agreed in this folder yet", h1)
+        self.assertIn("agree terms", h1)
+        self.assertIn("this page counts your task", h1)
+
+    def test_the_demo_is_collapsed_and_marked_as_an_example(self):
+        """ASAG-360: the demo must not win the page: it sits collapsed inside a details block whose summary names it
+        an example, and nothing of it draws until the reader opens it."""
+        html = band.no_task_page()
+        m = re.search(r"<details>(.*?)</details>", html, re.S)
+        self.assertTrue(m, "the demo is not inside a collapsed details block")
+        self.assertNotIn("<details open", html[:m.start()])
+        block = m.group(1)
+        self.assertIn(band.DEMO_HEADING, block)
+        self.assertIn("<svg", block)
+        summary = re.search(r"<summary[^>]*>(.*?)</summary>", html, re.S).group(1)
+        self.assertIn("example", summary.lower())
+        self.assertNotIn("<svg", html[:m.start()])  # nothing of the demo above the block
+
     def test_board_with_a_record_and_no_checked_step_opens_the_no_step_page(self):
         """band-words.md row 1: a record with no checked step says so in the record's words, not the folder's."""
         with Project() as p:
