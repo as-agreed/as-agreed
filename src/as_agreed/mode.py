@@ -187,8 +187,9 @@ def stage(project: str) -> str:
 
 
 def labels(mode: str, redone: int) -> Dict[str, Any]:
-    """The band's mode labels: the mode in text, and `redone N` when Proactive sent the agent back at least once."""
+    """The band's mode labels: the mode in text; `redone N` while Proactive is fixing, and past its cap
+    `sent back N times` — the loop now waits on the person, in words (ASAG-371)."""
     out = [LABELS.get(mode, LABELS[DEFAULT])]
     if redone > 0:
-        out.append(f"redone {redone}")
+        out.append(f"redone {redone}" if redone <= CAP else f"sent back {redone} times")
     return {"mode": mode if mode in MODES else DEFAULT, "labels_mode": out, "redone": redone}

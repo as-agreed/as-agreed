@@ -154,7 +154,7 @@ class Held(_Invoice):
         self.assertNotIn("changed or lost", self.joined)
         self.assertNotIn("changed or lost", " ".join(self.state["labels"]) + self.state["why"])
         self.assertIn("did not match what was agreed", self.joined)
-        self.assertEqual(self.state["why"], "Held: amount: 5000 where 4800 EUR was agreed")  # e: no record id
+        self.assertEqual(self.state["why"], "Held — I'm fixing it; nothing needed from you: amount: 5000 where 4800 EUR was agreed")  # e: no record id; ASAG-371: a hold being fixed says so
 
     def test_the_held_term_is_named_in_words(self):
         lead = re.search(r'<p class="lead">(.*?)</p>', self.page, re.S).group(1)

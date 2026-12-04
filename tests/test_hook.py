@@ -99,6 +99,9 @@ class TheHook(unittest.TestCase):
                                                                          "content": json.dumps(rec)}}))
 
     def test_the_confirmed_record_is_frozen_against_file_tools(self):
+        """This example's confirm carries no hashes (a hand-confirm), so the freeze stays as before — but its copy
+        routes the agent to the amend path, never the person's hands (ASAG-371). A confirm with hashes amends and
+        is screened: tests.test_amend_loop drives that loop live."""
         for target in (self.record, os.path.join(self.folder, "binding.json"),
                        os.path.join(self.dir, ".AS-AGREED", "Record.json"), ".as-agreed/./record.json"):
             edit = {"tool_name": "Edit", "tool_input": {"file_path": target, "old_string": "18400",
@@ -108,6 +111,7 @@ class TheHook(unittest.TestCase):
             deny, why = self.denied(self.call(edit))
             self.assertTrue(deny, target)
             self.assertIn("frozen", why)
+            self.assertNotIn("they edit the files", why)
 
     def test_a_broken_record_blocks_only_the_bound_step(self):
         Path(self.record).write_text('{"order": "x",}')

@@ -96,6 +96,9 @@ async function refresh($: EngineInterface) {
   if (next !== null) {
     const mode = await readMode($)
     const redone = typeof next.redone === 'number' ? next.redone : 0
+    // ASAG-371: `redone N` while Proactive fixes (its cap is 2, src/as_agreed/mode.py); past the cap the loop waits
+    // on the person, and the label says so in words — the same wording the library's band.json carries.
+    const back = redone > 2 ? `sent back ${redone} times` : redone > 0 ? `redone ${redone}` : ''
     // ASAG-368: the version shows on the active band too; a band.json an older hook wrote carries none, so the
     // plugin manifest fills in. The update line comes only from band.json (the library's cache read): none here.
     const shown = next.version || (await version($).catch(() => ''))
@@ -103,7 +106,7 @@ async function refresh($: EngineInterface) {
       ...next,
       version: shown || undefined,
       mode,
-      labels_mode: [MODES[mode], ...(redone > 0 ? [`redone ${redone}`] : [])],
+      labels_mode: [MODES[mode], ...(back ? [back] : [])],
     }
   }
   await update($, band, () => next)

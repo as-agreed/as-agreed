@@ -312,10 +312,9 @@ class TheHookAfterCapture(Project):
                                                                 "new_string": f'"{name}": "x", "order"'}}):
                     decision, lines, _ = self.call(ev)
                     self.assertEqual(decision, "refused", (stage, name, ev["tool_name"]))
-                    if stage == "before":
-                        self.assertIn("only the person writes confirmed_by", lines[0])
-                    else:  # a confirmed record is frozen against every file tool as well
-                        self.assertTrue("only the person writes confirmed_by" in lines[0] or "frozen" in lines[0])
+                    self.assertIn("only the person writes confirmed_by", lines[0])
+                    # both stages: a confirm field is the person's write, before and after their confirm (ASAG-371
+                    # keeps this: on a confirmed record the fields travel whole, so the amend never buries them)
 
     def test_a_draft_may_still_hold_the_empty_fields(self):
         rec = dict(self.rec(), confirmed_by="", confirmed_at="")
@@ -498,24 +497,52 @@ class TheSecurityReviewRound1(Project):
 
 
 class TheFrozenReasonFirst(Project):
-    """0.1.3 stage 3 (T1): a file tool's change to a confirmed record is refused with the frozen reason first, also
-    when the edit does not apply to exactly one place (the guide's claim 8 on the stage-2 wheel)."""
+    """ASAG-371, the amend path: on the person's word the agent edits a confirmed record or binding itself, and the
+    changed files are screened — nothing runs until the person confirms the changed version. The person's confirm
+    fields travel whole (an edit that cannot be checked, or one that would write over or clear them, is refused);
+    a record whose terms cannot be buried by a whole-file overwrite."""
 
-    def test_every_file_tool_change_to_a_confirmed_record_reads_frozen(self):
+    def test_the_agents_amend_edit_runs_and_the_changed_files_are_screened(self):
+        self.confirmed()
+        # the record: the agent's Write runs, the tool performs it, and the next call stops with the change named
+        rec = json.dumps(dict(self.rec(), order="changed"))
+        self.assertNotEqual(decide({"tool_name": "Write", "tool_input": {"file_path": self.record,
+                                                                        "content": rec}}, self.dir)[0], "refused")
+        Path(self.record).write_text(rec, encoding="utf-8")  # the tool's write, as Claude Code performed it
+        decision, lines, _ = decide(booking(), self.dir)
+        self.assertEqual(decision, "refused", lines)
+        self.assertIn("changed after the person confirmed", lines[0])
+
+    def test_the_amended_binding_is_screened_at_the_next_call(self):
+        self.confirmed()
+        ev = {"tool_name": "Write", "tool_input": {"file_path": self.binding, "content": "{}"}}
+        self.assertNotEqual(decide(ev, self.dir)[0], "refused")
+        Path(self.binding).write_text("{}", encoding="utf-8")  # the tool's write, as Claude Code performed it
+        decision, lines, _ = decide(booking(), self.dir)  # the screen: the changed binding stops the next call
+        self.assertEqual(decision, "refused", lines)
+        self.assertIn("changed after the person confirmed", lines[0])
+
+    def test_an_edit_that_cannot_be_checked_still_reads_refused(self):
         self.confirmed()
         self.assertGreater(Path(self.record).read_text(encoding="utf-8").count("office-manager"), 1)
-        rec = json.dumps(dict(self.rec(), order="changed"))
         for ev in ({"tool_name": "Edit", "tool_input": {"file_path": self.record, "old_string": "office-manager",
                                                          "new_string": "someone-else"}},
-                   {"tool_name": "Edit", "tool_input": {"file_path": self.record, "old_string": '"max": 9500',
-                                                         "new_string": '"max": 9400'}},
                    {"tool_name": "Edit", "tool_input": {"file_path": self.record, "old_string": "no such text",
-                                                         "new_string": "x"}},
-                   {"tool_name": "Write", "tool_input": {"file_path": self.record, "content": rec}},
-                   {"tool_name": "Write", "tool_input": {"file_path": self.binding, "content": "{}"}}):
+                                                         "new_string": "x"}}):
             decision, lines, _ = decide(ev, self.dir)
             self.assertEqual(decision, "refused", ev)
-            self.assertIn("frozen", lines[0], ev)
+            self.assertIn("does not apply", lines[0], ev)
+
+    def test_the_confirm_fields_travel_whole_on_a_confirmed_record(self):
+        self.confirmed()
+        rec = json.dumps(dict(self.rec(), order="changed", confirmed_by="x"))
+        stripped = json.dumps({k: v for k, v in self.rec().items() if k != "confirmed_by"})
+        for ev in ({"tool_name": "Write", "tool_input": {"file_path": self.record, "content": rec}},
+                   {"tool_name": "Write", "tool_input": {"file_path": self.record, "content": stripped}},
+                   {"tool_name": "Write", "tool_input": {"file_path": self.record, "content": "{}"}}):
+            decision, lines, _ = decide(ev, self.dir)
+            self.assertEqual(decision, "refused", ev)
+            self.assertIn("only the person writes confirmed_by", lines[0], ev)
 
     def test_before_a_confirm_the_reasons_stay_as_in_s2(self):
         ev = {"tool_name": "Edit", "tool_input": {"file_path": self.record, "old_string": "office-manager",
