@@ -13,8 +13,11 @@ export type Band = {
   redone?: number
   // 0.3.3 (ASAG-303): no record in the project folder; the band draws only that As-Agreed is on, its mode and the next step
   idle?: boolean
-  // ASAG-326: the plugin's version on the idle line, from .claude-plugin/plugin.json
+  // ASAG-326: the plugin's version on the idle line, from .claude-plugin/plugin.json; ASAG-368: on the active band
+  // too, from band.json (`src/as_agreed/version.py`), and the update-hint line under the band when a newer published
+  // version is known (its fixes come from the update cache, never invented here)
   version?: string
+  update?: string
   // ASAG-326: none, received, drafted or recorded (`as-agreed mode --stage`), for the idle line's words
   stage?: string
   // ASAG-310: terms a brief passed on as agreed, apart from kept; `no result yet N` while their results have not arrived

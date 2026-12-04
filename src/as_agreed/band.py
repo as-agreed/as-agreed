@@ -25,6 +25,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from .drift import MISSING, get_path
 from .hold import tally
+from .version import LOCAL, surfaces as _version_surfaces
 
 FOLDER = ".as-agreed"
 
@@ -369,13 +370,15 @@ def _commitments(rows: Iterable[Mapping[str, Any]]) -> Dict[Any, Mapping[str, An
 
 def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional[str] = None, fold: int = FOLD,
                record: Optional[Mapping[str, Any]] = None, binding: Any = None,
-               grades: Iterable[Mapping[str, Any]] = ()) -> str:
+               grades: Iterable[Mapping[str, Any]] = (), version: str = "", update: str = "") -> str:
     """The Board page for one task (ASAG-298's design, Yuri's yes of 2026-12-02; ASAG-304 M3): a Sankey from each
     agreement through each hand-off to where each term ended, the counts of `tally` and `state`; pointing at a band
     shows what was agreed, what arrived and what As-Agreed did; above `fold` agreements the rest fold into one node;
     under it, every term in one table, then what the outcome means for the person (`outcome_part`, ASAG-348; `grades`:
-    a receipt's grade lines, which the ledger does not hold). One file; one inline script for pointing; it loads
-    nothing. Every value from the ledger is escaped."""
+    a receipt's grade lines, which the ledger does not hold). The header names the version that built the page and
+    the as-of time, so a page reopened later tells its own age (ASAG-368; `version` empty reads "local build"), with
+    the update-hint line under it when a newer published version is known. One file; one inline script for pointing;
+    it loads nothing. Every value from the ledger is escaped."""
     from .hold import _rank
     rows = list(rows)
     t = tally(rows)
@@ -632,6 +635,8 @@ stopped before the change took effect; red went through changed; grey is for you
 </tbody></table></div>{note}
 {outcome_part(rows, grades=grades, record=record, binding=binding)}"""
     source = f"the ledger {e(title)}" if title else "this task's ledger"
+    shown_version = e(version or LOCAL)
+    update_line = f'\n<p class="note">{e(update)}</p>' if update else ""
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -644,7 +649,7 @@ stopped before the change took effect; red went through changed; grey is for you
 </style>
 </head>
 <body><main>
-<p class="eyebrow">As-Agreed &middot; Board</p>
+<p class="eyebrow">As-Agreed {shown_version} &middot; Board &middot; as of {e(when)}</p>{update_line}
 {main_html}
 <p class="foot">Built {e(when)} from {source}. This page is a file on your machine; it loads nothing and sends
 nothing.</p>
@@ -1138,10 +1143,12 @@ def write_run(root: str, session: Any, rows: Iterable[Mapping[str, Any]], record
         rec, binding = record_of(root, record)
         sure = rec if confirmed(rec) else None  # only a confirmed record is the denominator (review round 1, note 2)
         why = RECORD_NOT_FOUND if rec is None else RECORD_NOT_CONFIRMED
-        _replace(run, "band.json", json.dumps(state(every, record=sure, binding=binding, record_found=sure is not None,
-                                                    missing=why), ensure_ascii=False) + "\n")
+        shown = dict(state(every, record=sure, binding=binding, record_found=sure is not None, missing=why))
+        shown.update(_version_surfaces(record or os.path.join(root, FOLDER)))  # ASAG-368
+        _replace(run, "band.json", json.dumps(shown, ensure_ascii=False) + "\n")
         rec = sure
-        _replace(run, "board.html", board_html(every, title=str(session or ""), record=rec, binding=binding))
+        _replace(run, "board.html", board_html(every, title=str(session or ""), record=rec, binding=binding,
+                                               **_version_surfaces(record or os.path.join(root, FOLDER))))
     return run_folder(root, session, record)
 
 
@@ -1191,7 +1198,7 @@ def board_page(ledger: str, rows: Sequence[Mapping[str, Any]] = ()) -> str:
     run = os.path.dirname(os.path.abspath(ledger))
     folder = os.path.dirname(os.path.dirname(run))
     if state(rows)["terms"]:
-        return board_html(rows, title=ledger)
+        return board_html(rows, title=ledger, **_version_surfaces(folder))  # ASAG-368
     return no_task_page(NO_STEP if os.path.lexists(os.path.join(folder, "record.json")) else NO_TASK)
 
 
@@ -1220,6 +1227,7 @@ def main(path: str, board: Optional[str] = None, board_temp_: bool = False) -> i
                 return 2
             rows = []  # the record is drafted, no call was checked yet: the page says so (ASAG-309)
         out = state(rows)
+        out.update(_version_surfaces(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(path))))))
         if board_temp_:
             out["board"] = board_temp(rows, ledger=path)
         page = board_page(path, rows) if board else ""

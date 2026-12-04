@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
 from as_agreed import band  # noqa: E402
+from as_agreed import version  # noqa: E402  (ASAG-368: band.json carries the version surfaces)
 from as_agreed.__main__ import main as cli  # noqa: E402
 from as_agreed.hold import flag  # noqa: E402
 from as_agreed.hook import main as hook  # noqa: E402
@@ -135,7 +136,9 @@ class TheHookWritesTheRun(unittest.TestCase):
                 self.assertEqual(steady(written), steady(rows(name)), name)
                 with open(os.path.join(folder, "band.json"), encoding="utf-8") as f:
                     rec, binding = band.record_of(p.dir)  # the band counts the confirmed record's terms (ASAG-344)
-                    self.assertEqual(json.load(f), band.state(written, record=rec, binding=binding))
+                    want_state = dict(band.state(written, record=rec, binding=binding))
+                    want_state.update(version.surfaces(os.path.join(p.dir, band.FOLDER)))  # ASAG-368
+                    self.assertEqual(json.load(f), want_state)
                 with open(os.path.join(folder, "board.html"), encoding="utf-8") as f:
                     self.assertEqual(loads(f.read()), 0)
 

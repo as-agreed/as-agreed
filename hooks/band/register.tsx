@@ -96,7 +96,15 @@ async function refresh($: EngineInterface) {
   if (next !== null) {
     const mode = await readMode($)
     const redone = typeof next.redone === 'number' ? next.redone : 0
-    next = { ...next, mode, labels_mode: [MODES[mode], ...(redone > 0 ? [`redone ${redone}`] : [])] }
+    // ASAG-368: the version shows on the active band too; a band.json an older hook wrote carries none, so the
+    // plugin manifest fills in. The update line comes only from band.json (the library's cache read): none here.
+    const shown = next.version || (await version($).catch(() => ''))
+    next = {
+      ...next,
+      version: shown || undefined,
+      mode,
+      labels_mode: [MODES[mode], ...(redone > 0 ? [`redone ${redone}`] : [])],
+    }
   }
   await update($, band, () => next)
 }
@@ -228,6 +236,8 @@ export const register: Register = on => {
     ) : (
       <Box flexDirection="column" width={width}>
         <Box flexDirection="row" alignItems="center" gap={2}>
+          {/* ASAG-368: the version, where the person already looks; "local build" when the hook wrote none */}
+          <Text dimColor>{`As-Agreed ${b.version ?? 'local build'} ·`}</Text>
           <Button key="mode" plain label={modeLabel} onPress={cycle} />
           {redone !== undefined && <Text bold>{redone}</Text>}
           {passedOn !== undefined && <Text dimColor>{passedOn}</Text>}
@@ -255,6 +265,11 @@ export const register: Register = on => {
           <Box flexGrow={1} />
           <Button key="board" plain label="Board ↗" onPress={board} />
         </Box>
+        {b.update ? (
+          <Text dimColor wrap="truncate-end">
+            {b.update}
+          </Text>
+        ) : null}
         {b.why !== '' && (
           <Text dimColor wrap="truncate-end">
             {b.why}
