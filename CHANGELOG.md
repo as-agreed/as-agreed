@@ -1,5 +1,46 @@
 # Changes
 
+## 0.3.8, 2026-12-04
+
+- The GitHub page reads short. The README shows what As-Agreed does and a start in three steps. Add the plugin. Give your agent a task with a limit. Say Yes to the terms, then watch the band.
+- The long page is not gone. It moved whole to `docs/reference.md` in the repository, so every detail keeps its place.
+
+To update from 0.3.7:
+
+- In Claude Code: `/plugin update as-agreed`, then open a new session.
+- In a terminal: `python3 -m pip install -U as-agreed`, then `as-agreed --version` reads 0.3.8.
+
+Known limits:
+
+- A term due at the end is checked at the end. To have it checked at a step, name the step that owes it.
+- A step may not hand over the proof of a criterion. Then the criterion reads short.
+- The agent can write to your file of approved words too. So an item listed as your answer on the confirm does not prove you said it. The list only shows; it decides nothing.
+- "Covered by" and "replaced" are matched by code on numbers and the words next to them. A key word is its first five letters, so two words with the same start meet. You decide.
+- A result changed outside a file tool is checked after the change took effect. So it is shown, not stopped.
+- On the confirm question, Claude Code may offer "Yes, and don't ask again" for a tool. As of 2026-12-03, we have not checked if that choice skips a later question for this tool. Until then, pick "Yes".
+
+## 0.3.7, 2026-12-04
+
+- Board opens from the first screen. One local file on your computer shows what you agreed, each step and what arrived. Before your first task, it shows the demo, named as the demo.
+- A script run on a file is checked on the file. For `python3 pay.py work/instruction.json`, the values in that JSON file are checked. A value the hook cannot find there reads unchecked, not lost.
+- A step serves a term only when its result writes every value of that term. A correct check result bound to the amount term no longer reads its currency as lost.
+- A result written inside your project is not asked about. Proof below the agreed grade at such a write goes on the receipt, because the write can be undone. A command, a hand-off to a subagent and a write outside the project still ask.
+- "At most once" and "check first" are checked at the call that runs the script. A check that fails before that call reads lost there, and the mode decides.
+
+To update from 0.3.6:
+
+- In Claude Code: `/plugin update as-agreed`, then open a new session.
+- In a terminal: `python3 -m pip install -U as-agreed`, then `as-agreed --version` reads 0.3.7.
+
+Known limits:
+
+- A term due at the end is checked at the end. To have it checked at a step, name the step that owes it.
+- A step may not hand over the proof of a criterion. Then the criterion reads short.
+- The agent can write to your file of approved words too. So an item listed as your answer on the confirm does not prove you said it. The list only shows; it decides nothing.
+- "Covered by" and "replaced" are matched by code on numbers and the words next to them. A key word is its first five letters, so two words with the same start meet. You decide.
+- A result changed outside a file tool is checked after the change took effect. So it is shown, not stopped.
+- On the confirm question, Claude Code may offer "Yes, and don't ask again" for a tool. As of 2026-12-03, we have not checked if that choice skips a later question for this tool. Until then, pick "Yes".
+
 ## Next patch
 
 - A script run on a file is checked on the file. A bound call such as `python3 pay.py work/instruction.json` is checked on the values in the JSON files it names. A value the hook cannot find there reads unchecked, never lost.
