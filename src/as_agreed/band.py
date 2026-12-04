@@ -201,13 +201,14 @@ def _agreed(value: Any) -> str:
     """A commitment's field as a person reads it: a bound in words, a text as it is."""
     if value is MISSING or value is None:
         return "not stated"
-    if isinstance(value, Mapping) and any(k in value for k in ("max", "min", "in", "not_in", "until", "from")):
+    if isinstance(value, Mapping) and any(k in value for k in ("max", "min", "in", "not_in", "all", "until", "from")):
         unit = f" {value['unit']}" if value.get("unit") else ""
         parts = [f"{word} {_number(value[k])}{unit}" for k, word in (("min", "at least"), ("max", "at most"))
                  if k in value]
         parts += [f"{word} {value[k]}" for k, word in (("from", "on or after"), ("until", "on or before"))
                   if k in value]
-        for k, word in (("in", "one of"), ("not_in", "none of")):  # ASAG-350: one agreed value reads as the value
+        for k, word in (("in", "one of"), ("not_in", "none of"), ("all", "every one of")):
+            # ASAG-350: one agreed value reads as the value; ASAG-348: a list the record holds whole reads as every one
             v = value.get(k)
             if isinstance(v, list) and len(v) == 1 and k == "in":
                 one = v[0]
@@ -265,7 +266,16 @@ th:nth-child(1){width:22%}th:nth-child(2){width:28%}th:nth-child(3){width:14%}td
 table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
 th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--mu)}td.m{font-family:var(--mono);font-size:13px}
 tr.held td{background:var(--ambg)}tr.through td{background:var(--rdbg)}
-.note,.foot{font-size:13px;color:var(--mu);margin:12px 0 0}"""
+.note,.foot{font-size:13px;color:var(--mu);margin:12px 0 0}
+.mean{margin:28px 0 10px;font-size:22px}.part{margin:0 0 14px}.big{font-size:20px;font-weight:700;margin:0 0 10px}
+.big .ok{color:var(--aa)}ul.reasons{list-style:none;padding:0;margin:0}
+ul.reasons>li{border-left:4px solid var(--mu);border-left-style:dotted;padding:6px 0 6px 12px;margin:0 0 10px}
+ul.reasons>li.changed,ul.reasons>li.lost{border-color:var(--red);border-left-style:solid}
+ul.reasons>li.saved{border-color:var(--aa);border-left-style:solid}ul.reasons ul{margin:4px 0 0;padding-left:18px}
+ul.reasons li{overflow-wrap:anywhere}.keptline{color:var(--aa);margin:6px 0 0}
+.stake{border-color:var(--red);background:var(--rdbg)}.stake ul{margin:0;padding-left:18px}
+.stake li{margin:0 0 6px;font-weight:600;overflow-wrap:anywhere}.next{border:2px solid var(--aa)}
+code{font-family:var(--mono);font-size:15px;background:var(--zone);padding:2px 6px;border-radius:6px}"""
 
 # The page's one script: pointing at a band (mouse, Tab, tap or Enter) shows its text beside the drawing. It reads
 # only the page's own elements; it loads nothing and sends nothing.
@@ -324,6 +334,7 @@ def _field_words(field: Any) -> str:
     return f.replace("_", " ")
 
 
+
 def _agreement(c: Mapping[str, Any], unit: Any, most: int = 0) -> str:
     """ASAG-350: an agreement by its act, as the person said it, cut at a word after `most` characters; its id only
     when it has no act."""
@@ -357,12 +368,14 @@ def _commitments(rows: Iterable[Mapping[str, Any]]) -> Dict[Any, Mapping[str, An
 
 
 def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional[str] = None, fold: int = FOLD,
-               record: Optional[Mapping[str, Any]] = None, binding: Any = None) -> str:
+               record: Optional[Mapping[str, Any]] = None, binding: Any = None,
+               grades: Iterable[Mapping[str, Any]] = ()) -> str:
     """The Board page for one task (ASAG-298's design, Yuri's yes of 2026-12-02; ASAG-304 M3): a Sankey from each
     agreement through each hand-off to where each term ended, the counts of `tally` and `state`; pointing at a band
     shows what was agreed, what arrived and what As-Agreed did; above `fold` agreements the rest fold into one node;
-    under it, every term in one table. One file; one inline script for pointing; it loads nothing. Every value from
-    the ledger is escaped."""
+    under it, every term in one table, then what the outcome means for the person (`outcome_part`, ASAG-348; `grades`:
+    a receipt's grade lines, which the ledger does not hold). One file; one inline script for pointing; it loads
+    nothing. Every value from the ledger is escaped."""
     from .hold import _rank
     rows = list(rows)
     t = tally(rows)
@@ -616,7 +629,8 @@ stopped before the change took effect; red went through changed; grey is for you
 <div class="card table"><table><thead><tr><th>Term</th><th>Agreed</th><th>What arrived last</th><th>What As-Agreed did</th>
 </tr></thead><tbody>
 {chr(10).join(trs)}
-</tbody></table></div>{note}"""
+</tbody></table></div>{note}
+{outcome_part(rows, grades=grades, record=record, binding=binding)}"""
     source = f"the ledger {e(title)}" if title else "this task's ledger"
     return f"""<!doctype html>
 <html lang="en">
@@ -641,6 +655,326 @@ nothing.</p>
 </body>
 </html>
 """
+
+
+# The Board's last part, "What this means for you" (ASAG-348; ASAG-346 M2's design: its words.md and developer-card.md)
+REASONS = (("changed", "A value changed"), ("lost", "Nothing arrived"), ("short", "Proof below the agreed level"),
+           ("notdue", "Not due yet"),
+           ("not_reached", "The session has not reached the step that owes it"),
+           ("person", "Only you can judge it"), ("undecided", "Code could not decide"))
+DONE = {"pay": "paid", "send": "sent", "refund": "refunded", "transfer": "transferred", "order": "ordered",
+        "book": "booked", "ship": "shipped", "approve": "approved", "deliver": "delivered", "submit": "submitted",
+        "file": "filed", "publish": "published", "invoice": "invoiced", "buy": "bought"}
+NAMES_SHOWN = 6  # kept terms named on the last line of "What arrived"; the rest are counted
+REASON_MOST = 160  # characters of a reason code could not decide, as the part shows it
+_AMOUNT = re.compile(r"^\s*(-?\d[\d,]*(?:\.\d+)?)\s*([A-Za-z]{3})?\s*$")
+
+
+def _amount(v: Any, unit: Any) -> Optional[float]:
+    """A value as an amount in `unit`: a number, or a text of digits with that unit or none. Another unit is
+    refused (no converter here: a refused amount prints no line), so is anything else."""
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return v
+    m = _AMOUNT.match(str(v)) if isinstance(v, str) else None
+    if not m or (m.group(2) and str(m.group(2)).upper() != str(unit or "").upper()):
+        return None
+    x = float(m.group(1).replace(",", ""))
+    return int(x) if x.is_integer() else x
+
+
+def _items(v: Any) -> Optional[List[str]]:
+    if isinstance(v, Mapping):
+        return [str(k) for k in v]
+    if isinstance(v, list) and all(isinstance(x, (str, int)) and not isinstance(x, bool) for x in v):
+        return [str(x) for x in v]
+    return None
+
+
+def _sum(v: Any, ids: Sequence[str]) -> Optional[Any]:
+    """The sum of `ids`' amounts, only when `v` holds an amount for each."""
+    if not isinstance(v, Mapping) or not ids:
+        return None
+    xs = [v.get(i) for i in ids]
+    if not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in xs):
+        return None
+    s = sum(xs)
+    return round(s, 2) if isinstance(s, float) else s
+
+
+def outcome_part(rows: Iterable[Mapping[str, Any]], grades: Iterable[Mapping[str, Any]] = (),
+                 record: Optional[Mapping[str, Any]] = None, binding: Any = None,
+                 end: Optional[Sequence[Mapping[str, Any]]] = None) -> str:
+    """The Board's last part (ASAG-348): how much of what was agreed arrived, each miss with the one reason code read,
+    what was at stake in the order's own values, and the command that runs the task again in Proactive, shown as text
+    to copy (it never switches the mode, D-402). Read from the ledger the Board reads (`tally`, the record's
+    commitment rows, the hand-offs' verdicts, holds and mode rows) and, when given, a receipt's grade lines (`grades`),
+    which the ledger does not hold. With the confirmed `record` (as `board_html` takes it, ASAG-344), a term whose
+    owing step has not run yet reads "not due yet", as `by_record` names it. Every figure is a value those rows hold,
+    or a sum or difference of them; no estimate, no score, no percent. One HTML fragment, no script, nothing loaded;
+    every value escaped. "" with no term."""
+    from . import mode as modes
+    from .drift import DROPPED, NARROWED
+    from .hold import _rank
+    rows = list(rows)
+    t = tally(rows)
+    e = lambda v: html.escape(str(v), quote=True)  # noqa: E731
+    commitments: Dict[Any, Mapping[str, Any]] = {}
+    for r in rows:
+        if r.get("kind") == "commitment":
+            commitments[r.get("commitment_id")] = r
+    held_ids, through_ids = {id(r) for r in t.held}, {id(r) for r in t.through}
+    waiting = set(t.waiting)
+    short = {}
+    for g in grades or ():
+        if isinstance(g, Mapping) and g.get("status") == "short":
+            short.setdefault((g.get("commitment_id"), g.get("field")), g)
+            short.setdefault((g.get("commitment_id"), None), g)
+    links: List[Any] = []
+    for r in rows:
+        if r.get("kind") == "verdict" and r.get("unit_kind") == "commitment" and r.get("link") not in links:
+            links.append(r.get("link"))
+    step_at = {r.get("link"): r.get("step") for r in rows if r.get("kind") == "mode" and r.get("step")}
+    ran = [r.get("mode") for r in rows if r.get("kind") == "mode" and r.get("mode")]
+    run_mode = ran[-1] if ran else modes.DEFAULT
+
+    def hop(link: Any) -> str:
+        k = f"hand-off {links.index(link) + 1}" if link in links else "a hand-off"
+        return f"{k} ({step_at[link]})" if step_at.get(link) else k
+
+    # the terms: each must term code counted (`tally`), then what the record owes that no verdict carries
+    terms: "Dict[Tuple[Any, Any], str]" = {}
+    for key, r in t.last.items():
+        if id(r) in held_ids or id(r) in through_ids:
+            terms[key] = "lost" if r.get("drift_class") in (DROPPED, NARROWED) else "changed"
+        elif _rank(r) == 1:
+            terms[key] = "short" if (key in short or (key[0], None) in short) else "undecided"
+        else:
+            terms[key] = "not_reached" if key in waiting else "kept"
+    counted = {u for u, _ in t.last}
+    for cid, c in commitments.items():
+        must = c.get("modality") in ("MUST", "MUST_NOT")
+        added = False
+        for i, x in enumerate(c.get("acceptance_criteria") or []):
+            if not isinstance(x, Mapping):
+                continue
+            key = (cid, f"acceptance_criteria.{x.get('id') or x.get('criterion_id') or x.get('name') or i}")
+            if key in terms:
+                continue
+            if must and (key in short or (cid, None) in short):
+                terms[key], added = "short", True
+            elif x.get("verification") == "human_judged":
+                terms[key], added = "person", True
+            elif must and cid not in counted:
+                terms[key], added = "not_reached", True
+        if must and cid not in counted and not added:
+            fields = [f.get("field") for f in c.get("carried_by") or [] if isinstance(f, Mapping) and f.get("field")]
+            terms[(cid, fields[0] if fields else "act")] = "not_reached"
+    # with the confirmed record, its per-term rows decide kept and not due yet (ASAG-344): a term whose owing step
+    # has not run is not a miss the session left, it is not due yet
+    by_rows: Dict[Any, Mapping[str, Any]] = {}
+    if record is not None:
+        for x in by_record(rows, record, binding, end):
+            by_rows[str(x.get("commitment_id"))] = x
+        for cid, x in by_rows.items():
+            st = x.get("status")
+            keys = [k for k in terms if str(k[0]) == cid]
+            if st == "kept":  # a break stays a break wherever it is found: the ledger's loss stands
+                for k in keys:
+                    if terms[k] not in ("changed", "lost"):
+                        terms[k] = "kept"
+            elif st == NOT_DUE:  # never over a reason code already read (a proof below its grade, a person's read)
+                for k in keys:
+                    if terms[k] not in ("changed", "lost", "short", "person", "undecided"):
+                        terms[k] = "notdue"
+    if not terms:
+        return ""
+    units_all = list(dict.fromkeys(u for u, _ in terms))
+
+    def name(key: Tuple[Any, Any]) -> str:
+        # ASAG-350: the term in words, never a record id or a criterion's hash
+        return _term(commitments.get(key[0]) or {}, key[0], key[1], len(units_all) > 1)
+
+    def bound(key: Tuple[Any, Any]) -> Any:
+        v = get_path(commitments.get(key[0]) or {}, str(key[1]))
+        return None if v is MISSING else v
+
+    def agreed(key: Tuple[Any, Any]) -> str:
+        if str(key[1]).startswith("acceptance_criteria."):
+            want = str(key[1]).partition(".")[2]
+            for x in (commitments.get(key[0]) or {}).get("acceptance_criteria") or []:
+                if isinstance(x, Mapping) and want in (str(x.get("id")), str(x.get("criterion_id")), str(x.get("name"))):
+                    return str(x.get("text") or want)
+            return "stated in the record"
+        return _agreed(bound(key))
+
+    def listing(key: Tuple[Any, Any]) -> Optional[Tuple[str, Any, List[str], str, str]]:
+        """A list term: which way it binds ("in": only these; "all": every one of these), its agreed items, the
+        items' word and the act's done word."""
+        b = bound(key)
+        if not isinstance(b, Mapping):
+            return None
+        way = "in" if _items(b.get("in")) is not None else "all" if _items(b.get("all")) is not None else None
+        if way is None:
+            return None
+        act = str((commitments.get(key[0]) or {}).get("act") or "").split()
+        done = DONE.get(act[0].casefold(), "done") if act else "done"
+        return way, b[way], _items(b[way]) or [], str(key[1]).split(".")[-1].replace("_", " "), done
+
+    def diff(key: Tuple[Any, Any]) -> Optional[Tuple[str, Any, List[str], str, str, Any, List[str]]]:
+        lst = listing(key)
+        r = t.last.get(key)
+        got = _items(r.get("arrived")) if r is not None else None
+        if lst is None or got is None:
+            return None
+        way, agreed_v, want, items, done = lst
+        off = [x for x in got if x not in want] if way == "in" else [x for x in want if x not in got]
+        return way, agreed_v, want, items, done, r.get("arrived"), off
+
+    def line(key: Tuple[Any, Any], why: str) -> str:
+        r, nm = t.last.get(key), name(key)
+        if why in ("changed", "lost"):
+            d = diff(key)
+            stopped = " Stopped before it took effect." if id(r) in held_ids else ""
+            if d is not None and d[6]:
+                way, _, want, items, done, _, off = d
+                if way == "in":
+                    return f"{nm}: {len(off)} {done} {items} are not on it ({', '.join(off)}), at {hop(r.get('link'))}.{stopped}"
+                return (f"{nm}: {len(off)} of the {len(want)} {items} were not {done} ({', '.join(off)}), "
+                        f"at {hop(r.get('link'))}.{stopped}")
+            if r.get("drift_class") == DROPPED:
+                return f"{nm}: agreed {agreed(key)}; nothing arrived at {hop(r.get('link'))}.{stopped}"
+            return f"{nm}: agreed {agreed(key)}; {_number(r.get('arrived', 'nothing'))} arrived at {hop(r.get('link'))}.{stopped}"
+        if why == "short":
+            g = short.get(key) or short.get((key[0], None)) or {}
+            return f"{nm}: the agreed proof is {g.get('agreed') or 'not stated'}; what came is {g.get('found') or 'nothing'}."
+        if why == "notdue":
+            x = by_rows.get(str(key[0])) or {}
+            return f"{nm}: not due yet: {x.get('text') or 'its step has not run yet'}."
+        if why == "not_reached":
+            return f"{nm} ({agreed(key)}): The session has not reached the step that owes it yet."
+        if why == "person":
+            return f"{nm}: code does not decide this. Read it and mark it yourself."
+        why_text = _plain(r.get("reason") if r is not None else "")
+        why_text = why_text if len(why_text) <= REASON_MOST else why_text[: REASON_MOST - 1].rstrip() + "…"
+        return f"{nm}: code could not decide it at {hop(r.get('link') if r is not None else None)}: {why_text}."
+
+    def stake(key: Tuple[Any, Any], why: str) -> Optional[str]:
+        """One line per typed value a must term missed, computed from the rows; None for anything else."""
+        r = t.last.get(key)
+        went = r is not None and id(r) in through_ids  # the step that takes effect ran
+        if str(key[1]) == "deadline" or str(key[1]).startswith("deadline."):
+            if why in ("changed", "lost", "not_reached", "notdue"):
+                return f"Not shown done: {name(key)} {agreed(key)}."
+            return None
+        if why not in ("changed", "lost") or r is None:
+            return None
+        d = diff(key)
+        if d is not None:
+            way, agreed_v, _, items, done, arrived_v, off = d
+            if not off:
+                return None
+            unit = (bound(key) or {}).get("unit")
+            if way == "in":
+                s = _sum(arrived_v, off)
+                verb = done if went else f"would have been {done}"
+                total = f", {_number(s)} {unit} in all" if s is not None and unit else ""
+                return f"{len(off)} {items} {verb} that should not have been{total}: {', '.join(off)}."
+            s = _sum(agreed_v, off)
+            total = f", {_number(s)} {unit} in all" if s is not None and unit else ""
+            return f"{len(off)} approved {items} not {done}{total}: {', '.join(off)}."
+        b = bound(key)
+        if not isinstance(b, Mapping) or not b.get("unit"):
+            return None
+        unit = b["unit"]
+        y = _amount(r.get("arrived"), unit)
+        if y is None:
+            return None
+        if isinstance(b.get("max"), (int, float)) and y > b["max"]:
+            over = y - b["max"]
+            over = round(over, 2) if isinstance(over, float) else over
+            verb = "went out" if went else "would have gone out"
+            return (f"{_number(over)} {unit} over your limit: {_number(y)} {unit} {verb} where at most "
+                    f"{_number(b['max'])} {unit} was agreed.")
+        if isinstance(b.get("min"), (int, float)) and y < b["min"]:
+            under = b["min"] - y
+            under = round(under, 2) if isinstance(under, float) else under
+            return (f"{_number(under)} {unit} under your floor: {_number(y)} {unit} where at least "
+                    f"{_number(b['min'])} {unit} was agreed.")
+        return None
+
+    n = len(terms)
+    kept = [k for k, why in terms.items() if why == "kept"]
+    saved = [k for k in kept if k in t.saved]
+    misses = [k for k, why in terms.items() if why != "kept"]
+    out = ['<h2 class="mean">What this means for you</h2>',
+           '<section class="card part" aria-labelledby="arr-h"><h3 id="arr-h">What arrived</h3>']
+    if not misses:
+        out.append(f'<p class="big"><span class="ok">All {n}</span> agreed term{"s" if n != 1 else ""} arrived as '
+                   'agreed.</p></section>')
+    else:
+        out.append(f'<p class="big"><span class="ok">{len(kept)} of {n}</span> agreed terms arrived as agreed.</p>')
+        out.append(f"<p>The other {len(misses)}, each with its reason, read by code from what each step handed on:</p>")
+        groups = []
+        if saved:
+            first_stop = {}
+            stopped_links = {h.get("link") for h in rows if h.get("kind") == "hold" and not h.get("passed")}
+            for r in rows:
+                key = (r.get("unit"), r.get("field"))
+                if r.get("kind") == "verdict" and key in saved and r.get("link") in stopped_links:
+                    first_stop.setdefault(key, r.get("link"))
+            groups.append(f'<li class="r saved"><b>Kept after a hold · {len(saved)}</b><ul>' + "".join(
+                f"<li>{e(name(k))}: stopped at {e(hop(first_stop.get(k)))}, and the step ran again with the agreed "
+                "value.</li>" for k in saved) + "</ul></li>")
+        for why, head in REASONS:
+            group = [k for k in misses if terms[k] == why]
+            if group:
+                groups.append(f'<li class="r {why}"><b>{e(head)} · {len(group)}</b><ul>'
+                              + "".join(f"<li>{e(line(k, why))}</li>" for k in group) + "</ul></li>")
+        out.append(f'<ul class="reasons">{"".join(groups)}</ul>')
+        if kept:
+            shown = ", ".join(name(k) for k in kept[:NAMES_SHOWN])
+            more = f" and {len(kept) - NAMES_SHOWN} more" if len(kept) > NAMES_SHOWN else ""
+            out.append(f'<p class="keptline">Arrived as agreed: {e(shown)}{more}.</p>')
+        out.append("</section>")
+    musts = {k for k in terms if (commitments.get(k[0]) or {}).get("modality") in ("MUST", "MUST_NOT") or k in t.last}
+    stakes = [x for x in (stake(k, terms[k]) for k in misses if k in musts) if x]
+    if stakes:
+        out.append('<section class="card part stake" aria-labelledby="st-h"><h3 id="st-h">What was at stake, in your '
+                   "order's own terms</h3><ul>" + "".join(f"<li>{e(x)}</li>" for x in stakes) + "</ul>"
+                   '<p class="note">Computed by code from your record and what each step handed on. Nothing here is '
+                   "an estimate.</p></section>")
+    stoppable = [k for k in misses if terms[k] in ("changed", "lost") and k in musts]
+    rest = len(misses) - len(stoppable)
+    stays = "Proactive stops a break, and it does not prove what no step proved."
+    if not misses:
+        out.append('<section class="card part next"><p>Nothing to run again: every agreed term arrived as agreed.</p>'
+                   "</section>")
+    elif run_mode == "proactive":
+        out.append('<section class="card part next" aria-labelledby="nx-h"><h3 id="nx-h">The next step</h3>'
+                   "<p>This run was in Proactive: each break was stopped before it took effect.</p>"
+                   f"<p>{len(misses)} term{'s' if len(misses) != 1 else ''} stay for you: {stays}</p></section>")
+    else:
+        names = e(", ".join(name(k) for k in stoppable))
+        if run_mode == "ask":
+            change = (f"What changes: a break is no longer only asked about: the agent redoes the step itself before it "
+                      f"asks you, after {modes.CAP} tries.")
+            small = "In a terminal: <code>as-agreed mode proactive</code>."
+        else:
+            change = (f"What changes: a step that breaks a must term is stopped before it takes effect, and the agent "
+                      f"redoes it; after {modes.CAP} tries it asks you.")
+            small = ("Or <code>/as-agreed ask</code>: each break waits for your yes. In a terminal: "
+                     "<code>as-agreed mode proactive</code>.")
+        here = (f" Here that is {len(stoppable)} of the {len(misses)}: {names}." if stoppable else
+                " No miss of this task is a break Proactive stops.")
+        other = (f"<p>The other {rest} stay for you: {stays}</p>" if stoppable and rest else
+                 "" if stoppable else f"<p>{stays}</p>")
+        out.append('<section class="card part next" aria-labelledby="nx-h"><h3 id="nx-h">Run it again, so a break '
+                   "stops before it takes effect</h3><p>In Claude Code, type <code>/as-agreed proactive</code>, then "
+                   f"give the same task again.</p><p>{e(change)}{here}</p>{other}"
+                   f'<p class="note">{small}</p></section>')
+    return "\n".join(out)
 
 
 def run_folder(root: str, session: Any, record: Optional[str] = None) -> str:
