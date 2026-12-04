@@ -7,12 +7,14 @@ says>. To update: <one command>."
 
 Nothing here opens a network connection: that a newer version exists is known only from the local cache
 `.as-agreed/update.json` in the record folder (beside `mode.json`), holding `latest`, `fixes` (a row of the newer
-version's changelog, verbatim), optional `command` and `checked_at`. Its writer is an explicit, person-run check
-(the documented update path); with no cache, or one that cannot be read, the version still renders and no line
-shows. Stdlib only.
+version's changelog, verbatim, capped) and `checked_at` (a cache older than 30 days hints nothing). The cache
+carries no provenance until the cache-writer card lands, so the update command is never read from it — the line
+always names the documented one. Its writer is an explicit, person-run check (the documented update path); with no
+cache, or one that cannot be read, the version still renders and no line shows. Stdlib only.
 """
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import re
@@ -52,30 +54,49 @@ def read_cache(folder: str) -> Optional[Mapping[str, Any]]:
         return None
     latest = data.get("latest")
     fixes = data.get("fixes")
-    command = data.get("command")
-    if not (latest is None or isinstance(latest, str)) or not (fixes is None or isinstance(fixes, str)) \
-            or not (command is None or isinstance(command, str)):
+    if not (latest is None or isinstance(latest, str)) or not (fixes is None or isinstance(fixes, str)):
         return None
     return data
 
 
+FIXES_CAP = 200  # characters of the cache's fixes text, as the line shows it (security review of ASAG-368, finding 1)
+CHECKED_FOR = datetime.timedelta(days=30)  # a cache checked longer ago hints nothing
+
+
+def _fresh(checked_at: Any) -> bool:
+    """Whether the cache may hint: no `checked_at` yet (the cache-writer card is later) is accepted; one that does
+    not parse as a time, or that is older than `CHECKED_FOR`, is not (a stale planted cache stops hinting)."""
+    if not isinstance(checked_at, str) or not checked_at.strip():
+        return True
+    try:
+        when = datetime.datetime.fromisoformat(checked_at.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=datetime.timezone.utc)
+    return datetime.datetime.now(datetime.timezone.utc) - when <= CHECKED_FOR
+
+
 def hint(have: str, cache: Optional[Mapping[str, Any]]) -> str:
     """The plain line, or "" when nothing newer is known: installed = newest (counterexample 3), no cache, an
-    unreadable or lower cached version, or a local build (it cannot be compared). The fixes clause is the cache's
-    text verbatim; with none, the line claims no fix (counterexample 5: never invented)."""
+    unreadable or lower cached version, a stale or unparseable `checked_at`, or a local build (it cannot be
+    compared). The fixes clause is the cache's text verbatim, capped at `FIXES_CAP`; with none, the line claims no
+    fix (counterexample 5: never invented). The command is always the documented one: the cache cannot choose it
+    (security review of ASAG-368, finding 1 — the cache carries no provenance until the cache-writer card lands)."""
     if not cache:
         return ""
     if have == LOCAL:
         return ""
     latest = str(cache.get("latest") or "").strip()
-    if not _VERSION.fullmatch(latest) or _key(latest) <= _key(have):
+    if not _VERSION.fullmatch(latest) or _key(latest) <= _key(have) or not _fresh(cache.get("checked_at")):
         return ""
     fixes = " ".join(str(cache.get("fixes") or "").split())
-    command = str(cache.get("command") or "").strip() or DEFAULT_COMMAND
+    if len(fixes) > FIXES_CAP:
+        fixes = fixes[: FIXES_CAP - 1].rstrip() + "…"
     out = f"You have {have}. {latest} is out"
     if fixes:
         out += f"; it fixes {fixes}"
-    return f"{out}. To update: {command}."
+    return f"{out}. To update: {DEFAULT_COMMAND}."
 
 
 def surfaces(folder: str, module: Any = None) -> Mapping[str, str]:

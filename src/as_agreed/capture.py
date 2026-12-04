@@ -617,7 +617,7 @@ def confirm_text(folder: str) -> Tuple[int, str]:
     head = (f'as-agreed {have}: confirm what was agreed in the folder "{_safe(name)}": {plural(len(cs), "term")}, '
             f'{plural(len(found), "mark")}')
     newer = update_hint(have, _update_cache(f))
-    lines = [head] + ([newer, ""] if newer else []) + [""]
+    lines = [head, newer, ""] if newer else [head, ""]
     from .approved import lines as approved_lines, project_dir
     top, quoted = approved_lines(rec, _safe, project_dir())
     if top:
