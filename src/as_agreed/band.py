@@ -414,14 +414,39 @@ NOTHING_WAITS = "Nothing waits on you."
 
 
 def move_part(rows: Iterable[Mapping[str, Any]], record: Optional[Mapping[str, Any]] = None,
-              binding: Any = None, now: Optional[str] = None) -> str:
+              binding: Any = None, now: Optional[str] = None,
+              end: Optional[Sequence[Mapping[str, Any]]] = None) -> str:
     """The "Your move" block that ends every Board render: one plain line on the current state, what waits on the
     person (the held terms, each with why it matters, else the words `NOTHING_WAITS`), and the exact words to type
     next, sourced from the record and the ledger — an agreed value, a step number, what arrived. The case order is
-    held, then changed and not held, then unchecked, then work still going, then nothing lost."""
+    held, then changed and not held, then unchecked, then work still going, then nothing lost. `end`: the close's
+    classified rows (ASAG-373) — a term they read kept, changed or not proven no longer waits as a stale ledger
+    hold would; the block then reads the receipts' verdict, one tally with the close line."""
+    from .outcome import KEPT, CHANGED, LOST, NOT_PROVEN
     rows = list(rows)
     t = tally(rows)
-    s = state(rows, record=record, binding=binding)
+    s = state(rows, record=record, binding=binding, end=end)
+    finals = {str(x.get("commitment_id")): x for x in end or ()}
+
+    def resolved(key: Any) -> Optional[str]:
+        x = finals.get(str(key[0]))
+        if x is None:
+            return None
+        st = x.get("status")
+        if st == KEPT:
+            return "kept"
+        if st in (CHANGED, LOST):
+            return "held" if x.get("held") else "through"
+        if st == NOT_PROVEN:
+            return "open"
+        return None
+
+    if end is not None:  # ASAG-373: the close's verdict decides which terms still read as misses
+        held_list = [r for r in t.held if resolved((r.get("unit"), r.get("field"))) == "held"]
+        through_list = [r for r in t.through if resolved((r.get("unit"), r.get("field"))) == "through"]
+        open_list = [r for r in t.open_ if resolved((r.get("unit"), r.get("field"))) == "open"]
+    else:
+        held_list, through_list, open_list = t.held, t.through, t.open_
     cs = _commitments(rows)
     terms = list(t.last.keys())
     n = len(terms)
@@ -475,11 +500,11 @@ def move_part(rows: Iterable[Mapping[str, Any]], record: Optional[Mapping[str, A
         waits = NOTHING_WAITS
         nxt = ("Give the agent your task with its limit or its date, and let it start; this page fills in after "
                "its first checked step.")
-    elif t.held:
-        means = (f"{len(t.held)} of {n} checked term{'s' if n != 1 else ''} held: a step tried to change what you "
+    elif held_list:
+        means = (f"{len(held_list)} of {n} checked term{'s' if n != 1 else ''} held: a step tried to change what you "
                  "agreed, and the step was stopped before the change took effect — nothing wrong went through."
                  + still)
-        for r in t.held:
+        for r in held_list:
             key = (r.get("unit"), r.get("field"))
             tw, ag, ar = e(term_of(key)), e(agreed_of(key)), e(arrived_of(r))
             sw = step_of(r.get("link"))
@@ -489,10 +514,10 @@ def move_part(rows: Iterable[Mapping[str, Any]], record: Optional[Mapping[str, A
                       f"{term_of(key)}: the new value ({arrived_of(r)}) is right — agree it and update the record"]
         waits = '<ul class="waits">' + "".join(li) + "</ul>"
         nxt = " or ".join(say(x) for x in nexts)
-    elif t.through:
-        means = (f"{len(t.through)} of {n} checked term{'s' if n != 1 else ''} changed and went through: no hold "
+    elif through_list:
+        means = (f"{len(through_list)} of {n} checked term{'s' if n != 1 else ''} changed and went through: no hold "
                  "stopped the step, so the change took effect." + still)
-        for r in t.through:
+        for r in through_list:
             key = (r.get("unit"), r.get("field"))
             tw, ag, ar = e(term_of(key)), e(agreed_of(key)), e(arrived_of(r))
             sw = step_of(r.get("link"))
@@ -502,10 +527,10 @@ def move_part(rows: Iterable[Mapping[str, Any]], record: Optional[Mapping[str, A
                       f"{term_of(key)}: what arrived ({arrived_of(r)}) is right — agree it and update the record"]
         waits = '<ul class="waits">' + "".join(li) + "</ul>"
         nxt = " or ".join(say(x) for x in nexts)
-    elif t.open_:
-        means = (f"{len(t.open_)} of {n} checked term{'s' if n != 1 else ''} could not be compared by code: "
-                 f"{'it waits' if len(t.open_) == 1 else 'they wait'} for your read." + still)
-        for r in t.open_:
+    elif open_list:
+        means = (f"{len(open_list)} of {n} checked term{'s' if n != 1 else ''} could not be compared by code: "
+                 f"{'it waits' if len(open_list) == 1 else 'they wait'} for your read." + still)
+        for r in open_list:
             key = (r.get("unit"), r.get("field"))
             tw = e(term_of(key))
             li.append(f"<li><b>{tw}</b> — code could not compare it; read it in what the agent delivered.</li>")
@@ -537,7 +562,8 @@ def move_part(rows: Iterable[Mapping[str, Any]], record: Optional[Mapping[str, A
 
 def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional[str] = None, fold: int = FOLD,
                record: Optional[Mapping[str, Any]] = None, binding: Any = None,
-               grades: Iterable[Mapping[str, Any]] = (), version: str = "", update: str = "") -> str:
+               grades: Iterable[Mapping[str, Any]] = (), version: str = "", update: str = "",
+               end: Optional[Sequence[Mapping[str, Any]]] = None) -> str:
     """The Board page for one task (ASAG-298's design, Yuri's yes of 2026-12-02; ASAG-304 M3): a Sankey from each
     agreement through each hand-off to where each term ended, the counts of `tally` and `state`; pointing at a band
     shows what was agreed, what arrived and what As-Agreed did; above `fold` agreements the rest fold into one node;
@@ -546,11 +572,15 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
     the as-of time, so a page reopened later tells its own age (ASAG-368; `version` empty reads "local build"), with
     the update-hint line under it when a newer published version is known. The page ends with the person's move
     (`move_part`, ASAG-370): what the state means, what waits on them, the exact words that resolve it. One file;
-    one inline script for pointing; it loads nothing. Every value from the ledger is escaped."""
+    one inline script for pointing; it loads nothing. Every value from the ledger is escaped. `end`: the close's
+    classified rows (ASAG-373) — the End markers, the counters and the move block then read the receipts' verdict,
+    so a term resolved by the person's approved amendment never reads Held at End (the close passes them; a mid-run
+    render takes none, as before)."""
     from .hold import _rank
+    from .outcome import KEPT, CHANGED, LOST, NOT_PROVEN
     rows = list(rows)
     t = tally(rows)
-    s = state(rows, record=record, binding=binding)
+    s = state(rows, record=record, binding=binding, end=end)
     not_due = {x["commitment_id"]: x["text"] for x in s.get("rows") or () if x["status"] == NOT_DUE}
     commitments: Dict[Any, Mapping[str, Any]] = {}
     for r in rows:
@@ -589,7 +619,19 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
     stopped = {r.get("link"): not r.get("passed") for r in rows
                if r.get("kind") == "hold" and (r.get("policy") or {}).get("on_loss") == "hold"}
 
+    finals = {str(x.get("commitment_id")): x for x in end or ()}
+
     def end_of(r: Mapping[str, Any], key: Any = None) -> str:
+        if key is not None:  # ASAG-373: at the close, the receipts' verdict names the end, never a stale ledger hold
+            x = finals.get(str(key[0]))
+            if x is not None:
+                st = x.get("status")
+                if st == KEPT:
+                    return "kept"
+                if st in (CHANGED, LOST):
+                    return "held" if x.get("held") else "through"
+                if st == NOT_PROVEN:
+                    return "open"
         return ("held" if id(r) in held_ids else "through" if id(r) in through_ids else
                 "open" if id(r) in open_ids else "waiting" if key in waiting else
                 "notdue" if key is not None and str(key[0]) in not_due else "kept")
@@ -802,8 +844,8 @@ stopped before the change took effect; red went through changed; grey is for you
 </tr></thead><tbody>
 {chr(10).join(trs)}
 </tbody></table></div>{note}
-{outcome_part(rows, grades=grades, record=record, binding=binding)}
-{move_part(rows, record=record, binding=binding, now=when)}"""
+{outcome_part(rows, grades=grades, record=record, binding=binding, end=end)}
+{move_part(rows, record=record, binding=binding, now=when, end=end)}"""
     source = f"the ledger {e(title)}" if title else "this task's ledger"
     shown_version = e(version or LOCAL)
     update_line = f'\n<p class="note">{e(update)}</p>' if update else ""

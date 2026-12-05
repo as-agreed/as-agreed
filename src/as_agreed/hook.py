@@ -807,6 +807,18 @@ def _post(stdin: str, root: str, folder: str, record: Optional[str], found: Opti
     return 0
 
 
+def _receipt_count(root: str, session: Any, record: Optional[str]) -> int:
+    """How many receipt rows the run folder holds right now: the cursor an amend row carries, so the close reads
+    the superseded agreement's checks as exactly the ones made before the person approved it (ASAG-373)."""
+    try:
+        from .band import _Run, _own_file
+        with _Run(root, session, make=False, record=record) as run, \
+                os.fdopen(_own_file(run, "receipts.jsonl", os.O_RDONLY), encoding="utf-8") as f:
+            return sum(1 for line in f if line.strip())
+    except Exception:  # noqa: BLE001 (no receipts yet, or unreadable: the cursor is 0, supersession stays whole)
+        return 0
+
+
 def _confirm_post(event: Dict[str, Any], root: str, folder: str, record: Optional[str]) -> Optional[str]:
     """The confirm half of `_post`: the message to show, or None."""
     from .band import _Run, _own_file, _replace
@@ -835,7 +847,9 @@ def _confirm_post(event: Dict[str, Any], root: str, folder: str, record: Optiona
             try:     # and the band and the Board rebuild from it now: holds the change resolved clear at once
                 from .band import write_run
                 stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-                write_run(root, event.get("session_id"), [{"kind": "amend", "ts": stamp, "what": changed}],
+                write_run(root, event.get("session_id"),
+                          [{"kind": "amend", "ts": stamp, "what": changed,
+                            "at_receipt": _receipt_count(root, event.get("session_id"), record)}],
                           record=record)
             except Exception:  # noqa: BLE001 (the confirm is written; a rebuild that fails waits for the next call)
                 pass
@@ -1378,10 +1392,12 @@ def _stop(stdin: str, root: str, folder: str, record: Optional[str]) -> int:
     try:
         event = json.loads(stdin or "{}")
         from .outcome import write_session
-        page = write_session(root, event.get("session_id"), folder, record=record)
+        closed = write_session(root, event.get("session_id"), folder, record=record)
     except Exception as e:  # noqa: BLE001 (the end of a turn is never stopped by the Statement)
         print(f"as-agreed could not write the Statement: {type(e).__name__}", file=sys.stderr)
         return 0
-    if page:
-        print(json.dumps({"systemMessage": f"as-agreed: the Statement of this task is {page}"}))
+    if closed:
+        page, line = closed  # ASAG-373: the close line is code's, one tally with the pages it just regenerated
+        print(json.dumps({"systemMessage": f"as-agreed: {line} The Statement of this task is {page}"},
+                         ensure_ascii=False))
     return 0
