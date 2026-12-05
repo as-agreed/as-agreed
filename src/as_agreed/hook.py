@@ -1397,7 +1397,9 @@ def _stop(stdin: str, root: str, folder: str, record: Optional[str]) -> int:
         print(f"as-agreed could not write the Statement: {type(e).__name__}", file=sys.stderr)
         return 0
     if closed:
-        page, line = closed  # ASAG-373: the close line is code's, one tally with the pages it just regenerated
-        print(json.dumps({"systemMessage": f"as-agreed: {line} The Statement of this task is {page}"},
+        page, line, report = closed  # ASAG-373: the close line is code's, one tally with the pages it just
+        # regenerated; ASAG-374: the run report — the page the person keeps and acts from — travels with it
+        print(json.dumps({"systemMessage": f"as-agreed: {line} The Statement of this task is {page}. "
+                                          f"Your run report is {report}"},
                          ensure_ascii=False))
     return 0

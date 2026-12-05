@@ -641,12 +641,15 @@ def write_session(root: str, session: Any, folder: str, record: Optional[str] = 
                   now: Optional[str] = None) -> Optional[Tuple[str, str]]:
     """The close (ASAG-373): read the session's receipts, and regenerate the Statement, the band and the Board from
     the ledger and those receipts before the close line prints — one tally, the one the record holds (his run of
-    2026-12-05 closed with pages that never regenerated after the approved amendment resumed it). Returns (the
-    Statement's path, the close line), or None when no hand-off was checked: no receipts, no tally.
+    2026-12-05 closed with pages that never regenerated after the approved amendment resumed it). ASAG-374: the
+    close also writes the run report (`report.html`, the one page the person keeps and acts from) from the same
+    classified rows. Returns (the Statement's path, the close line, the report's path), or None when no hand-off
+    was checked: no receipts, no tally.
     `folder`: where record.json is; `record`: the record folder the hook found elsewhere (as `band.py` takes it);
     `now`: the as-of time the pages carry, for tests."""
     from .band import FOLDER, _Run, _own_file, _replace, _version_surfaces, board_html, confirmed, run_folder, \
         run_rows, state
+    from .runreport import REPORT, report_html
     with open(os.path.join(folder, "record.json"), encoding="utf-8") as f:
         rec = json.load(f)
     try:
@@ -682,4 +685,8 @@ def write_session(root: str, session: Any, folder: str, record: Optional[str] = 
         sure = rec if confirmed(rec) else None
         _replace(run, "board.html", board_html(ledger, title=str(session or ""), record=sure, binding=binding,
                                                end=terms, now=when, **surfaces))
-    return os.path.join(run_folder(root, session, record), PAGE), close_line(terms)
+        # ASAG-374: the run report — the same classified rows, so its tally is the close's tally, never a stale
+        # snapshot's (counterexample 3); permanent name, as-of time, no temp folders
+        _replace(run, REPORT, report_html(rec, terms, rows, ledger=ledger, as_of=when, root=root))
+    where = run_folder(root, session, record)
+    return os.path.join(where, PAGE), close_line(terms), os.path.join(where, REPORT)
