@@ -29,12 +29,14 @@ from __future__ import annotations
 import html
 import json
 import os
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+import time
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from . import secure
 from .receipt import PASSED_ON
 
-__all__ = ["KEPT", "CHANGED", "LOST", "NOT_PROVEN", "AT_END", "classify", "render", "write_session"]
+__all__ = ["KEPT", "CHANGED", "LOST", "NOT_PROVEN", "AT_END", "classify", "render", "write_session",
+           "close_line"]
 
 KEPT, CHANGED, LOST, NOT_PROVEN = "kept", "changed", "lost", "not proven"
 OUTCOMES = (KEPT, LOST, CHANGED, NOT_PROVEN)  # the drawing's order, top to bottom (spec 2.4)
@@ -156,10 +158,43 @@ def hand_offs(receipts: Sequence[Dict[str, Any]]) -> List[str]:
     return out
 
 
+def _ts(x: Any) -> Any:
+    """An ISO UTC stamp as a comparable time, or None when it cannot be read."""
+    from datetime import datetime
+    try:
+        return datetime.fromisoformat(str(x).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
 def classify(record: Dict[str, Any], receipts: Sequence[Dict[str, Any]], *, root: Optional[str] = None,
-             binding: Any = None) -> List[Dict[str, Any]]:
-    """One outcome per term of the record, in record order. `receipts`: the rows of receipts.jsonl, in order."""
-    order = hand_offs(receipts)
+             binding: Any = None, amend: Optional[str] = None) -> List[Dict[str, Any]]:
+    """One outcome per term of the record, in record order. `receipts`: the rows of receipts.jsonl, in order.
+    `amend`: the person's approved amendment, when there was one (ASAG-373) — the receipt cursor the amend row
+    carried (`at_receipt`), or, for amend rows written before that field, its time: a term that handed off after
+    the amendment reads only the checks made after it — the earlier ones measured the superseded agreement, exactly
+    as `band.by_record` stops reading the holds that amendment left behind (ASAG-371). Terms with no later check
+    keep their history, so supersession never costs coverage."""
+    rows = list(receipts)
+    by_cursor = amend if isinstance(amend, int) else None
+    cut = _ts(amend) if by_cursor is None else None
+    if by_cursor is not None or cut is not None:
+        after = set()
+        for i, r in enumerate(rows):
+            if by_cursor is not None:
+                if i >= by_cursor:
+                    after.add(i)
+            else:
+                t = _ts(r.get("ts"))
+                if t is not None and t >= cut:
+                    after.add(i)
+        later = {x.get("commitment_id") for i in after
+                 for x in (rows[i].get("receipt") or {}).get("lines") or []}
+        if later:
+            rows = [r for i, r in enumerate(rows)
+                    if i in after or not any(x.get("commitment_id") in later
+                                             for x in (r.get("receipt") or {}).get("lines") or [])]
+    order = hand_offs(rows)
     steps_ = (binding or {}).get("steps") if isinstance(binding, dict) else None
     bound_briefs = {secure.step_name(st, i) for i, st in enumerate(steps_ or []) if isinstance(st, dict)
                     and (st.get("binding") or {}).get("kind") == "sets_terms"}  # receipts written before ASAG-318
@@ -171,7 +206,7 @@ def classify(record: Dict[str, Any], receipts: Sequence[Dict[str, Any]], *, root
         per_step: Dict[str, List[Tuple[Dict[str, Any], str]]] = {}
         briefs = set(bound_briefs)  # steps bound as briefs: they pass the terms on, and a term is kept only by a result (ASAG-318)
         last_call: Dict[str, Tuple[int, List[Tuple[Dict[str, Any], str]]]] = {}
-        for i, r in enumerate(receipts):
+        for i, r in enumerate(rows):
             for x in (r.get("receipt") or {}).get("lines") or []:
                 if x.get("commitment_id") == cid:
                     per_step.setdefault(r.get("step"), []).append((x, r.get("decision")))
@@ -189,7 +224,7 @@ def classify(record: Dict[str, Any], receipts: Sequence[Dict[str, Any]], *, root
         finals = {s: next((y for y in last_call[s][1] if y[0].get("status") in (CHANGED, LOST)), per_step[s][-1])
                   for s in steps}
         bad = next((s for s in steps if finals[s][0].get("status") in (CHANGED, LOST)), None)
-        left = _left_out(c, cid, receipts, binding) if steps else None
+        left = _left_out(c, cid, rows, binding) if steps else None
         if left is not None:  # decision-w1: kept at hand-off N, and a later hand-off left the key out
             x, step = left
             row.update(status=NOT_PROVEN, where=step,
@@ -235,6 +270,21 @@ def classify(record: Dict[str, Any], receipts: Sequence[Dict[str, Any]], *, root
 
 
 # --- the page
+
+def _now() -> str:
+    """The as-of time a regenerated page carries, so a page reopened later tells its own age (ASAG-373)."""
+    return time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())
+
+
+def close_line(terms: Sequence[Mapping[str, Any]]) -> str:
+    """The close line, one tally with the pages (ASAG-373): its counts are read off the same classified rows the
+    Statement was written from — the rows of the run folder's receipts — so the line never prints a tally the
+    record's receipts do not hold, and no count can be passed in from outside."""
+    from .endings import finished
+    kept = sum(1 for t in terms if t["status"] == KEPT)
+    held = sum(1 for t in terms if t.get("held") and t["status"] in (CHANGED, LOST))
+    return finished(kept, len(terms), held=held)
+
 
 def _plural(n: int, word: str = "term") -> str:
     return f"{n} {word}{'s' if n != 1 else ''}"
@@ -532,8 +582,9 @@ def _title(record: Dict[str, Any]) -> str:
     return first if len(first) <= 90 else first[:87].rstrip() + "..."
 
 
-def render(record: Dict[str, Any], terms: Sequence[Dict[str, Any]], receipts: Sequence[Dict[str, Any]] = ()) -> str:
-    return page(f"What arrived as agreed: {_title(record)}", body(record, terms, receipts))
+def render(record: Dict[str, Any], terms: Sequence[Dict[str, Any]], receipts: Sequence[Dict[str, Any]] = (),
+           as_of: Optional[str] = None) -> str:
+    return page(f"What arrived as agreed: {_title(record)}", body(record, terms, receipts, as_of=as_of))
 
 
 def page(title: str, parts: Sequence[str], style: str = "") -> str:
@@ -545,15 +596,19 @@ def page(title: str, parts: Sequence[str], style: str = "") -> str:
 
 
 def body(record: Dict[str, Any], terms: Sequence[Dict[str, Any]], receipts: Sequence[Dict[str, Any]] = (),
-         top: str = "h1") -> List[str]:
-    """The outcome view's parts, its title in `top` (the Board's no-task page puts the demo's under its own)."""
+         top: str = "h1", as_of: Optional[str] = None) -> List[str]:
+    """The outcome view's parts, its title in `top` (the Board's no-task page puts the demo's under its own).
+    `as_of`: when the page was regenerated, carried on the page so a reopened one tells its own age (ASAG-373)."""
     n = len(terms)
     title = f"What arrived as agreed: {_title(record)}"
     at = str(record.get("confirmed_at") or "")[:16].replace("T", " ")
     cls, line = status_line(terms)
+    read = "read from the record and each hand-off by code"
+    if as_of:
+        read += f" · read as of {as_of}"
     body = [f"<{top}>{_e(title)}</{top}>",
             f'<p class="sub">{_plural(n)} confirmed {_e(at)} · {_plural(len(hand_offs(receipts)), "hand-off")} · '
-            "read from the record and each hand-off by code</p>",
+            f"{read}</p>",
             f'<p class="status {cls}">{_e(line)}</p>']
     m = manager_line(record, terms)
     if m:
@@ -582,10 +637,16 @@ def body(record: Dict[str, Any], terms: Sequence[Dict[str, Any]], receipts: Sequ
     return body
 
 
-def write_session(root: str, session: Any, folder: str, record: Optional[str] = None) -> Optional[str]:
-    """Read the session's receipts and write its Statement; the page's path, or None when no hand-off was checked.
-    `folder`: where record.json is; `record`: the record folder the hook found elsewhere (as `band.py` takes it)."""
-    from .band import _Run, _own_file, _replace, run_folder
+def write_session(root: str, session: Any, folder: str, record: Optional[str] = None,
+                  now: Optional[str] = None) -> Optional[Tuple[str, str]]:
+    """The close (ASAG-373): read the session's receipts, and regenerate the Statement, the band and the Board from
+    the ledger and those receipts before the close line prints — one tally, the one the record holds (his run of
+    2026-12-05 closed with pages that never regenerated after the approved amendment resumed it). Returns (the
+    Statement's path, the close line), or None when no hand-off was checked: no receipts, no tally.
+    `folder`: where record.json is; `record`: the record folder the hook found elsewhere (as `band.py` takes it);
+    `now`: the as-of time the pages carry, for tests."""
+    from .band import FOLDER, _Run, _own_file, _replace, _version_surfaces, board_html, confirmed, run_folder, \
+        run_rows, state
     with open(os.path.join(folder, "record.json"), encoding="utf-8") as f:
         rec = json.load(f)
     try:
@@ -601,12 +662,24 @@ def write_session(root: str, session: Any, folder: str, record: Optional[str] = 
         return None
     if not rows:
         return None
-    terms = classify(rec, rows, root=root, binding=binding)
-    from .band import run_rows, state
     ledger = run_rows(root, session, record=record)
+    # the person's approved amendment, when there was one: checks before it measured the superseded agreement
+    amends = [r for r in ledger if r.get("kind") == "amend"]
+    amend = None
+    if amends:
+        last = amends[-1]
+        amend = last.get("at_receipt") if isinstance(last.get("at_receipt"), int) else last.get("ts")
+    terms = classify(rec, rows, root=root, binding=binding, amend=amend)
+    when = now or _now()
+    surfaces = _version_surfaces(record or os.path.join(root, FOLDER))
     with _Run(root, session, make=True, record=record) as run:
-        _replace(run, PAGE, render(rec, terms, rows))
+        _replace(run, PAGE, render(rec, terms, rows, as_of=when))
         if ledger:  # the turn is over: the band reads each term's outcome, and nothing is not due yet (ASAG-344)
             _replace(run, "band.json", json.dumps(state(ledger, record=rec, binding=binding, end=terms),
                                                   ensure_ascii=False) + "\n")
-    return os.path.join(run_folder(root, session, record), PAGE)
+        # ASAG-373: the Board regenerates from the same ledger and the same end rows, so its End markers and the
+        # close line tell one tally — never the mid-run render left by the last checked call or the amendment
+        sure = rec if confirmed(rec) else None
+        _replace(run, "board.html", board_html(ledger, title=str(session or ""), record=sure, binding=binding,
+                                               end=terms, now=when, **surfaces))
+    return os.path.join(run_folder(root, session, record), PAGE), close_line(terms)
