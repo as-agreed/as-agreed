@@ -1,5 +1,9 @@
 # Changes
 
+## Next patch
+
+- The pay step reads the file its call names. A bound call that runs a command is checked on the JSON files the command names, even when the binding says the values are in the command text, and a file word that carries shell punctuation (`;`, `&&`) is still found. A key the file does not hold, while the file carries another owed value, is a drop at the step, not unchecked.
+
 ## 0.3.9 (batch, not released)
 
 

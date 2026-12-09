@@ -121,8 +121,9 @@ class ScriptOnFileWatch(_Pay):
         self.write_json("work/config.json", {"retries": 2})
         self.run_command("python3 send.py work/config.json work/order.json")
         s = self.last_receipt()
-        self.assertEqual([s[f] for f in LIMITS], ["kept", "unchecked", "kept"])
-        self.assertEqual(self.last_log()["held"], [])
+        # a key absent while the same read file carries other owed keys is a drop at the step (ASAG-338, 2026-12-10)
+        self.assertEqual([s[f] for f in LIMITS], ["kept", "lost", "kept"])
+        self.assertEqual(self.last_log()["held"], ["pay limit.currency DROPPED"])
 
     def test_the_record_read_by_a_command_is_not_a_loss(self):
         self.run_command("cat .as-agreed/record.json")
