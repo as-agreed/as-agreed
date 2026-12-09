@@ -1,5 +1,9 @@
 # Changes
 
+## 0.3.9 (batch, not released)
+
+- Headless sessions stop waiting for a confirm. In a session that cannot ask a person (`AS_AGREED_HEADLESS=1`, which the local runner, CI and schedulers set, or Claude Code's `dontAsk` permission mode), the hook never opens the person's dialog on an unconfirmed record: the order runs as Watch, a sure loss of a must term is still shown (the ledger, the band and the receipt keep it), and the receipt reads `unconfirmed` with what could not be proven. The prompt hook tells a headless session to draft no record and ask nobody. A term's own `hold` still stops the step; an `ask` setting records.
+
 ## 0.3.8, 2026-12-04
 
 - The GitHub page reads short. The README shows what As-Agreed does and a start in three steps. Add the plugin. Give your agent a task with a limit. Say Yes to the terms, then watch the band.
