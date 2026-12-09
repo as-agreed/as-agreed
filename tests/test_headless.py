@@ -194,6 +194,7 @@ class StaleConfirm(unittest.TestCase):
 
     def call(self, name_or_event, headless=False):
         ev = name_or_event if isinstance(name_or_event, dict) else hook_event(name_or_event)
+        ev.setdefault("tool_use_id", "toolu_call")  # a Claude Code event always carries it
         env = {"CLAUDE_PROJECT_DIR": str(self.dir)}
         if headless:
             env["AS_AGREED_HEADLESS"] = "1"
