@@ -7,7 +7,7 @@ Start with the traces you already have. You change nothing in your pipeline, you
 ## Where As-Agreed sits
 
 | You run | What it checks against | As-Agreed beside it |
-|---|---|---|
+| --- | --- | --- |
 | Langfuse, LangSmith | what each step did, as a trace | reads the trace after the run, and names the step where an agreed term changed |
 | Braintrust and other evals | a score, a reference or a policy | checks each agreed term against the record of what was agreed. Keep both. |
 | LangGraph, Temporal | the flow of your graph or workflow | an adapter inside the run stops the step before its effect |
@@ -16,7 +16,7 @@ Start with the traces you already have. You change nothing in your pipeline, you
 
 You need Python 3.9 or later.
 
-```
+```text
 python3 -m pip install as-agreed
 ```
 
@@ -47,7 +47,7 @@ python3 -m pip install as-agreed
 
 **Import it, then check it.**
 
-```
+```text
 as-agreed import langfuse trace.json stages --commitment order/order.md
 as-agreed reconcile stages/<folder>
 ```
@@ -58,7 +58,7 @@ For LangSmith, write `import langsmith`; for OpenTelemetry, `import otlp`. The i
 
 Read two lines at the end of the output.
 
-```
+```text
 gate: HOLD (1 reasons)
 Kept as agreed: 0 of 1 binding terms, checked at delivery; 1 held (refund-5512 limit.amount WIDENED: 260 where at most 240 EUR was agreed); 0 unchecked
 ```
@@ -71,7 +71,7 @@ The lines above come from the test trace `tests/fixtures/langfuse/handoff.api.js
 
 ## 3. Give the result to the person who owns it
 
-```
+```text
 as-agreed statement stages/<folder> --reversible
 ```
 
@@ -93,7 +93,7 @@ Reading a trace shows a change after the run. To stop the step before its effect
 
 Copy this prompt into Claude Code, Cursor or Codex, in your project folder. Write what was agreed where it says so.
 
-```
+```text
 Check my agent traces against what was agreed, with As-Agreed.
 As-Agreed is an open library. It reads a Langfuse, LangSmith or OpenTelemetry trace
 and checks each agreed term at each step. It runs on this machine and sends nothing.
