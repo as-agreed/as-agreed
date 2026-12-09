@@ -3,7 +3,7 @@
 The version shows where the person already looks: the band (`band.json`, drawn by `hooks/band/register.tsx`), the
 Board page header (`band.board_html`), and the first line of the confirm question (`capture.confirm_text`). When a
 newer published version is known, one line under it: "You have 0.3.7. 0.3.8 is out; it fixes <what the changelog
-says>. To update: <one command>."
+says>. To update: <the two terminal commands>."
 
 Nothing here opens a network connection: that a newer version exists is known only from the local cache
 `.as-agreed/update.json` in the record folder (beside `mode.json`), holding `latest`, `fixes` (a row of the newer
@@ -22,6 +22,7 @@ from typing import Any, Mapping, Optional
 
 LOCAL = "local build"
 DEFAULT_COMMAND = "python3 -m pip install -U as-agreed"  # ASAG-360's documented terminal line
+PLUGIN_COMMAND = "claude plugin update as-agreed"  # the plugin updates in a terminal, never in the chat
 _VERSION = re.compile(r"^[0-9][0-9A-Za-z.+-]{0,30}$")
 _NUMBERS = re.compile(r"\d+")
 
@@ -59,7 +60,7 @@ def read_cache(folder: str) -> Optional[Mapping[str, Any]]:
     return data
 
 
-FIXES_CAP = 200  # characters of the cache's fixes text, as the line shows it (security review of ASAG-368, finding 1)
+FIXES_CAP = 140  # characters of the cache's fixes text, as the line shows it (security review of ASAG-368, finding 1)
 CHECKED_FOR = datetime.timedelta(days=30)  # a cache checked longer ago hints nothing
 
 
@@ -96,7 +97,7 @@ def hint(have: str, cache: Optional[Mapping[str, Any]]) -> str:
     out = f"You have {have}. {latest} is out"
     if fixes:
         out += f"; it fixes {fixes}"
-    return f"{out}. To update: {DEFAULT_COMMAND}."
+    return f"{out}. To update: {DEFAULT_COMMAND}, then {PLUGIN_COMMAND}, both in a terminal."
 
 
 def surfaces(folder: str, module: Any = None) -> Mapping[str, str]:

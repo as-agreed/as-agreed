@@ -38,9 +38,10 @@ If the shell does not find `as-agreed`, use `python3 -m as_agreed` in place of `
 
 ## Updating
 
-- In Claude Code: /plugin update as-agreed, then start a new session.
 - In a terminal: python3 -m pip install -U as-agreed
-- Check your version: python3 -m pip show as-agreed
+- In a terminal: claude plugin update as-agreed
+- Close Claude Code and open a new session.
+- Check: the first line of your next confirm reads "as-agreed" with the new version.
 
 ## What you see
 
