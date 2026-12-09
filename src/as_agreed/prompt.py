@@ -11,6 +11,7 @@ import json
 import os
 import sys
 
+from . import headless
 from .locate import locate
 
 LINE = ("As-Agreed: this folder has no confirmed record. If this order has must terms (a limit, a date, an amount, "
@@ -55,7 +56,15 @@ def main(stdin: str = "") -> int:
             return 0
     except Exception:  # noqa: BLE001: a prompt is never stopped by this hook
         pass
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": LINE}}))
+    try:  # ASAG-397: a session that cannot ask a person is never told to draft a record and wait
+        event = json.loads(stdin or "{}")
+    except ValueError:
+        event = {}
+    if headless.is_headless(event if isinstance(event, dict) else {}):
+        line = headless.PROMPT_LINE
+    else:
+        line = LINE
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": line}}))
     return 0
 
 

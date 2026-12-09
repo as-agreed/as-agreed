@@ -54,7 +54,7 @@ import time
 import unicodedata
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from . import mode, secure
+from . import headless, mode, secure
 from .capture import CONFIRM_FIELDS, engine_view, runs_confirm, runs_show, shows_alone, stale
 from .locate import ENV, FOLDER, POINTER, Located, locate, parents
 from .receipt import delivery_of
@@ -426,6 +426,7 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
     where = f"{FOLDER}/" if found.how == "project" else os.path.join(folder, "")
     tool = str(event.get("tool_name", ""))
     tool_input = event.get("tool_input") or {}
+    hd = headless.is_headless(event)  # ASAG-397: a session that cannot ask a person never waits for a confirm
     path = _path(tool_input, root)
     aimed = _aims_at_folder(tool, path, folder)
     if runs_confirm(tool_input):
@@ -455,19 +456,23 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
     changed = stale(folder, rec) if confirmed else None
     if changed:  # ASAG-318: asked again in place, as a draft is; only a call that cannot ask is refused, as before
         route = _ask_route(event, folder, where, rec, None)
-        if route is not None:
+        if route is not None or hd:  # ASAG-397, Security round 1 finding 1: a headless session is denied outright,
+            # never watched against terms the agent edited after the person's confirm; a refusal is a deny, not a wait
+            tail = route[1][1:] if route is not None else []
             return "refused", [f"as-agreed: {where}{changed} changed after the person confirmed it (its hash in "
                                f"record.json no longer matches). No call runs until the person reads it with "
                                f"`as-agreed show` and confirms it again: Allow at the next checked call in Claude "
-                               f"Code, or `as-agreed confirm` in their own terminal"] + route[1][1:], []
+                               f"Code, or `as-agreed confirm` in their own terminal"] + tail, []
         confirmed = False  # from here on it is a draft: shown, then confirmed by the person's Allow or refused
     restale = bool(changed)  # while it differs from what was confirmed, no call runs unasked (send-back 1, finding 1)
     if aimed:
         return "unbound", [], []  # drafting or repairing the two files before the person confirms them
     # 0.3.2: the agent shows the record and the person confirms it here; when it cannot ask, show runs as before
     if not confirmed and runs_show(tool_input) and _ask_route(event, folder, where, rec, None) is None:
-        if not shows_alone(tool_input):  # ASAG-327: the person is asked once, about files no part of the call changes
+        if not shows_alone(tool_input):  # ASAG-327, and Security round 1 finding 2: checked before any headless pass
             return "refused", [SHOW_ALONE], []
+        if hd:  # ASAG-397, Security round 1 finding 2: only a show that runs alone passes headless
+            return "pass", [headless.PROMPT_LINE], []
         return _asked(folder, where, rec, None, info)
     shadow = _shadows(tool, path, found) if confirmed else None
     if shadow:
@@ -480,9 +485,20 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
         return "refused", [f"as-agreed: {where}binding.json cannot be read ({type(e).__name__}); repair it "
                            f"with a file tool"], []
     if step is None:
-        # a call the changed binding no longer names (a step re-pointed or dropped) is asked too, never let through
-        return _asked(folder, where, rec, conf, info) if restale else ("unbound", [], [])
+        # a call the changed binding no longer names (a step re-pointed or dropped) is asked too, never let through;
+        # headless is denied outright, never watched against a binding edited after the confirm (Security round 1)
+        if restale and not hd:
+            return _asked(folder, where, rec, conf, info)
+        if restale:
+            return "refused", [f"as-agreed: {where}{changed} changed after the person confirmed it (its hash in "
+                               f"record.json no longer matches). No call runs until the person reads it with "
+                               f"`as-agreed show` and confirms it again: Allow at the next checked call in Claude "
+                               f"Code, or `as-agreed confirm` in their own terminal"], []
+        return ("unbound", [], [])
     if not confirmed:
+        if hd:  # ASAG-397: the order runs as Watch — graded and shown, never the person's dialog
+            return _checked(event, root, call, rows_out, found, info, prior, folder, where, tool, tool_input,
+                            path, rec, conf, index, step, headless_=True)
         refusal = _ask_route(event, folder, where, rec, conf)
         if refusal:
             return refusal
@@ -500,7 +516,7 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
 def _checked(event: Dict[str, Any], root: str, call: int, rows_out: Optional[List[Dict[str, Any]]], found: Located,
              info: Optional[Dict[str, Any]], prior: Sequence[Mapping[str, Any]], folder: str, where: str, tool: str,
              tool_input: Dict[str, Any], path: str, rec: Dict[str, Any], conf: Dict[str, Any], index: int,
-             step: Dict[str, Any]) -> Tuple[str, List[str], List[str]]:
+             step: Dict[str, Any], headless_: bool = False) -> Tuple[str, List[str], List[str]]:
     """The check of one bound call against the record (the part of `decide` after the record is found confirmed)."""
     import as_agreed.sdk as ab
     from .hold import Policy, flag
@@ -521,7 +537,7 @@ def _checked(event: Dict[str, Any], root: str, call: int, rows_out: Optional[Lis
         if isinstance(e, ProsePrompt) and tool in HANDOFF_TOOLS:  # a prose hand-off runs, its terms unchecked
             return "pass", [f"{secure.step_name(step, index)}: the prompt holds no JSON object with the carried keys, "
                             f"so its owed terms are written unchecked; end the prompt with a ```json block of them"], []
-        if mode.read(folder) == "watch":  # Watch stops no step it cannot read (ASAG-310); Ask me and Proactive refuse
+        if headless_ or mode.read(folder) == "watch":  # Watch stops no step it cannot read (ASAG-310); headless too
             return "pass", [f"{secure.step_name(step, index)}: the result could not be read ({e}), so its owed terms "
                             f"are written unchecked; write it as a JSON object or a list of JSON objects with the "
                             f"carried keys"], []
@@ -548,6 +564,8 @@ def _checked(event: Dict[str, Any], root: str, call: int, rows_out: Optional[Lis
         from .receipt import measured
         hop["receipt"] = measured(hop["receipt"], marks)
     short = _short(grades, rec, binding.get("kind"), _undoable(tool, path, root))
+    if headless_ and short is not None and short[0] == "ask":  # ASAG-397: nobody can decide; shown and recorded
+        short = ("record", headless.SHORT_NOTE, short[2])
     if info is not None:
         info.update(hop)
     verdicts = ab.check(outputs, agreed, delivered=binding.get("kind") == "takes_effect",
@@ -561,7 +579,7 @@ def _checked(event: Dict[str, Any], root: str, call: int, rows_out: Optional[Lis
     rows = agreed.adapter.records(agreed.adapter.run_id) + [v.record() for v in verdicts] + [h.record()]
     rows, uncompared = _not_compared(rows, rec["commitments"])  # 0.2.4 (ASAG-196), before the mode's logic
     step_name = secure.step_name(step, index)
-    current = mode.read(folder)
+    current = "watch" if headless_ else mode.read(folder)  # ASAG-397: a headless order runs as Watch
     if h.passed:
         lines = flag(rows, conf.get("baseline_minutes"))
         if short is not None and short[0] in ("hold", "ask"):  # no break, but the proof falls short where it matters
@@ -583,7 +601,7 @@ def _checked(event: Dict[str, Any], root: str, call: int, rows_out: Optional[Lis
     from .hold import holds
     broke = [v for v in verdicts if holds(v)]
     held = [f"{v.unit} {v.field} {v.drift_class}" for v in broke]
-    action, first, tries = _action(broke, rec, current, step_name, prior)
+    action, first, tries = _action(broke, rec, current, step_name, prior, headless_)
     by_short = short is not None and RANK[short[0]] > RANK[action]  # the strongest wins
     if (short[0] if by_short else action) not in ("hold", "redo"):  # asked or watched: the call was not stopped
         rows[-1] = dict(rows[-1], passed=True, mode=current, would_hold=True)
@@ -619,13 +637,15 @@ BY_MODE = {"proactive": "redo", "ask": "ask", "watch": "record"}
 
 
 def _action(broke: List[Any], rec: Dict[str, Any], current: str, step_name: str,
-            prior: Sequence[Mapping[str, Any]]) -> Tuple[str, Any, int]:
+            prior: Sequence[Mapping[str, Any]], headless_: bool = False) -> Tuple[str, Any, int]:
     """What the break does: each held term's own setting, or the mode for a term without one; the strongest wins.
-    Proactive's redo becomes `ask` once this step was denied CAP times in a row; `tries` counts this call among them."""
+    Proactive's redo becomes `ask` once this step was denied CAP times in a row; `tries` counts this call among them.
+    Headless (ASAG-397): nobody can answer an `ask`, so it records; a `hold` still stops, which is a standing deny."""
     settings = {c.get("commitment_id"): c.get("setting") for c in rec.get("commitments") or [] if isinstance(c, dict)}
     noted = set(rec.get(secure.NOTED) or [])  # owed here only by its key, served by another step: record (ASAG-323)
     picks = [("record" if v.unit in noted else
-              {"hold": "hold", "ask": "ask", "record": "record"}.get(settings.get(v.unit)) or BY_MODE[current], v)
+              {"hold": "hold", "ask": "record" if headless_ else "ask",
+               "record": "record"}.get(settings.get(v.unit)) or BY_MODE[current], v)
              for v in broke]
     action, first = max(picks, key=lambda p: RANK[p[0]])
     tries = 1
@@ -1123,7 +1143,12 @@ def main(stdin: str) -> int:
             pass
     if info.get("step") is not None and decision in ("pass", "hold", "ask", "watch"):
         try:
-            _write_receipt(root, event.get("session_id"), record, info, call, decision, verdict_ms, folder)
+            rec_info = info.get("record")
+            extra = None
+            if headless.is_headless(event) and isinstance(rec_info, dict) and \
+                    not str(rec_info.get("confirmed_by") or "").strip():  # ASAG-397: the receipt reads unconfirmed
+                extra = {"unconfirmed": True, "unconfirmed_why": headless.WHY}
+            _write_receipt(root, event.get("session_id"), record, info, call, decision, verdict_ms, folder, extra)
         except Exception:  # noqa: BLE001 (the decision is given; a receipt that cannot be written changes nothing)
             pass
     return 0

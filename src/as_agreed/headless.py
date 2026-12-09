@@ -1,0 +1,37 @@
+"""Headless sessions (ASAG-397): a session that cannot ask a person runs the order as Watch.
+
+Claude Code exposes no in-band marker for print mode (`-p`, CI, schedulers), so the signal is explicit:
+`AS_AGREED_HEADLESS` set to a truthy value by the program that starts the session (the local runner, CI, a
+scheduler), and the one permission mode that cannot ask (`dontAsk` in the hook's event). In such a session nobody can
+answer the person's dialog, so on an unconfirmed record the hook never returns `confirm` or `ask`: the check runs as
+Watch (a sure loss of a must term is still shown — the ledger, the band and the receipt keep it; nothing is hidden),
+the receipt reads unconfirmed with what could not be proven (CORNERSTONE.md, Mechanism line 3), and the record is
+never confirmed by the hook itself. A term's own `ask` setting records instead of asking; a `hold` still stops the
+step, which is a standing deny, not a wait. Stdlib only; nothing here opens a network connection.
+"""
+from __future__ import annotations
+
+import os
+from typing import Any, Mapping, Optional
+
+__all__ = ["TRUTHY", "WHY", "PROMPT_LINE", "SHORT_NOTE", "is_headless"]
+
+TRUTHY = ("1", "true", "yes", "on")
+
+WHY = ("unconfirmed: the session cannot ask a person, so the record was not confirmed and the order ran as Watch; "
+       "the grades below show what could not be proven")
+
+PROMPT_LINE = ("As-Agreed: this session cannot ask a person (headless), so no record can be confirmed here and none "
+               "is drafted: run the order as Watch; the hook grades every bound step against any record it finds, "
+               "never blocks on a confirm, and the receipt reads unconfirmed with what could not be proven.")
+
+SHORT_NOTE = ("as-agreed: the proof for this step could not be established, and its effect cannot be undone; the "
+              "session cannot ask a person, so it is written on the receipt as unconfirmed and the step runs (Watch).")
+
+
+def is_headless(event: Optional[Mapping[str, Any]], env: Optional[Mapping[str, str]] = None) -> bool:
+    """True when this session cannot ask a person: the explicit signal, or a mode that never asks."""
+    env = os.environ if env is None else env
+    if str(env.get("AS_AGREED_HEADLESS") or "").strip().lower() in TRUTHY:
+        return True
+    return str((event or {}).get("permission_mode") or "") == "dontAsk"
