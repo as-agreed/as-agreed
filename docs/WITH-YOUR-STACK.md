@@ -67,7 +67,7 @@ Kept as agreed: 0 of 1 binding terms, checked at delivery; 1 held (refund-5512 l
 - `Kept as agreed:` counts the terms. It names each changed term, with the value agreed and the value that arrived.
 - `drift first seen:` names the first step where the term went missing or changed.
 
-On LangSmith, a HOLD that says a condition `was removed` at a step has two causes. The step dropped the term, or the step's outputs do not carry its key. Open that step's outputs. If the key is absent, add it to the step's outputs and run the check again.
+On LangSmith, a HOLD that says a condition `was removed` at a step has two causes. The step dropped the term, or the step's outputs do not carry its key. Open that step's outputs. If the key is missing, add it to the step's outputs and run the check again.
 
 The lines above come from the test trace `tests/fixtures/langfuse/handoff.api.json`. A LangSmith test trace gives the same kind of result: 230 euros, where at most 200 were agreed.
 
@@ -139,7 +139,7 @@ TRACE FILE:
    - each term: kept, changed, or not checked;
    - for a changed term: the value agreed, the value that arrived, and the first step where it went wrong.
    - LangSmith only: a HOLD that says a condition was removed can come from a step whose outputs lack the key.
-     Open that step's outputs first. If the key is absent, tell me the term was not logged there.
+     Open that step's outputs first. If the key is missing, tell me the term was not logged at that step.
      Do not tell me it changed.
    Do not paste the full output.
 
