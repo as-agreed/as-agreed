@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
 from as_agreed import headless as hl  # noqa: E402
+from as_agreed import capture  # noqa: E402
 from as_agreed.hook import main  # noqa: E402
 
 EXAMPLE = ROOT / "examples" / "plugin-hold"
@@ -172,6 +173,114 @@ class ThePromptLine(unittest.TestCase):
         rec["confirmed_by"] = "the person"
         (folder / "record.json").write_text(json.dumps(rec))
         self.assertEqual(self.context(self.run_hook({"AS_AGREED_HEADLESS": "1"})), "")
+
+
+class StaleConfirm(unittest.TestCase):
+    """Security round 1, finding 1: a headless session is denied, never watched against terms the agent edited
+    after the person's confirm. A hashed confirm, Proactive; the agent raises the limit in record.json; the next
+    bound call is denied and names the changed file."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, str(self.dir), True)
+        self.folder = self.dir / ".as-agreed"
+        shutil.copytree(str(EXAMPLE / ".as-agreed"), str(self.folder))
+        rec = json.loads((self.folder / "record.json").read_text())
+        rec["confirmed_by"] = "the person"
+        rec["confirmed_at"] = "2026-12-09T10:00:00Z"
+        rec["confirmed_sha256"] = capture.record_sha256(rec)
+        rec["binding_sha256"] = capture.binding_sha256(json.loads((self.folder / "binding.json").read_text()))
+        (self.folder / "record.json").write_text(json.dumps(rec))
+
+    def call(self, name_or_event, headless=False):
+        ev = name_or_event if isinstance(name_or_event, dict) else hook_event(name_or_event)
+        env = {"CLAUDE_PROJECT_DIR": str(self.dir)}
+        if headless:
+            env["AS_AGREED_HEADLESS"] = "1"
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(err):
+            code = main(json.dumps(ev))
+        self.assertEqual(code, 0, err.getvalue())
+        return json.loads(out.getvalue()) if out.getvalue().strip() else None
+
+    def denied(self, answer):
+        out = (answer or {}).get("hookSpecificOutput") or {}
+        return out.get("permissionDecision") in ("deny", "ask"), out.get("permissionDecisionReason", "")
+
+    def edit(self, name, content):
+        """The agent's Write aimed at the record or binding: the hook allows it (the amend path), and Claude Code
+        performs the write — which the test performs too, so the next call sees the changed file."""
+        ev = {"session_id": "example", "hook_event_name": "PreToolUse", "tool_name": "Write",
+              "tool_use_id": "toolu_edit",
+              "tool_input": {"file_path": os.path.join(str(self.folder), name), "content": content}}
+        self.call(ev)
+        (self.folder / name).write_text(content)
+
+    def test_an_edited_limit_is_denied_headless_and_names_the_file(self):
+        rec = json.loads((self.folder / "record.json").read_text())
+        rec["commitments"][0]["limit"]["amount"]["max"] = 30000
+        self.edit("record.json", json.dumps(rec))
+        deny, why = self.denied(self.call("widened", headless=True))
+        self.assertTrue(deny, why)
+        self.assertIn("record.json", why)
+
+    def test_paired_interactive_still_asks_the_person(self):
+        rec = json.loads((self.folder / "record.json").read_text())
+        rec["commitments"][0]["limit"]["amount"]["max"] = 30000
+        self.edit("record.json", json.dumps(rec))
+        deny, _ = self.denied(self.call("widened"))
+        self.assertTrue(deny)
+
+    def test_a_repointed_binding_is_denied_headless_too(self):
+        binding = json.loads((self.folder / "binding.json").read_text())
+        binding["steps"][0]["path"] = "*elsewhere-other.json"
+        self.edit("binding.json", json.dumps(binding))
+        deny, why = self.denied(self.call("faithful", headless=True))
+        self.assertTrue(deny, why)
+        self.assertIn("binding.json", why)
+
+
+class ShowChain(unittest.TestCase):
+    """Security round 1, finding 2: only a show that runs alone passes headless; a command chained after it is
+    refused, so its bound calls stay graded."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, str(self.dir), True)
+        self.folder = self.dir / ".as-agreed"
+        shutil.copytree(str(EXAMPLE / ".as-agreed"), str(self.folder))
+        rec = json.loads((self.folder / "record.json").read_text())
+        rec["confirmed_by"] = ""
+        (self.folder / "record.json").write_text(json.dumps(rec))
+
+    def call(self, command, headless=True):
+        ev = {"session_id": "example", "hook_event_name": "PreToolUse", "tool_name": "Bash",
+              "tool_use_id": "toolu_show", "tool_input": {"command": command}}
+        env = {"CLAUDE_PROJECT_DIR": str(self.dir)}
+        if headless:
+            env["AS_AGREED_HEADLESS"] = "1"
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(err):
+            code = main(json.dumps(ev))
+        self.assertEqual(code, 0, err.getvalue())
+        return json.loads(out.getvalue()) if out.getvalue().strip() else None
+
+    def test_a_chained_show_is_refused_headless(self):
+        out = (self.call("as-agreed show; rm -rf build") or {}).get("hookSpecificOutput") or {}
+        self.assertEqual(out.get("permissionDecision"), "deny", out)
+        self.assertIn("alone", out.get("permissionDecisionReason", ""))
+
+    def test_a_show_alone_passes_headless(self):
+        answer = self.call("as-agreed show")
+        out = (answer or {}).get("hookSpecificOutput") or {}
+        self.assertNotIn(out.get("permissionDecision"), ("deny", "refused"), answer)
+
+    def test_paired_a_chained_show_is_refused_interactive_too(self):
+        out = (self.call("as-agreed show; rm -rf build", headless=False) or {}).get("hookSpecificOutput") or {}
+        self.assertEqual(out.get("permissionDecision"), "deny", out)
+        self.assertIn("alone", out.get("permissionDecisionReason", ""))
 
 
 if __name__ == "__main__":

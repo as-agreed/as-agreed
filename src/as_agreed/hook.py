@@ -456,21 +456,23 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
     changed = stale(folder, rec) if confirmed else None
     if changed:  # ASAG-318: asked again in place, as a draft is; only a call that cannot ask is refused, as before
         route = _ask_route(event, folder, where, rec, None)
-        if route is not None:
+        if route is not None or hd:  # ASAG-397, Security round 1 finding 1: a headless session is denied outright,
+            # never watched against terms the agent edited after the person's confirm; a refusal is a deny, not a wait
+            tail = route[1][1:] if route is not None else []
             return "refused", [f"as-agreed: {where}{changed} changed after the person confirmed it (its hash in "
                                f"record.json no longer matches). No call runs until the person reads it with "
                                f"`as-agreed show` and confirms it again: Allow at the next checked call in Claude "
-                               f"Code, or `as-agreed confirm` in their own terminal"] + route[1][1:], []
+                               f"Code, or `as-agreed confirm` in their own terminal"] + tail, []
         confirmed = False  # from here on it is a draft: shown, then confirmed by the person's Allow or refused
     restale = bool(changed)  # while it differs from what was confirmed, no call runs unasked (send-back 1, finding 1)
     if aimed:
         return "unbound", [], []  # drafting or repairing the two files before the person confirms them
     # 0.3.2: the agent shows the record and the person confirms it here; when it cannot ask, show runs as before
     if not confirmed and runs_show(tool_input) and _ask_route(event, folder, where, rec, None) is None:
-        if hd:  # ASAG-397: nobody can Allow; the show informs, the record stays unconfirmed
-            return "pass", [headless.PROMPT_LINE], []
-        if not shows_alone(tool_input):  # ASAG-327: the person is asked once, about files no part of the call changes
+        if not shows_alone(tool_input):  # ASAG-327, and Security round 1 finding 2: checked before any headless pass
             return "refused", [SHOW_ALONE], []
+        if hd:  # ASAG-397, Security round 1 finding 2: only a show that runs alone passes headless
+            return "pass", [headless.PROMPT_LINE], []
         return _asked(folder, where, rec, None, info)
     shadow = _shadows(tool, path, found) if confirmed else None
     if shadow:
@@ -484,8 +486,15 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
                            f"with a file tool"], []
     if step is None:
         # a call the changed binding no longer names (a step re-pointed or dropped) is asked too, never let through;
-        # a headless session is never held at the confirm (ASAG-397)
-        return _asked(folder, where, rec, conf, info) if restale and not hd else ("unbound", [], [])
+        # headless is denied outright, never watched against a binding edited after the confirm (Security round 1)
+        if restale and not hd:
+            return _asked(folder, where, rec, conf, info)
+        if restale:
+            return "refused", [f"as-agreed: {where}{changed} changed after the person confirmed it (its hash in "
+                               f"record.json no longer matches). No call runs until the person reads it with "
+                               f"`as-agreed show` and confirms it again: Allow at the next checked call in Claude "
+                               f"Code, or `as-agreed confirm` in their own terminal"], []
+        return ("unbound", [], [])
     if not confirmed:
         if hd:  # ASAG-397: the order runs as Watch — graded and shown, never the person's dialog
             return _checked(event, root, call, rows_out, found, info, prior, folder, where, tool, tool_input,
