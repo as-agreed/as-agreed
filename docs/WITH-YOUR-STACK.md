@@ -1,8 +1,8 @@
 # As-Agreed with your stack
 
-You already trace your agents in Langfuse or LangSmith, or you score them in Braintrust. Keep all of it. This page adds one check that those tools do not make: did each term that was agreed arrive at the step that acted on it? For example, a limit of 240 euros, a date, or a recipient.
+You already trace your agents in Langfuse or LangSmith, or you score them in Braintrust. Keep all of it. This page adds one check that those tools do not make. Did each agreed term arrive at the step that acted on it? A term is, for example, a limit of 240 euros, a date or a recipient.
 
-Start with the traces you already have. You change nothing in your pipeline, your tracing or your evals. The check runs on your machine, and no data leaves it: [`tests/test_no_network.py`](https://github.com/as-agreed/as-agreed/blob/main/tests/test_no_network.py) fails if the code imports a known network module.
+Start with the traces you already have. You change nothing in your pipeline, your tracing or your evals. The check runs on your machine. In version 0.3.9, [`tests/test_no_network.py`](https://github.com/as-agreed/as-agreed/blob/main/tests/test_no_network.py) fails if the code imports a known network module.
 
 ## Where As-Agreed sits
 
@@ -67,7 +67,7 @@ Kept as agreed: 0 of 1 binding terms, checked at delivery; 1 held (refund-5512 l
 - `Kept as agreed:` counts the terms. It names each changed term, with the value agreed and the value that arrived.
 - `drift first seen:` names the first step where the term went missing or changed.
 
-The lines above come from the test trace `tests/fixtures/langfuse/handoff.api.json`, and a LangSmith test trace gives the same kind of result: 230 euros where at most 200 were agreed.
+The lines above come from the test trace `tests/fixtures/langfuse/handoff.api.json`. A LangSmith test trace gives the same kind of result: 230 euros, where at most 200 were agreed.
 
 ## 3. Give the result to the person who owns it
 
@@ -79,12 +79,12 @@ This writes `as-agreed/statement.html` in that folder. It is one page, and it ne
 
 ## 4. Then stop it before it happens
 
-Reading a trace shows a change after the run. To stop the step before its effect, put As-Agreed inside the run: the adapters for plain Python, LangGraph (`pip install "as-agreed[langgraph]"`) and Temporal (`pip install "as-agreed[temporal]"`), or the plugin for Claude Code. See [docs/reference.md](https://github.com/as-agreed/as-agreed/blob/main/docs/reference.md).
+A trace shows a change after the run. To stop the step before its effect, put As-Agreed inside the run. Use the adapter for plain Python, for LangGraph (`pip install "as-agreed[langgraph]"`) or for Temporal (`pip install "as-agreed[temporal]"`). Or use the plugin for Claude Code. See [docs/reference.md](https://github.com/as-agreed/as-agreed/blob/main/docs/reference.md).
 
 ## Its limits
 
 - It checks only the fields that you declare in `commitments.json`. It does not read a value from prose.
-- Without `--commitment`, it uses the input at the top of the trace as the order and marks it `proxy: true`, because that input is not an agreement. If no `commitments.json` exists, nothing is compared, and the output says so.
+- Without `--commitment`, it uses the input at the top of the trace as the order. It marks that order `proxy: true`, because that input is not an agreement. If no `commitments.json` exists, nothing is compared, and the output says so.
 - It finds an agent only where the trace declares one.
 - Braintrust: no importer. If your pipeline also writes OTLP JSON, `import otlp` reads it. We have tested no vendor's OTLP export.
 - LangChain agent middleware, CrewAI, OpenAI Agents SDK: no adapter yet.
