@@ -86,6 +86,7 @@ A trace shows a change after the run. To stop the step before its effect, put As
 - It checks only the fields that you declare in `commitments.json`. It does not read a value from prose.
 - Without `--commitment`, it uses the input at the top of the trace as the order. It marks that order `proxy: true`, because that input is not an agreement. If no `commitments.json` exists, nothing is compared, and the output says so.
 - It finds an agent only where the trace declares one.
+- LangSmith: every step's outputs must carry the key named in `carried_by`. A step without that key reads as the term removed, so the check holds there.
 - Braintrust: no importer. If your pipeline also writes OTLP JSON, `import otlp` reads it. We have tested no vendor's OTLP export.
 - LangChain agent middleware, CrewAI, OpenAI Agents SDK: no adapter yet.
 
@@ -117,6 +118,7 @@ TRACE FILE:
 3. Find where each value lives in the trace.
 - Open the trace file. For each term, find the output key that carries its value, for example `amount`.
 - If no key carries a term, tell me. That term cannot be checked by code; I judge it myself.
+- LangSmith only: check that every step's outputs carry that key. If a step lacks it, tell me. The check will hold at that step.
 
 4. Write `order/commitments.json`: one entry for each term, with `commitment_id`, `act`,
    `obligor`, `obligee`, `modality` (`MUST` or `MUST_NOT`), the value under `limit`, `deadline`
