@@ -13,7 +13,7 @@
 - The band counts every term you confirmed. It reads "Kept as agreed 1 of 13, held 0, unchecked 0, not due yet 12". It does not read "1 of 1" while 12 terms are still owed. A term reads "not due yet" until the step that owes it has run. This holds even when an earlier step passed it. The Board says where it passed and where it is owed. A loss shows at once. At the end, nothing reads "not due yet". A term no check reached reads unchecked.
 - The Board and the band name the term that waits for you, in its own words. A condition is named by its text. The page's lead names it and tells you to read it in what the agent delivered. A single agreed value reads as the value, as "4,800 EUR", not "one of 4800". The page names the agreement by what it asks for, not by its id. A task of one step has "The agent's step", not "Hand-off 1". The page opens with one sentence on what it is for. A held step reads "did not match what was agreed". The counts are unchanged.
 - A term a hold stopped at a step reads Held, with the reason "did not match what was agreed". "Lost" stays only for a term that arrived at no step and nothing stopped. The band has read Held since 0.3.7; the Statement and the run report read it too.
-- The update lines name the plugin update in a terminal: `claude plugin update as-agreed`.
+- The update lines name the plugin update in a terminal: `claude plugin update as-agreed`. The line in the chat, `/plugin update as-agreed`, did nothing when it was run.
 
 To update from 0.3.8 or 0.3.7:
 
