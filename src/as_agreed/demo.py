@@ -443,14 +443,16 @@ def run_outcome_demo(out_dir: Optional[str] = None, quiet: bool = False) -> int:
         rows = [json.loads(x) for x in f if x.strip()]
     terms = classify(rec, rows, root=work, binding=binding)
     kept = [t for t in terms if t["status"] == "kept"]
+    held_terms = [t for t in terms if t["status"] == "held"]
     gone = [t for t in terms if t["status"] in ("changed", "lost")]
-    say(f"5. At the end, the Statement. What you got as agreed: {len(kept)} of {len(terms)} terms. What was lost "
-        f"between agents: " + ("; ".join(f"{t['act']}, {t['status']} at the hand-off {t['where']}" for t in gone)
-                               or "nothing") + ".")
+    say(f"5. At the end, the Statement. What you got as agreed: {len(kept)} of {len(terms)} terms. Held before it "
+        f"took effect: " + ("; ".join(f"{t['act']} at the hand-off {t['where']}" for t in held_terms) or "nothing")
+        + ". What was lost between agents: "
+        + ("; ".join(f"{t['act']}, {t['status']} at the hand-off {t['where']}" for t in gone) or "nothing") + ".")
     page = os.path.join(run, "statement.html")
     say(f"   Open {page}")
     ok = code == 2 and "(pay-within-limit)" in refused and "Missing: the step that owes it" in refused and held and len(rows) == 2 and \
-        os.path.isfile(page) and len(kept) == 2 and len(gone) == 1
+        os.path.isfile(page) and len(kept) == 2 and len(held_terms) == 1 and len(gone) == 0
     say("demo: the confirm was refused, then given once; the payment was held; the Statement was written"
         if ok else "demo: the outcome demo did not run as expected")
     return 0 if ok else 1

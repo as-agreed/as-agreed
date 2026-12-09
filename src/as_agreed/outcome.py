@@ -35,16 +35,19 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from . import secure
 from .receipt import PASSED_ON
 
-__all__ = ["KEPT", "CHANGED", "LOST", "NOT_PROVEN", "AT_END", "classify", "render", "write_session",
+__all__ = ["KEPT", "HELD", "CHANGED", "LOST", "NOT_PROVEN", "AT_END", "classify", "render", "write_session",
            "close_line"]
 
-KEPT, CHANGED, LOST, NOT_PROVEN = "kept", "changed", "lost", "not proven"
-OUTCOMES = (KEPT, LOST, CHANGED, NOT_PROVEN)  # the drawing's order, top to bottom (spec 2.4)
+KEPT, HELD, CHANGED, LOST, NOT_PROVEN = "kept", "held", "changed", "lost", "not proven"
+OUTCOMES = (KEPT, HELD, LOST, CHANGED, NOT_PROVEN)  # the drawing's order, top to bottom (spec 2.4)
 AT_END = "the end"
-LABELS = {KEPT: "Kept as agreed", CHANGED: "Changed", LOST: "Lost", NOT_PROVEN: "Not proven"}
-WORDS = {KEPT: "kept as agreed", CHANGED: "changed", LOST: "lost", NOT_PROVEN: "not proven"}
-COLOURS = {KEPT: "#1d6b2f", CHANGED: "#8a5100", LOST: "#a40e26", NOT_PROVEN: "#6e6e73", "agreed": "#0a6cff"}
-CSS = {KEPT: "kept", CHANGED: "changed", LOST: "lost", NOT_PROVEN: "np"}
+# Mika's default (0.3.9 round 2): a term a hold stopped at a step reads HELD, reason "did not match what was
+# agreed"; LOST stays only for a term that never arrived and nothing stopped (the band has read Held since ASAG-350)
+LABELS = {KEPT: "Kept as agreed", HELD: "Held", CHANGED: "Changed", LOST: "Lost", NOT_PROVEN: "Not proven"}
+WORDS = {KEPT: "kept as agreed", HELD: "held", CHANGED: "changed", LOST: "lost", NOT_PROVEN: "not proven"}
+COLOURS = {KEPT: "#1d6b2f", HELD: "#8250df", CHANGED: "#8a5100", LOST: "#a40e26", NOT_PROVEN: "#6e6e73",
+           "agreed": "#0a6cff"}
+CSS = {KEPT: "kept", HELD: "held", CHANGED: "changed", LOST: "lost", NOT_PROVEN: "np"}
 RECEIPTS, PAGE = "receipts.jsonl", "statement.html"
 MUSTS = ("MUST", "MUST_NOT")
 
@@ -234,7 +237,9 @@ def classify(record: Dict[str, Any], receipts: Sequence[Dict[str, Any]], *, root
                                                                                          x.get("value")))
         elif bad is not None:
             x, decision = finals[bad]
-            row.update(status=x["status"], where=bad, held=decision == "hold", reason=x.get("reason", ""),
+            stop = decision == "hold"  # the step was stopped: the term reads Held, whatever did not match
+            row.update(status=HELD if stop else x["status"], where=bad, held=stop,
+                       reason="did not match what was agreed" if stop else x.get("reason", ""),
                        agreed=_value(x.get("field", ""), x.get("owed")), arrived=_value(x.get("field", ""),
                                                                                          x.get("value")))
         elif steps and all(s in briefs for s in steps) and all(finals[s][0].get("status") not in (CHANGED, LOST)
@@ -282,7 +287,7 @@ def close_line(terms: Sequence[Mapping[str, Any]]) -> str:
     record's receipts do not hold, and no count can be passed in from outside."""
     from .endings import finished
     kept = sum(1 for t in terms if t["status"] == KEPT)
-    held = sum(1 for t in terms if t.get("held") and t["status"] in (CHANGED, LOST))
+    held = sum(1 for t in terms if t["status"] == HELD)
     return finished(kept, len(terms), held=held)
 
 
@@ -321,10 +326,10 @@ def status_line(terms: Sequence[Dict[str, Any]]) -> Tuple[str, str]:
     """(css class, the one sentence) of spec 2.1."""
     n = len(terms)
     kept = sum(1 for t in terms if t["status"] == KEPT)
-    held = next((t for t in terms if t["held"] and t["status"] in (CHANGED, LOST)), None)
+    held = next((t for t in terms if t["status"] == HELD), None)
     if held is not None:
         return CSS[held["status"]], (f"Held before the step {held['where']} took effect: {held['act']} was "
-                                     f"{held['status']} at hand-off {held['k']}. That step did not take effect.")
+                                     f"held at hand-off {held['k']}. That step did not take effect.")
     if n and kept == n:
         return CSS[KEPT], f"Done. All {_plural(n)} arrived as agreed."
     return CSS[CHANGED], f"Done. {kept} of {_plural(n)} arrived as agreed; the other {n - kept} are written below."
@@ -337,12 +342,12 @@ def manager_line(record: Dict[str, Any], terms: Sequence[Dict[str, Any]]) -> Opt
         return None
     musts = [t for t in terms if t["modality"] in MUSTS]
     k = len(musts)
-    gone = [t for t in musts if t["status"] in (CHANGED, LOST)]
+    gone = [t for t in musts if t["status"] in (HELD, CHANGED, LOST)]
     open_ = [t for t in musts if t["status"] == NOT_PROVEN]
     kept = [t for t in musts if t["status"] == KEPT]
     head = f"Outcome for you: {purpose.strip()}."
     if gone:
-        how = "/".join(sorted({t["status"] for t in gone}, key=[LOST, CHANGED].index))
+        how = "/".join(sorted({t["status"] for t in gone}, key=[LOST, HELD, CHANGED].index))
         return (f"{head} Not reached as agreed: {len(gone)} of the {k} must and must-not terms it rests on "
                 f"{'was' if len(gone) == 1 else 'were'} {how}: {_names(gone)}.")
     if open_:
@@ -366,11 +371,17 @@ def conclusions(terms: Sequence[Dict[str, Any]]) -> str:
         got.append(f"{len(again)} of them only because a hold stopped a step and it ran again: "
                    + "; ".join(f"<b>{_e(t['act'])}</b>, at hand-off {t['k']} ({_e(t['where'])})" for t in again)
                    + ".")
-    by_k = sorted((t for t in terms if t["status"] in (LOST, CHANGED, NOT_PROVEN)),
-                  key=lambda t: ([LOST, CHANGED, NOT_PROVEN].index(t["status"]), t.get("k") or 999))
+    by_k = sorted((t for t in terms if t["status"] in (HELD, LOST, CHANGED, NOT_PROVEN)),
+                  key=lambda t: ([HELD, LOST, CHANGED, NOT_PROVEN].index(t["status"]), t.get("k") or 999))
     lost_lines, open_lines = [], []
     for t in by_k:
-        if t["status"] == LOST:
+        if t["status"] == HELD:
+            came = t.get("arrived")
+            what = (f"agreed {_e(t['agreed'])}, arrived {_e(came)}, at {_e(_at(t))}"
+                    if came and came != "nothing"
+                    else f"agreed {_e(t['agreed'])}; nothing arrived at {_e(_at(t))}")
+            lost_lines.append(f'<li class="held"><b>{_e(t["act"])}:</b> {what}. {_e(_then(t))}</li>')
+        elif t["status"] == LOST:
             what = (f"agreed {_e(t['agreed'])}; nothing arrived at {_e(_at(t))}" if t.get("k") else
                     f"agreed {_e(t['agreed'])}; {_e(t['reason'])}" if t.get("measured") else
                     f"agreed {_e(t['agreed'])}; not found at the end")
@@ -414,8 +425,9 @@ def _did(t: Dict[str, Any]) -> str:
     """What As-Agreed did with a term, in the page's words."""
     if t["after_hold"]:
         return "As-Agreed held an earlier try; the step ran again with the agreed value"
-    if t["status"] in (LOST, CHANGED):
-        return "As-Agreed held the step" if t["held"] else "As-Agreed wrote it down; the step went on"
+    if t["status"] in (HELD, LOST, CHANGED):
+        return "As-Agreed held the step" if t["held"] or t["status"] == HELD \
+            else "As-Agreed wrote it down; the step went on"
     if t["status"] == KEPT:
         return "kept as agreed"
     return f"not proven: {t.get('reason') or 'no proof came'}"
@@ -484,7 +496,7 @@ def sankey(terms: Sequence[Dict[str, Any]]) -> str:
                 if variant:
                     fill, op = "url(#stripes)", 1
                     calls.append((y + h / 2, f"{len(group)} kept after a hold here"))
-                if k in (LOST, CHANGED):
+                if k in (HELD, LOST, CHANGED):
                     calls.append((y + h / 2, f"{_names(group, 2)} {k} here"))
                 svg.append(_ribbon(X[1] + W, y, y + h, X[2], oin[j], oin[j] + h, fill, op,
                                    f"{s[1]} -> {LABELS[k]}, {_plural(len(group))}. "
@@ -515,7 +527,7 @@ def sankey(terms: Sequence[Dict[str, Any]]) -> str:
 
 
 def _table(terms: Sequence[Dict[str, Any]]) -> str:
-    rows = sorted(terms, key=lambda t: [LOST, CHANGED, NOT_PROVEN, KEPT].index(t["status"]))
+    rows = sorted(terms, key=lambda t: [HELD, LOST, CHANGED, NOT_PROVEN, KEPT].index(t["status"]))
     out = ["<table><tr><th>term</th><th>agreed</th><th>arrived</th><th>owed at</th><th>proven by</th>"
            "<th>what happened</th></tr>"]
     for t in rows:
@@ -570,7 +582,7 @@ svg{width:100%;height:auto;display:block;margin:.5rem 0 1rem}
 .halo{paint-order:stroke;stroke:#fff;stroke-width:4px;stroke-linejoin:round}
 table{border-collapse:collapse;width:100%;font-size:13px;margin:.5rem 0 1rem}
 th,td{border-bottom:1px solid #e5e5ea;padding:.4rem .5rem;text-align:left;vertical-align:top}
-th{background:#f5f5f7}.kept{color:#1d6b2f}.changed{color:#8a5100}.lost{color:#a40e26}.np{color:#6e6e73}
+th{background:#f5f5f7}.kept{color:#1d6b2f}.held{color:#8250df}.changed{color:#8a5100}.lost{color:#a40e26}.np{color:#6e6e73}
 .scroll{overflow-x:auto}
 @media (max-width:640px){.two{grid-template-columns:1fr}.scroll svg{min-width:760px}table{font-size:12px}}
 """
@@ -616,8 +628,9 @@ def body(record: Dict[str, Any], terms: Sequence[Dict[str, Any]], receipts: Sequ
         body.append(f'<p class="manager"><b>{_e(head)}:</b> {_e(rest)}</p>')
     body.append(conclusions(terms))
     counts = {k: sum(1 for t in terms if t["status"] == k) for k in OUTCOMES}
-    body.append(f'<p class="sub" data-kept="{counts[KEPT]}" data-changed="{counts[CHANGED]}" '
-                f'data-lost="{counts[LOST]}" data-not-proven="{counts[NOT_PROVEN]}">'
+    body.append(f'<p class="sub" data-kept="{counts[KEPT]}" data-held="{counts[HELD]}" '
+                f'data-changed="{counts[CHANGED]}" data-lost="{counts[LOST]}" '
+                f'data-not-proven="{counts[NOT_PROVEN]}">'
                 + " · ".join(f"{_e(LABELS[k])}: {counts[k]}" for k in OUTCOMES) + "</p>")
     body.append(sankey(terms))
     if terms:
@@ -630,6 +643,8 @@ def body(record: Dict[str, Any], terms: Sequence[Dict[str, Any]], receipts: Sequ
                 "proof reaches the agreed level.</li>"
                 "<li><b>Kept after a hold</b>: kept, but only because a hold stopped a step and the step ran again "
                 "with the agreed value.</li>"
+                "<li><b>Held</b>: what arrived did not match what was agreed; As-Agreed stopped the step, so "
+                "it did not take effect.</li>"
                 "<li><b>Changed</b>: an entry arrived with a different value than the record.</li>"
                 "<li><b>Lost</b>: the term was owed at a hand-off and no entry arrived there.</li>"
                 "<li><b>Not proven</b>: no proof at the agreed level: no proof came, or a person has not answered "

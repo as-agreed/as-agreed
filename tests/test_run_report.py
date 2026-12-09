@@ -176,11 +176,12 @@ class ReportBase(unittest.TestCase):
 
     @staticmethod
     def counts(html):
-        m = re.search(r'data-kept="(\d+)" data-changed="(\d+)" data-lost="(\d+)" data-not-proven="(\d+)"', html)
+        m = re.search(r'data-kept="(\d+)" data-held="(\d+)" data-changed="(\d+)" data-lost="(\d+)" '
+                      r'data-not-proven="(\d+)"', html)
         assert m, "the page carries no counts line"
-        kept, changed, lost, not_proven = (int(x) for x in m.groups())
-        return {"kept": kept, "changed": changed, "lost": lost, "not proven": not_proven,
-                "total": kept + changed + lost + not_proven}
+        kept, held, changed, lost, not_proven = (int(x) for x in m.groups())
+        return {"kept": kept, "held": held, "changed": changed, "lost": lost, "not proven": not_proven,
+                "total": kept + held + changed + lost + not_proven}
 
 
 class FiveBlocks(ReportBase):

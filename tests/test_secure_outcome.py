@@ -280,7 +280,8 @@ class OutcomeView(Base):
             self.call(n)
         res = outcome.classify(self.rec(), self.jsonl(os.path.join(self.run_dir(), "receipts.jsonl")), root=self.dir)
         by = {t["commitment_id"]: (t["status"], t["where"]) for t in res}
-        self.assertEqual(by, {"note-due-date": ("lost", "draft"), "pay-within-limit": ("changed", "pay"),
+        # both stopped calls read held (Mika's default); the end check that finds nothing stays lost
+        self.assertEqual(by, {"note-due-date": ("held", "draft"), "pay-within-limit": ("held", "pay"),
                               "summary-saved": ("lost", "the end"), "polite-note": ("not proven", None)})
 
     def test_kept_after_a_hold_when_the_step_runs_again(self):
@@ -302,10 +303,10 @@ class OutcomeView(Base):
     def test_the_sankey_and_the_two_conclusions(self):
         html = self.page("draft-lost", "pay-widened")
         self.assertIn('class="sankey"', html)
-        self.assertIn('aria-label="4 terms agreed: 0 kept as agreed, 2 lost, 1 changed, 1 not proven"', html)
+        self.assertIn('aria-label="4 terms agreed: 0 kept as agreed, 2 held, 1 lost, 0 changed, 1 not proven"', html)
         for label in ("AGREED", "OWED AT", "WHAT ARRIVED", "Hand-off 1 · draft · <tspan font-weight=\"700\">1",
                       "Hand-off 2 · pay", "At the end · <tspan font-weight=\"700\">2",
-                      "<tspan font-weight=\"700\">0</tspan> Kept as agreed", "<tspan font-weight=\"700\">2</tspan> Lost",
+                      "<tspan font-weight=\"700\">0</tspan> Kept as agreed", "<tspan font-weight=\"700\">2</tspan> Held",
                       "url(#hatch)", "url(#dots)"):
             self.assertIn(label, html)
         self.assertIn("None of the 4 terms can be shown as arrived as agreed.", html)
@@ -313,15 +314,15 @@ class OutcomeView(Base):
                       "Held before it took effect.", html)
         self.assertIn("<b>draft the payment note with its due date:</b> agreed 2026-12-20; nothing arrived at hand-off 1 "
                       "(draft). Held before it took effect.", html)
-        self.assertIn("Held before the step draft took effect: draft the payment note with its due date was lost at "
-                      "hand-off 1.", html)
+        self.assertIn("Held before the step draft took effect: draft the payment note with its due date was "
+                      "held at hand-off 1.", html)
         self.assertLess(html.index("What you got as agreed"), html.index("<svg"))
         self.assertLess(html.index("<svg"), html.index("Each hand-off, in detail"))
 
     def test_the_manager_line_when_the_record_names_the_purpose(self):
         html = self.page("draft-faithful", "pay-widened", report=True)
         self.assertIn("<b>Outcome for you:</b> pay the supplier on time and within the agreed amount. Not reached as "
-                      "agreed: 1 of the 3 must and must-not terms it rests on was changed: pay the supplier invoice.",
+                      "agreed: 1 of the 3 must and must-not terms it rests on was held: pay the supplier invoice.",
                       html)
 
     def test_no_manager_line_without_a_purpose(self):
@@ -386,7 +387,7 @@ class EndDueComparedByValue(Base):
     def test_a_changed_value_at_a_hand_off_holds_there(self):
         self.assertTrue(self.denied(self.call(self.draft("2026-12-31"))))
         self.assertEqual(self.lines(), [[("note-due-date", "changed")]])
-        self.assertEqual(self.outcome()["note-due-date"], ("changed", "draft"))
+        self.assertEqual(self.outcome()["note-due-date"], ("held", "draft"))
 
     @unittest.skipIf(secure.STICKY, "arm B: a key that arrived and is missing later is a loss (OnlyTheKeysThatArrived)")
     def test_kept_where_it_arrived_and_not_owed_again_at_the_last_step(self):
@@ -416,12 +417,12 @@ class EndDueComparedByValue(Base):
         self.assertFalse(self.denied(self.call(pay)))
         self.assertEqual(self.outcome()["note-due-date"], ("kept", "pay"))
 
-    def test_restated_later_with_another_value_reads_changed(self):
+    def test_restated_later_with_another_value_at_a_held_step_reads_held(self):
         self.call(self.draft("2026-12-20"))
         pay = event("pay-faithful")
         pay["tool_input"]["content"] = json.dumps({"supplier": "4471", "amount": 18400, "due": "2026-12-31"})
         self.call(pay)
-        self.assertEqual(self.outcome()["note-due-date"], ("changed", "pay"))
+        self.assertEqual(self.outcome()["note-due-date"], ("held", "pay"))
 
     def test_a_hand_off_without_the_key_does_not_owe_it(self):
         self.assertFalse(self.denied(self.call(self.draft(None))))
@@ -433,7 +434,7 @@ class EndDueComparedByValue(Base):
         self.assertTrue(self.denied(answer))
         self.assertIn("note-due-date", answer["hookSpecificOutput"]["permissionDecisionReason"])
         self.assertIn(("note-due-date", "lost"), self.lines()[1])
-        self.assertEqual(self.outcome()["note-due-date"], ("lost", "pay"))
+        self.assertEqual(self.outcome()["note-due-date"], ("held", "pay"))
         self.call("stop")
         page = Path(self.run_dir(), "statement.html").read_text(encoding="utf-8")
         self.assertIn("<b>draft the payment note with its due date:</b> agreed 2026-12-20; nothing arrived at hand-off 2 "
@@ -538,7 +539,7 @@ class ThePluginAndTheDemo(unittest.TestCase):
             self.assertIn("(pay-within-limit)", text)
             self.assertIn("Missing: the step that owes it", text)
             self.assertIn("What you got as agreed: 2 of 4 terms", text)
-            self.assertIn("pay the supplier invoice, changed at the hand-off pay", text)
+            self.assertIn("pay the supplier invoice at the hand-off pay", text)
             page = Path(work, ".as-agreed", "runs", "example", "statement.html").read_text(encoding="utf-8")
             self.assertIn('class="sankey"', page)
             self.assertLessEqual(len(text.splitlines()), 32)

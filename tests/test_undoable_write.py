@@ -30,7 +30,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from as_agreed import capture, outcome, secure  # noqa: E402
 from as_agreed.hook import main  # noqa: E402
-from as_agreed.outcome import KEPT, LOST  # noqa: E402
+from as_agreed.outcome import HELD, KEPT, LOST  # noqa: E402
 
 SKILL = ROOT / "skills" / "as-agreed" / "SKILL.md"
 GOOD = {"order_id": "ORD-5521", "customer_id": "C-0417", "amount": 80.0, "currency": "EUR"}
@@ -399,7 +399,8 @@ class SendBack2(RefundOrder):
                 self.assertEqual(line["status"], "lost")
                 end = {r["commitment_id"]: r for r in outcome.classify(self.record, receipts, root=self.dir,
                                                                        binding=self.binding)}
-                self.assertEqual(end["instruction"]["status"], LOST)
+                # held where the mode stops the call (proactive); the loss stands where it only records or asks
+                self.assertEqual(end["instruction"]["status"], HELD if m == "proactive" else LOST)
 
     def test_finding_3a_a_carried_amount_left_out_with_a_check_on_another_file_is_lost(self):
         self.put_json("work/approved.json", GOOD)  # the check on another file reads 80.0

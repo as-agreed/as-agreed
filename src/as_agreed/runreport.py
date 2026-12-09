@@ -23,7 +23,7 @@ import os
 from typing import Any, List, Mapping, Optional, Sequence
 
 from . import outcome
-from .outcome import CHANGED, KEPT, LOST, NOT_PROVEN, _plural, _title
+from .outcome import CHANGED, HELD, KEPT, LOST, NOT_PROVEN, _plural, _title
 
 __all__ = ["REPORT", "report_html"]
 
@@ -80,7 +80,7 @@ def _headline(terms: Sequence[Mapping[str, Any]]) -> str:
         return f"✅ Everything arrived as agreed — {kept} of {n} promises, checked by code."
     if not n:
         return "No promises were confirmed for this order, so nothing could be checked."
-    missed = [t for t in terms if t["status"] in (LOST, CHANGED, NOT_PROVEN)]
+    missed = [t for t in terms if t["status"] in (HELD, LOST, CHANGED, NOT_PROVEN)]
     kinds = " and ".join(sorted({outcome.WORDS[t["status"]] for t in missed}))
     return (f"Done. {kept} of {_plural(n, 'promise')} arrived as agreed; the other {len(missed)} "
             f"are {kinds}, each below.")
@@ -140,7 +140,7 @@ def _miss_line(t: Mapping[str, Any]) -> str:
 def _held_line(terms: Sequence[Mapping[str, Any]]) -> str:
     """The mode's work (block 3): what a hold stopped before it took effect, from the classified rows. The
     Watch-counterfactual wording lands with the mode-visibility card (ASAG-375)."""
-    held = [t for t in terms if t.get("held") and t["status"] in (CHANGED, LOST) and not t.get("after_hold")]
+    held = [t for t in terms if t["status"] == outcome.HELD and not t.get("after_hold")]
     n = len(held)
     if not n:
         return ""
@@ -206,7 +206,7 @@ h1{font-size:1.45rem;margin:0 0 .25rem}h2{font-size:1.05rem;margin:1.3rem 0 .4re
 section.blocks{border:1px solid #e5e5ea;border-radius:10px;padding:.9rem 1.1rem;margin:.9rem 0}
 section.blocks h2{margin-top:.2rem}
 ul{margin:.2rem 0 0;padding-left:1.15rem}li{margin:.35rem 0}
-.kept{color:#1d6b2f}.changed{color:#8a5100}.lost{color:#a40e26}.np{color:#6e6e73}
+.kept{color:#1d6b2f}.held{color:#8250df}.changed{color:#8a5100}.lost{color:#a40e26}.np{color:#6e6e73}
 a{color:#0a6cff;text-decoration:none}code{background:#f5f5f7;border-radius:4px;padding:.05rem .3rem}
 @media (max-width:640px){body{margin:1rem auto}h1{font-size:1.2rem}}
 """
@@ -220,9 +220,10 @@ def report_html(record: Mapping[str, Any], terms: Sequence[Mapping[str, Any]],
     project folder, for the deliverable files' existence and links. `as_of`: the time the page carries."""
     when = as_of or outcome._now()
     n = len(terms)
-    counts = {k: sum(1 for t in terms if t["status"] == k) for k in (KEPT, CHANGED, LOST, NOT_PROVEN)}
+    counts = {k: sum(1 for t in terms if t["status"] == k)
+              for k in (KEPT, HELD, CHANGED, LOST, NOT_PROVEN)}
     headline = _headline(terms)
-    misses = [t for t in terms if t["status"] in (LOST, CHANGED, NOT_PROVEN)]
+    misses = [t for t in terms if t["status"] in (HELD, LOST, CHANGED, NOT_PROVEN)]
     held = _held_line(terms)
     files = _existing_files(record, root)
     parts = [f"<h1>{_e(_title(record))}</h1>",
@@ -246,9 +247,11 @@ def report_html(record: Mapping[str, Any], terms: Sequence[Mapping[str, Any]],
                  + "</ul></section>")
     parts.append('<section class="blocks"><h2>Your move</h2><ul>' + "".join(_move(record, terms, root))
                  + "</ul></section>")
-    tally = " · ".join(f"{outcome.LABELS[k]}: {counts[k]}" for k in (KEPT, CHANGED, LOST, NOT_PROVEN))
-    parts.append(f'<p class="sub" data-kept="{counts[KEPT]}" data-changed="{counts[CHANGED]}" '
-                 f'data-lost="{counts[LOST]}" data-not-proven="{counts[NOT_PROVEN]}">{_e(tally)}</p>')
+    tally = " · ".join(f"{outcome.LABELS[k]}: {counts[k]}"
+                       for k in (KEPT, HELD, CHANGED, LOST, NOT_PROVEN))
+    parts.append(f'<p class="sub" data-kept="{counts[KEPT]}" data-held="{counts[HELD]}" '
+                 f'data-changed="{counts[CHANGED]}" data-lost="{counts[LOST]}" '
+                 f'data-not-proven="{counts[NOT_PROVEN]}">{_e(tally)}</p>')
     parts.append('<p class="sub">The full proof is statement.html beside this page; every count here is one tally '
                  "with it.</p>")
     return outcome.page(f"Your run report: {_title(record)}", parts, style=STYLE)
