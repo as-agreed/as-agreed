@@ -31,7 +31,7 @@ as-agreed band .as-agreed/runs/example/ledger.jsonl
 The output is JSON. It starts with the labels of the band:
 
 ```
-{"labels": ["1 check is waiting", "held 0", "unchecked 1"], "terms": 1, ...
+{"labels": ["Held 1 of 1 — the steps stopped before they took effect; nothing needed from you", "unchecked 0"], "terms": 1, ...
 ```
 
 In Claude Code, the band shows these three labels above the prompt. You do not run this command there.

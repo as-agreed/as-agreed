@@ -307,12 +307,22 @@ def tally(rows: Iterable[Mapping[str, Any]]) -> Tally:
     lost: Dict[Tuple[str, str], Tuple[int, Mapping[str, Any]]] = {}
     caught = set()
     untyped: "OrderedDict[Tuple[str, str], None]" = OrderedDict()
+    prior_value: set = set()
     for i, r in verdicts:
         if not r.get("must"):
             continue
         key = (r.get("unit"), r.get("field"))
-        if r.get("drift_class") == DROPPED and r.get("missing_key") and r.get("undecided") != NOT_PROVEN:
-            r = dict(r, undecided=NOT_PROVEN)  # a key the output does not hold: not proven, never a loss (ASAG-427)
+        # a key the output does not hold: not proven, never a loss (ASAG-427) — unless the step was stopped at
+        # this link (the deny happened; the band says held), or an earlier call delivered the value (owed and
+        # gone: the same rule the hook's `_not_proven` applies, security r1 note)
+        if r.get("drift_class") == DROPPED and r.get("missing_key"):
+            lost_it = r.get("link") in stopped or key in prior_value
+            if lost_it and r.get("undecided") == NOT_PROVEN:
+                r = dict(r, undecided=None)
+            elif not lost_it and r.get("undecided") != NOT_PROVEN:
+                r = dict(r, undecided=NOT_PROVEN)
+        if r.get("arrived") is not None or r.get("drift_class") in FAITHFUL:
+            prior_value.add(key)
         if not typed(key):
             untyped[key] = None
             continue

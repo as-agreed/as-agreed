@@ -57,7 +57,10 @@ class TheFlag(unittest.TestCase):
         lines = flag_of(run(out(memo="October")))
         # 0.4.0 (ASAG-427): a carried key the output does not hold is not proven, never a loss, so the line counts
         # it unchecked (the gate still holds on it; the count no longer calls it a held loss)
-        self.assertEqual(lines[0], "Kept as agreed: 0 of 2 binding terms, checked at delivery; 0 held; 2 unchecked")
+        # the deny happened at this step, so the missing key reads held (security r1 note), not a mere wait
+        self.assertEqual(lines[0], "Kept as agreed: 0 of 2 binding terms, checked at delivery; 1 held "
+                                   "(pay limit.amount DROPPED: owed by this takes_effect step, and its key "
+                                   "amount is not in the output); 1 unchecked")
 
     def test_review_time_only_against_a_baseline(self):
         agreed = run(out(amount=18000.0))

@@ -155,6 +155,26 @@ class TestMissingNotProven(unittest.TestCase):
         t = tally(rows)
         self.assertEqual(len(t.through), 1)
 
+    def test_a_missing_key_at_a_stopped_step_counts_held(self):
+        """Security r1 note: the band says held when the deny happened — the missing key still stopped the
+        step, so the count cannot read as a mere wait."""
+        rows = [missing_key_row(),
+                {"kind": "hold", "format": "as-agreed/1", "run_id": "r", "link": "Write#1@1", "passed": False,
+                 "policy": {"on_loss": "hold"}, "ts": "t"}]
+        t = tally(rows)
+        self.assertEqual(len(t.held), 1)
+        self.assertEqual(t.open_, [])
+
+    def test_a_value_delivered_then_left_out_stays_a_loss(self):
+        """Security r1 note: tally and the hook agree — a value an earlier call delivered and a later call
+        left out is owed and gone: a loss, not not-proven."""
+        gone = missing_key_row(link="Write#2@1", missing_key="exists_x")
+        had = missing_key_row(link="Write#1@1", drift_class="PRESERVED", missing_key=None,
+                              evidence_grade="tool result", arrived=True, reason="measured by code")
+        t = tally([had, gone])
+        self.assertEqual(len(t.through) + len(t.held), 1)
+        self.assertEqual(t.open_, [])
+
 
 class TestEvidenceGrade(unittest.TestCase):
     """Fix 3: every verdict carries an evidence grade; an ungraded self-report never yields kept (acceptance 3)."""
