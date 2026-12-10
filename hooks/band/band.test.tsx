@@ -32,7 +32,7 @@ const BAND = {
 type Ran = { argv: string[]; cwd?: string }
 const CYCLE = ['proactive', 'ask', 'watch']
 const BINDING = { [`${ROOT}/.as-agreed/binding.json`]: '{"steps": []}' }
-type Setup = { root?: string; os?: string; page?: string; built?: number; stage?: string; stageJson?: string; env?: Record<string, string>; opened?: number; stageFail?: number; noRoot?: boolean }
+type Setup = { root?: string; os?: string; page?: string; built?: number; stage?: string; stageJson?: string; stageLast?: { run: string; labels: string[]; why: string }; env?: Record<string, string>; opened?: number; stageFail?: number; noRoot?: boolean }
 // ASAG-423 item 1 (V3): the align line the library returns with the stage, when a second copy sits at another version
 const ALIGN = "Two copies of As-Agreed disagree: this one is 0.3.9, the terminal's as-agreed is 0.3.7. Align both in a terminal: claude plugin marketplace update as-agreed, then claude plugin update as-agreed and python3 -m pip install -U as-agreed; then as-agreed --version and the band's version agree."
 
@@ -62,7 +62,8 @@ function engine(on: On, files: Record<string, string>, setup: Setup = {}) {
       // ASAG-435 item D5: a failed run stands for the library not answering (no python3, a crash, a timeout).
       const failed = setup.stageFail !== undefined
       const stdout = failed ? '' : e.argv.includes('--json')
-        ? `${JSON.stringify({ stage: setup.stage ?? 'none', update: setup.stageJson ?? '' })}\n`
+        ? `${JSON.stringify({ stage: setup.stage ?? 'none', update: setup.stageJson ?? '',
+                              ...(setup.stageLast ? { last: setup.stageLast } : {}) })}\n`
         : `${setup.stage ?? 'none'}\n`
       return { value: { exitCode: failed ? setup.stageFail : 0, stdout, stderr: failed ? 'boom\n' : '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
@@ -362,6 +363,22 @@ test('the idle band draws the align line the library returns', async ($, on) => 
   expect((await ui.find({ type: 'Text', text: ALIGN }))?.text).toBe(ALIGN)
   expect((await ui.find({ type: 'Text', text: IDLE[1] }))?.text).toBe(IDLE[1])
   await ui.unmount()
+})
+
+// ASAG-423 fix run 2, item 5 (slice item 8, walk-2 moment 10): a new session in a folder whose order closed
+// draws the newest run's tally, marked "last run:", and Board opens that run's ledger.
+test('a new session after a close draws the last run tally, and Board opens that run', async ($, on) => {
+  const { ran, staged } = engine(on, { ...BINDING, [`${ROOT}/.as-agreed/runs/old/band.json`]: JSON.stringify(KEPT) },
+    { stage: 'recorded', stageLast: { run: 'old', labels: KEPT.labels, why: KEPT.why } })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: 'last run: Kept as agreed 2 of 2' }))?.text)
+    .toBe('last run: Kept as agreed 2 of 2')
+  expect((await ui.find({ type: 'Text', text: KEPT.why }))?.text).toBe(KEPT.why)
+  await ui.press({ key: 'board' })
+  await ui.unmount()
+  expect(staged[0]?.argv.includes('--json')).toBe(true)
+  expect(ran.some(r => r.argv.includes(`${ROOT}/.as-agreed/runs/old/ledger.jsonl`))).toBe(true)
 })
 
 // ASAG-423 fix run 3 (walk moment 1): the line wraps at the column count instead of being cut, so the update

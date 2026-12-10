@@ -217,7 +217,15 @@ def _state_by_record(rows: List[Dict[str, Any]], mode: Optional[str], record: Ma
         d = count[NOT_DUE]
         why = f"{d} term{'s' if d != 1 else ''} not due yet: each is checked at the step that owes it · Board shows which"
     elif end is not None and count["unchecked"] and not (count["held"] or through):
-        why = next(x["text"] for x in terms if x["status"] == "unchecked")
+        # ASAG-423 fix run 2, item 2 (walk-2 finding 4, moment 8): the close names the term and says it waits,
+        # in the mid-run line's own words — never the raw reason alone ("unchecked: never checked")
+        said = {str(c.get("commitment_id")): act_words(c.get("act"), c.get("modality"))
+                for c in record.get("commitments") or [] if isinstance(c, Mapping)}
+        waiting = [said.get(str(x["commitment_id"]), x["commitment_id"])
+                   for x in terms if x["status"] == "unchecked"]
+        first = str(waiting[0])
+        why = (f"1 term waits for your read: {first}" if len(waiting) == 1
+               else f"{len(waiting)} terms wait for your read; the first: {first}")
     elif end is not None and count["kept"] and not (count["held"] or through or count["unchecked"] or count[NOT_DUE]) \
             and not base["no_result"]:
         why = NOTHING_WAITS_LINE  # ASAG-423 item 7 (N7): a quiet close says so, never a blank line
@@ -384,10 +392,16 @@ def _field_words(field: Any) -> str:
 def act_words(act: Any, modality: Any = None) -> str:
     """One act in the person's words, with a prohibition named as one (ASAG-423 walk fix 1: a must-not shown as
     its opposite told the person to type the opposite). Every surface that names a term takes the modality from
-    here — the band's lines, the Board's head sentence, drawing, table and offered line — so the wording is the
-    Statement's own: `pay the refund (must not)`. A MUST, and an unknown modality, read clean."""
+    here — the band's lines, the Board's head sentence, drawing, table and offered line, the Statement, the run
+    report — so the wording is the Statement's own: `pay the refund (must not)`. A MUST, and an unknown modality,
+    read clean; an act whose own words already forbid ("do not …", "never …") is not tagged twice (fix run 2,
+    walk-2 finding 5)."""
     act = str(act or "").strip()
-    return f"{act} (must not)" if str(modality or "").upper() == "MUST_NOT" else act
+    if str(modality or "").upper() != "MUST_NOT":
+        return act
+    if re.search(r"^(do not|don'?t|never|must not)\b", act, re.IGNORECASE):
+        return act
+    return f"{act} (must not)"
 
 
 def _agreement(c: Mapping[str, Any], unit: Any, most: int = 0) -> str:

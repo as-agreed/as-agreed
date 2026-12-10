@@ -38,6 +38,14 @@ class Detection(unittest.TestCase):
             self.assertFalse(hl.is_headless({}, {"AS_AGREED_HEADLESS": v}), v)
         self.assertFalse(hl.is_headless({}, {}))
 
+    def test_claude_print_mode_is_a_session_that_cannot_ask(self):
+        """ASAG-423 fix run 2, item 3 (walk-2 finding 6): `claude -p` marks its session unattended in the
+        environment; the hook reads that, so the confirm offer never reaches a session that cannot run it."""
+        self.assertTrue(hl.is_headless({}, {"CLAUDE_CODE_SESSION_ATTENDED": "0"}))
+        self.assertFalse(hl.is_headless({}, {"CLAUDE_CODE_SESSION_ATTENDED": "1"}))
+        self.assertFalse(hl.is_headless({}, {"CLAUDE_CODE_SESSION_ATTENDED": ""}))
+        self.assertFalse(hl.is_headless({}, {}))
+
     def test_dont_ask_is_a_session_that_cannot_ask(self):
         self.assertTrue(hl.is_headless({"permission_mode": "dontAsk"}, {}))
         for m in ("default", "acceptEdits", "bypassPermissions", "plan", ""):

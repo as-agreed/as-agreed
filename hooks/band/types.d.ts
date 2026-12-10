@@ -20,6 +20,8 @@ export type Band = {
   update?: string
   // ASAG-423 item 1 (V3): the align line — a second copy at another version is named, never silent
   align?: string
+  // ASAG-423 fix run 2, item 5 (slice item 8): the newest closed run, when this session has no band file yet
+  last_run?: { run: string; labels: string[]; why: string }
   // ASAG-326: none, received, drafted or recorded (`as-agreed mode --stage`), for the idle line's words
   stage?: string
   // ASAG-310: terms a brief passed on as agreed, apart from kept; `no result yet N` while their results have not arrived

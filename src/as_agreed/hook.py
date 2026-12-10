@@ -641,7 +641,7 @@ def _checked(event: Dict[str, Any], root: str, call: int, rows_out: Optional[Lis
     step_name = secure.step_name(step, index)
     current = "watch" if headless_ else mode.read(folder)  # ASAG-397: a headless order runs as Watch
     if h.passed:
-        lines = flag(rows, conf.get("baseline_minutes"))
+        lines = flag(rows, conf.get("baseline_minutes"), record=rec, binding=conf)
         if short is not None and short[0] in ("hold", "ask"):  # no break, but the proof falls short where it matters
             if rows_out is not None:
                 rows_out.extend(_with_arrived(rows, outputs))
@@ -665,7 +665,7 @@ def _checked(event: Dict[str, Any], root: str, call: int, rows_out: Optional[Lis
     by_short = short is not None and RANK[short[0]] > RANK[action]  # the strongest wins
     if (short[0] if by_short else action) not in ("hold", "redo"):  # asked or watched: the call was not stopped
         rows[-1] = dict(rows[-1], passed=True, mode=current, would_hold=True)
-    lines = flag(rows, conf.get("baseline_minutes"))
+    lines = flag(rows, conf.get("baseline_minutes"), record=rec, binding=conf)
     shown = _with_arrived(rows, outputs)
     if rows_out is not None:
         rows_out.extend(shown)

@@ -34,8 +34,12 @@ SHOW_LINE = ("Not confirmed. This session cannot ask a person, so no record can 
 
 
 def is_headless(event: Optional[Mapping[str, Any]], env: Optional[Mapping[str, str]] = None) -> bool:
-    """True when this session cannot ask a person: the explicit signal, or a mode that never asks."""
+    """True when this session cannot ask a person: the explicit signal, the host's own unattended mark
+    (`CLAUDE_CODE_SESSION_ATTENDED=0`, how `claude -p` runs — ASAG-423 fix run 2, item 3), or a mode that never
+    asks."""
     env = os.environ if env is None else env
     if str(env.get("AS_AGREED_HEADLESS") or "").strip().lower() in TRUTHY:
+        return True
+    if str(env.get("CLAUDE_CODE_SESSION_ATTENDED") or "").strip() == "0":
         return True
     return str((event or {}).get("permission_mode") or "") == "dontAsk"

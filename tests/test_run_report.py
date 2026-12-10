@@ -353,3 +353,34 @@ class GeneratorReadsProofOnly(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TheMustNotReadsAsOne(unittest.TestCase):
+    """ASAG-423 fix run 2, walk-2 finding 1 (blocks the release): the run report — the page the close line points
+    to — read "pay the refund … It is a must of your order" for a term that forbids paying. Every mention of the
+    act names the prohibition, and a prohibition is never named twice."""
+
+    TERM = {"commitment_id": "do-not-pay", "act": "pay the refund", "modality": "MUST_NOT",
+            "status": outcome.NOT_PROVEN, "agreed": "at most 60 USD", "arrived": "nothing",
+            "reason": "waiting for your answer", "where": "step 1", "k": 1, "measured": False,
+            "after_hold": False, "held": False, "proven_by": "a person's read", "unit": "do-not-pay",
+            "field": "act", "then": "", "not_reached": None}
+    RECORD = {"order": "Refund the damaged order; do not pay it. (invented example)",
+              "confirmed_at": "2026-12-10T11:00:00+00:00", "commitments": []}
+
+    def test_every_mention_names_the_prohibition(self):
+        page = runreport.report_html(self.RECORD, [dict(self.TERM)], as_of=AS_OF_1)
+        self.assertGreater(page.count("pay the refund"), 0)  # the walk's case renders at all
+        self.assertEqual(page.count("pay the refund"), page.count("pay the refund (must not)"), page)
+
+    def test_an_act_that_already_says_do_not_is_never_tagged_twice(self):
+        term = dict(self.TERM, act="Do not pay the refund")
+        page = runreport.report_html(self.RECORD, [term], as_of=AS_OF_1)
+        self.assertGreaterEqual(page.count("Do not pay the refund"), 1)
+        self.assertNotIn("(must not)", page)  # the act's own words already forbid: no second tag
+
+    def test_a_must_still_reads_as_a_must(self):
+        term = dict(self.TERM, act="write the refund", modality="MUST")
+        page = runreport.report_html(self.RECORD, [term], as_of=AS_OF_1)
+        self.assertIn("write the refund", page)
+        self.assertNotIn("write the refund (must not)", page)

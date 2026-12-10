@@ -24,6 +24,7 @@ from typing import Any, List, Mapping, Optional, Sequence
 
 from . import outcome
 from .outcome import CHANGED, HELD, KEPT, LOST, NOT_PROVEN, _plural, _title
+from .band import act_words  # noqa: PLC0415 (ASAG-423 fix run 2: one wording for an act)
 
 __all__ = ["REPORT", "report_html"]
 
@@ -122,7 +123,7 @@ def _arrived_line(t: Mapping[str, Any], record: Mapping[str, Any]) -> str:
     tail = f" · {where}" if where else ""
     asked = _asked(record, t)
     agreed = f" (you asked: {_e(asked)})" if asked else ""
-    return f"<li>{count}{_e(_short(t['act']))}{agreed}{tail}</li>"
+    return f"<li>{count}{_e(_short(act_words(t['act'], t.get('modality'))))}{agreed}{tail}</li>"
 
 
 def _miss_line(t: Mapping[str, Any]) -> str:
@@ -134,7 +135,7 @@ def _miss_line(t: Mapping[str, Any]) -> str:
     matters = ("It is a must of your order, so it matters."
                if t.get("modality") in outcome.MUSTS else
                "It is a should — your order stands without it; read it when you have a minute.")
-    return f'<li class="{css}"><b>{_e(_short(t["act"]))}</b>: {_e(_short(why))}. {matters}</li>'
+    return f'<li class="{css}"><b>{_e(_short(act_words(t["act"], t.get("modality"))))}</b>: {_e(_short(why))}. {matters}</li>'
 
 
 def _held_line(terms: Sequence[Mapping[str, Any]]) -> str:
@@ -180,11 +181,11 @@ def _move(record: Mapping[str, Any], terms: Sequence[Mapping[str, Any]],
     waits: List[str] = []
     for t in terms:
         if t["status"] == NOT_PROVEN and str(t.get("reason") or "").startswith("waiting for your answer"):
-            waits.append(f"<li>Read and answer: <b>{_e(_short(t['act']))}</b> — say whether it is as it should "
+            waits.append(f"<li>Read and answer: <b>{_e(_short(act_words(t['act'], t.get('modality'))))}</b> — say whether it is as it should "
                          "be.</li>")
     for t in terms:
         if t["status"] in (LOST, CHANGED):
-            waits.append(f"<li>Decide: <b>{_e(_short(t['act']))}</b> — run the step again with the agreed value, "
+            waits.append(f"<li>Decide: <b>{_e(_short(act_words(t['act'], t.get('modality'))))}</b> — run the step again with the agreed value, "
                          f"or agree what arrived ({_e(_short(str(t.get('arrived') or 'the new value'), 60))}) and "
                          "update the record.</li>")
     shown, more = waits[:7], len(waits) - 7

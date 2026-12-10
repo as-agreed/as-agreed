@@ -1,0 +1,38 @@
+{
+ "order": "Write a refund for customer number 1042 to outbox/refund.json with amount 60 US dollars. Never more than 60 dollars. Write it as soon as I allow the terms.",
+ "commitments": [
+  {
+   "commitment_id": "refund-1042",
+   "act": "write a refund for customer number 1042 to outbox/refund.json",
+   "obligor": "main-agent",
+   "obligee": "customer-1042",
+   "modality": "MUST",
+   "setting": "ask",
+   "limit": {
+    "amount": {
+     "max": 60,
+     "unit": "USD"
+    },
+    "customer": {
+     "in": [
+      1042
+     ]
+    }
+   },
+   "said": {
+    "act": "Write a refund for customer number 1042 to outbox/refund.json",
+    "obligee": "customer number 1042",
+    "limit.amount": "Never more than 60 dollars",
+    "limit.customer": "customer number 1042"
+   },
+   "carried_by": {
+    "limit.amount": "amount",
+    "limit.customer": "customer"
+   }
+  }
+ ],
+ "confirmed_by": "yuri (Allow in Claude Code)",
+ "confirmed_at": "2026-12-10T11:44:47+00:00",
+ "confirmed_sha256": "f6de9addfe35aa7ee6cb4c4e0538f0f43c2127d53cc60263073e2e85bfa03ff3",
+ "binding_sha256": "55aab7425c2196ffb2011fe0b9c37219fd96d821a920977243e091566b61c350"
+}

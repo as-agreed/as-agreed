@@ -361,14 +361,32 @@ def _untyped_lines(t: Tally) -> List[str]:
     return lines
 
 
-def flag(rows: Iterable[Mapping[str, Any]], baseline_minutes: Optional[float] = None) -> List[str]:
+def flag(rows: Iterable[Mapping[str, Any]], baseline_minutes: Optional[float] = None,
+         record: Optional[Mapping[str, Any]] = None, binding: Any = None) -> List[str]:
     """The run's flag (D-181, D-191), the verdict first and the value second, from the run's records, counted by
     `tally()`. Review time appears only against a baseline the user sets, in minutes of manual check per run. The
-    lines on untyped terms come last, so the first three keep their places."""
+    lines on untyped terms come last, so the first three keep their places.
+
+    With the confirmed `record` (ASAG-423 fix run 2, slice item 6), the first line counts the record's entries —
+    the same shape the band's chip and the close line read (`band.by_record`), so the hook line, the band and the
+    close tell one count; the rest of the lines keep the field-level tallies they had."""
     t = tally(rows)
     last, kept, held, through, open_, saved, stake = t.last, t.kept, t.held, t.through, t.open_, t.saved, t.stake
     if not last and not t.untyped and not t.unrestated:
         return ["Kept as agreed: no binding term was checked in this run"]
+    override: Optional[str] = None
+    if record is not None:
+        from .band import NOT_DUE, confirmed as record_confirmed, by_record
+        if record_confirmed(record):
+            terms = by_record(rows, record, binding)
+            count = {k: sum(1 for x in terms if x["status"] == k)
+                     for k in ("kept", "held", "changed and not held", "unchecked", NOT_DUE)}
+            override = (f"Kept as agreed: {count['kept']} of {len(terms)} binding terms, checked at {t.where}; "
+                        f"{count['held']} held"
+                        + (f"; {count['changed and not held']} changed and not held"
+                           if count["changed and not held"] else "")
+                        + f"; {count['unchecked']} unchecked"
+                        + (f"; {count[NOT_DUE]} not due yet" if count[NOT_DUE] else ""))
 
     def named(rs: List[Mapping[str, Any]]) -> str:
         return " (" + "; ".join(term_name(r) for r in rs) + ")"
@@ -386,6 +404,8 @@ def flag(rows: Iterable[Mapping[str, Any]], baseline_minutes: Optional[float] = 
                  + (f"; {len(t.waiting)} passed on in a brief, no result yet" if t.waiting else "")]
     else:
         lines = ["Kept as agreed: no binding term was checked in this run" + (f"; {hold_note}" if hold_note else "")]
+    if override is not None and lines:
+        lines[0] = override  # one count: the record's entries, as the band and the close read them
     lines.append(f"{len(saved)} of {len(last)} terms kept that would have been lost"
                  + ("".join(f", {v:,.0f} {c}" for c, v in sorted(stake.items())) + " at stake" if stake else ""))
     if baseline_minutes is not None:
