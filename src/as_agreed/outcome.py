@@ -241,7 +241,7 @@ def classify(record: Dict[str, Any], receipts: Sequence[Dict[str, Any]], *, root
             row.update(status=HELD if stop else x["status"], where=bad, held=stop,
                        reason="did not match what was agreed" if stop else x.get("reason", ""),
                        agreed=_value(x.get("field", ""), x.get("owed")), arrived=_value(x.get("field", ""),
-                                                                                         x.get("value")))
+                                                                                        x.get("value")))
         elif steps and all(s in briefs for s in steps) and all(finals[s][0].get("status") not in (CHANGED, LOST)
                                                                for s in steps):
             x = finals[steps[-1]][0]

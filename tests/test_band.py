@@ -205,6 +205,18 @@ class TheMustNotReadsAsOne(unittest.TestCase):
         s = band.state(self.ROWS)
         self.assertNotIn("(must)", s["why"].replace("(must not)", ""))
 
+    def test_at_turn_end_the_unproven_term_is_named_for_your_read(self):
+        """ASAG-423 fix run 2, item 2 (walk-2 finding 4, moment 8): the close's band.json used to carry the raw
+        reason ("unchecked: never checked"); the line under the band now names the term and says it waits."""
+        end = [{"commitment_id": "refund-1042", "status": "kept", "reason": "kept at step 1",
+                "arrived": "write the refund", "where": "step 1"},
+               {"commitment_id": "do-not-pay", "status": "unchecked", "reason": "never checked",
+                "arrived": "not run", "where": "step 1"}]
+        s = band.state(self.ROWS, record=self.RECORD, binding=self.BINDING, end=end)
+        self.assertIn("waits for your read", s["why"])
+        self.assertIn("pay the refund (must not)", s["why"])  # the term, named, with its prohibition
+        self.assertNotIn("never checked", s["why"])  # the raw reason no longer stands alone
+
     def test_the_close_names_it_on_the_statement_too(self):
         """Reviewer finding 2 on `3a7900c`: at the close the Statement still read the bare act in the drawing's
         names, the held/lost/changed/not-proven lists and the pointing text. Every mention names the prohibition."""

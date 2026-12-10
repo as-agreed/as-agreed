@@ -17,7 +17,7 @@ SH = shutil.which("sh")
 
 
 def run(project, stdin=b"{}", extra=None):
-    env = {k: v for k, v in os.environ.items() if k not in ("AS_AGREED_RECORD",)}
+    env = {k: v for k, v in os.environ.items() if k not in ("AS_AGREED_RECORD", "CLAUDE_CODE_SESSION_ATTENDED", "AS_AGREED_HEADLESS")}
     env.update(CLAUDE_PLUGIN_ROOT=str(ROOT), CLAUDE_PROJECT_DIR=str(project),
                HOME=str(Path(project) / "home"))  # since ASAG-316 the hook keeps the prompt under HOME
     env.update(extra or {})

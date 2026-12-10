@@ -32,7 +32,7 @@ const BAND = {
 type Ran = { argv: string[]; cwd?: string }
 const CYCLE = ['proactive', 'ask', 'watch']
 const BINDING = { [`${ROOT}/.as-agreed/binding.json`]: '{"steps": []}' }
-type Setup = { root?: string; os?: string; page?: string; built?: number; stage?: string; stageJson?: string; env?: Record<string, string>; opened?: number; stageFail?: number; noRoot?: boolean }
+type Setup = { root?: string; os?: string; page?: string; built?: number; stage?: string; stageJson?: string; stageLast?: { run: string; labels: string[]; why: string }; env?: Record<string, string>; opened?: number; stageFail?: number; noRoot?: boolean }
 // ASAG-423 item 1 (V3): the align line the library returns with the stage, when a second copy sits at another version
 const ALIGN = "Two copies of As-Agreed disagree: this one is 0.3.9, the terminal's as-agreed is 0.3.7. Align both in a terminal: claude plugin marketplace update as-agreed, then claude plugin update as-agreed and python3 -m pip install -U as-agreed; then as-agreed --version and the band's version agree."
 
@@ -62,7 +62,8 @@ function engine(on: On, files: Record<string, string>, setup: Setup = {}) {
       // ASAG-435 item D5: a failed run stands for the library not answering (no python3, a crash, a timeout).
       const failed = setup.stageFail !== undefined
       const stdout = failed ? '' : e.argv.includes('--json')
-        ? `${JSON.stringify({ stage: setup.stage ?? 'none', update: setup.stageJson ?? '' })}\n`
+        ? `${JSON.stringify({ stage: setup.stage ?? 'none', update: setup.stageJson ?? '',
+                              ...(setup.stageLast ? { last: setup.stageLast } : {}) })}\n`
         : `${setup.stage ?? 'none'}\n`
       return { value: { exitCode: failed ? setup.stageFail : 0, stdout, stderr: failed ? 'boom\n' : '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
@@ -364,6 +365,36 @@ test('the idle band draws the align line the library returns', async ($, on) => 
   await ui.unmount()
 })
 
+// ASAG-423 fix run 2, item 5 (slice item 8, walk-2 moment 10): a new session in a folder whose order closed
+// draws the newest run's tally, marked "last run:", and Board opens that run's ledger.
+test('a new session after a close draws the last run tally, and Board opens that run', async ($, on) => {
+  const { ran, staged } = engine(on, { ...BINDING, [`${ROOT}/.as-agreed/runs/old/band.json`]: JSON.stringify(KEPT) },
+    { stage: 'recorded', stageLast: { run: 'old', labels: KEPT.labels, why: KEPT.why, folder: `${ROOT}/.as-agreed` } })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: `last run: ${KEPT.labels[0]}` }))?.text)
+    .toBe(`last run: ${KEPT.labels[0]}`)
+  expect((await ui.find({ type: 'Text', text: KEPT.why }))?.text).toBe(KEPT.why)
+  await ui.press({ key: 'board' })
+  await ui.unmount()
+  expect(staged[0]?.argv.includes('--json')).toBe(true)
+  expect(ran.some(r => r.argv.includes(`${ROOT}/.as-agreed/runs/old/ledger.jsonl`))).toBe(true)
+})
+
+// ASAG-423 review round 4, finding 1: the record folder travels as it is - a space or a non-Latin letter
+// in it is not damage, because the ledger path travels as a separate argv and no shell reads it.
+test("the last run's Board opens its ledger in a folder with a space in its name", async ($, on) => {
+  const root = '/Users/мой/My Project'
+  const { ran } = engine(on,
+    { ...BINDING, [`${root}/.as-agreed/runs/old/band.json`]: JSON.stringify(KEPT) },
+    { root, stage: 'recorded', stageLast: { run: 'old', labels: KEPT.labels, why: KEPT.why, folder: `${root}/.as-agreed` } })
+  await $.session.start({ cwd: root, surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await ui.press({ key: 'board' })
+  await ui.unmount()
+  expect(ran.some(r => r.argv.includes(`${root}/.as-agreed/runs/old/ledger.jsonl`))).toBe(true)
+})
+
 // ASAG-423 fix run 3 (walk moment 1): the line wraps at the column count instead of being cut, so the update
 // commands can be read and acted on — at 130 columns it ended at "claude plu…".
 test('the align line wraps, it is not cut at the column count', async ($, on) => {
@@ -406,8 +437,7 @@ test('the band redraws when the turn ends', async ($, on) => {
   const ended = await ($.turn as unknown as { complete: (a: unknown) => Promise<unknown> }).complete({ answer: {} })
   await ended
   const after = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect((await after.find({ type: 'Text', text: 'Nothing waits on you · Board shows the proof' }))?.text)
-    .toBe('Nothing waits on you · Board shows the proof')
+  expect((await after.find({ type: 'Text', text: KEPT.why }))?.text).toBe(KEPT.why) // the close's own line
   expect(await after.find({ type: 'Text', text: HELD.why })).toBeUndefined()
   await after.unmount()
 })
