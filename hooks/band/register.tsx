@@ -287,7 +287,12 @@ export const register: Register = on => {
 
     const { Box, Text, Button } = $.ui.resolve(e)
     const width = e.surface === 'terminal' ? e.props.bodyColumns : undefined
-    const [kept, held, unchecked, through] = b.labels
+    // ASAG-446 (walk-443): the labels are named, not numbered — "not due yet N" is not the through label,
+    // and "kept after a hold N" drew never. band.py (src/as_agreed/band.py, _state_by_record) appends its
+    // extras in its own order: "changed and not held N" first, "kept after a hold N" after it.
+    const [kept, held, unchecked, notDue, ...extras] = b.labels
+    const through = extras.find(l => l.startsWith('changed and not held'))
+    const afterHold = extras.find(l => l.startsWith('kept after a hold'))
     const [modeLabel, redone] = b.labels_mode ?? [MODES.watch]
     const [passedOn, noResult] = b.labels_passed ?? []
     const board = () => openBoard($, b.last_run?.run, b.last_run?.folder).catch(() => $.ui.toast('could not open the Board page'))
@@ -342,10 +347,24 @@ export const register: Register = on => {
               {unchecked}
             </Text>
           )}
+          {/* ASAG-446: "not due yet N" waits for its owing step — dim at zero like the other waiting counts,
+              never the through slot's error color */}
+          {notDue !== undefined && (
+            <Text bold={(b.not_due ?? 0) > 0} dimColor={(b.not_due ?? 0) === 0}>
+              {notDue}
+            </Text>
+          )}
           {noResult !== undefined && <Text bold>{noResult}</Text>}
           {through !== undefined && (
             <Text bold color="error">
               {through}
+            </Text>
+          )}
+          {/* ASAG-446 (walk-443): the hold the person's No left behind, kept — the Board names it, the
+              band names it too, as the CHANGELOG's 0.4.1 line already said */}
+          {afterHold !== undefined && (
+            <Text bold color="success">
+              {afterHold}
             </Text>
           )}
           <Box flexGrow={1} />

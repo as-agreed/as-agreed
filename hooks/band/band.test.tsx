@@ -457,6 +457,42 @@ for (const [mode, state] of [['Proactive', HELD_PROACTIVE], ['Ask me', HELD_ASK]
   })
 }
 
+// ASAG-446 (walk-443): band.json's fifth label — "kept after a hold N", the count a hold the person's No
+// left behind — never drew: the drawer took only four labels. The drawn band must show every label
+// band.json holds, at any width. State: the live refusal run's own band.json (walk-443, run 2b58dda9).
+const AFTER_HOLD = {"labels": ["Kept as agreed 3 of 5", "held 0", "unchecked 2", "not due yet 0", "kept after a hold 1"], "terms": 5, "kept": 3, "held": 0, "changed_not_held": 0, "unchecked": 2, "not_due": 0, "why": "2 terms wait for your read; the first: give no order ID in the refund (must not)", "passed_on": 0, "no_result": 0, "labels_passed": [], "mode": "proactive", "labels_mode": ["Proactive · fixes breaks"], "redone": 0} as const
+
+const BAND_80 = { ...BAND, props: { ...BAND.props, bodyColumns: 80 } } as const
+
+for (const [name, columns] of [['80', BAND_80], ['130', BAND_130]] as const) {
+  test(`the drawn band names the hold: all five labels draw at ${name} columns`, async ($, on) => {
+    engine(on, { [`${FOLDER}/band.json`]: JSON.stringify(AFTER_HOLD) })
+    await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+    const ui = await $.ui.mount({ ...columns, surface: 'terminal' })
+    for (const label of AFTER_HOLD.labels)
+      expect((await ui.find({ type: 'Text', text: label }))?.text).toBe(label)
+    // "not due yet" waits, it is not a loss: drawn dim at zero, never the error color the old four-label
+    // slot gave it (the drawer read "not due yet N" as the through label)
+    const notDue = await ui.find({ type: 'Text', text: 'not due yet 0' })
+    expect(notDue?.props?.dimColor).toBe(true)
+    await ui.unmount()
+  })
+}
+
+// band.py appends its extra labels in its own order: "changed and not held" first, then "kept after a
+// hold" — both must draw, wherever band.py puts them (state built to _state_by_record's order).
+const THROUGH_AND_HOLD = { ...AFTER_HOLD, changed_not_held: 1, labels:
+  ['Kept as agreed 2 of 5', 'held 0', 'unchecked 1', 'not due yet 0', 'changed and not held 1', 'kept after a hold 1'] }
+
+test('a band with both extra labels draws each once, in band.py’s order', async ($, on) => {
+  engine(on, { [`${FOLDER}/band.json`]: JSON.stringify(THROUGH_AND_HOLD) })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  for (const label of THROUGH_AND_HOLD.labels)
+    expect((await ui.find({ type: 'Text', text: label }))?.text).toBe(label)
+  await ui.unmount()
+})
+
 test('the active band draws the align line band.json carries', async ($, on) => {
   engine(on, { [`${FOLDER}/band.json`]: JSON.stringify({ ...HELD, align: ALIGN }) })
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
