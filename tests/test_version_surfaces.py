@@ -226,7 +226,7 @@ class Confirm(Temp):
         self.cache(**{"latest": "9.9.9", "fixes": "a glued unit is read"})
         code, shown = capture.confirm_text(str(self.folder))
         lines = shown.splitlines()
-        self.assertEqual(lines[1], "You have 0.3.9. 9.9.9 is out; it fixes a glued unit is read. To update: "
+        self.assertEqual(lines[1], f"You have {version.installed()}. 9.9.9 is out; it fixes a glued unit is read. To update: "
                                    "python3 -m pip install -U as-agreed, then claude plugin update as-agreed, "
                                    "both in a terminal.")
         # ASAG-367: the hint sits first in the question's block, so the question follows it directly

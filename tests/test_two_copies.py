@@ -99,15 +99,15 @@ class TwoCopies(unittest.TestCase):
     # confirm in every folder used before an update, on a false line.)
 
     def test_show_refuses_with_the_align_line_while_versions_disagree(self):
-        self.band_version("0.4.0")  # the plugin ran a copy newer than this running one
+        self.band_version("9.9.9")  # the plugin ran a copy newer than this running one (any release's own version)
         code, shown = capture.show(str(self.folder.parent))
         self.assertEqual(code, 2)
         self.assertIn("Two copies", shown)
-        self.assertIn("0.4.0", shown)
+        self.assertIn("9.9.9", shown)
         self.assertIn("the plugin's copy", shown)
 
     def test_confirm_refuses_with_the_align_line_while_versions_disagree(self):
-        self.band_version("0.4.0")
+        self.band_version("9.9.9")
         code, shown = capture.confirm(str(self.folder.parent), tty=os.path.join(self.dir.name, "no-tty"))
         self.assertEqual(code, 2)
         self.assertIn("Two copies", shown)
