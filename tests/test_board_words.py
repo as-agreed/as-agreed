@@ -11,7 +11,8 @@ d. names the term that waits for the person's read in its lead, never "Board sho
 e. labels nodes in words: no record id, no "Hand-off 1" for a task of one step;
 f. opens with one sentence that says what the page is for;
 h. on a held task, no band reads "changed or lost".
-Words and labels only: the counts on the band are the same as before.
+Words and labels only: since 0.4.0 (ASAG-427) the counts themselves moved — a value only the agent's own delivery
+states no longer keeps, so a self-reported invoice reads unchecked, and the band and lead say what waits.
 """
 import contextlib
 import datetime
@@ -106,10 +107,11 @@ class _Invoice(unittest.TestCase):
 
 class KeptButOneWaits(_Invoice):
     def test_the_counts_are_unchanged(self):
-        self.assertEqual(self.state["labels"], ["Kept as agreed 3 of 4", "held 0", "unchecked 1"])
+        # 0.4.0 ASAG-427: every value here is the agent's own words, so nothing keeps; all four read unchecked
+        self.assertEqual(self.state["labels"], ["4 checks are waiting", "held 0", "unchecked 4"])
 
     def test_d_the_band_names_the_term_that_waits(self):
-        self.assertEqual(self.state["why"], f"1 term waits for your read: {CRITERION}")
+        self.assertEqual(self.state["why"], "4 terms wait for your read; the first: amount")
 
     def test_a_no_term_is_labelled_by_a_hash(self):
         self.assertIsNone(re.search(r"\b[0-9a-f]{12}\b", self.joined), self.joined)
@@ -129,7 +131,7 @@ class KeptButOneWaits(_Invoice):
         self.assertNotIn("Board shows which", self.joined)
         lead = re.search(r'<p class="lead">(.*?)</p>', self.page, re.S).group(1)
         self.assertIn(CRITERION, lead)
-        self.assertIn("read it yourself", lead.lower())
+        self.assertIn("read them yourself", lead.lower())
 
     def test_e_no_record_id_and_no_hand_off_for_one_step(self):
         self.assertNotIn("november-invoice", self.joined)
@@ -148,7 +150,10 @@ class Held(_Invoice):
     AMOUNT, MODE = 5000, "proactive"
 
     def test_the_counts_are_unchanged(self):
-        self.assertEqual(self.state["labels"], ["Kept as agreed 2 of 4", "held 1", "unchecked 1"])
+        # 0.4.0 ASAG-427: the held amount is a real loss; the other three values are self-reported, so unchecked 3
+        self.assertEqual(self.state["labels"],
+                         ["Held 1 of 4 — the steps stopped before they took effect; nothing needed from you",
+                          "unchecked 3"])
 
     def test_h_no_band_reads_changed_or_lost(self):
         self.assertNotIn("changed or lost", self.joined)

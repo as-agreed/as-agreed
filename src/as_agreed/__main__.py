@@ -101,6 +101,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     bd.add_argument("--board-temp", action="store_true",
                     help="the Board button's call: read the ledger only as a regular file, never through a link, write "
                          "the page to a new private temporary file and give its path in the JSON as `board`")
+    bd.add_argument("--check-root", default=None,
+                    help="replay the ledger first (band.replay): each criterion with a record check is re-measured "
+                         "on the disk under this folder, exact letter case (ASAG-427)")
+    bd.add_argument("--disk-facts", default=None,
+                    help="with the replay: a JSON file of {source, paths: {path: bool}} — what the disk held when "
+                         "the obligee verified it, for a ledger whose disk is gone (ASAG-427)")
     sh = sub.add_parser("show", help="each term of the record with its value, the person's words (`said`) and its "
                                      "marks, before the person confirms (see as_agreed/capture.py)")
     sh.add_argument("folder", nargs="?", default=None, help="the folder that holds record.json, or its parent; "
@@ -198,7 +204,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return hook(sys.stdin.read())
     if a.cmd == "band":
         from .band import main as band
-        return band(a.ledger, a.board, a.board_temp)
+        return band(a.ledger, a.board, a.board_temp, check_root=a.check_root, disk_facts=a.disk_facts)
     if a.cmd in ("show", "confirm"):
         from . import capture
         code, text = (capture.show if a.cmd == "show" else capture.confirm)(a.folder)

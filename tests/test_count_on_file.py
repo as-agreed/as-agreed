@@ -438,8 +438,10 @@ class _Band(_Hooked):
 
 class T9Denominator(_Band):
     def test_one_kept_term_reads_1_of_13_never_1_of_1(self):
+        # ASAG-427: t01's value is only what the agent's own Write states and nothing measured it, so it is
+        # unchecked, never kept; the denominator stays the record's 13, never 1
         b = self.draft({"n": 5})
-        self.assertEqual(b["labels"][:4], ["Kept as agreed 1 of 13", "held 0", "unchecked 0", "not due yet 12"])
+        self.assertEqual(b["labels"][:4], ["13 checks are waiting", "held 0", "unchecked 1", "not due yet 12"])
 
     def test_without_a_record_the_band_keeps_its_labels_and_says_so(self):
         from as_agreed import band
@@ -449,7 +451,8 @@ class T9Denominator(_Band):
         band.write_run(self.dir, "s", rows)
         with open(os.path.join(self.dir, ".as-agreed", "runs", "s", "band.json"), encoding="utf-8") as f:
             b = json.load(f)
-        self.assertEqual(b["labels"][0], "Kept as agreed 1 of 1")
+        # ASAG-427: the row's value is only the agent's own words, so it reads unchecked, never kept
+        self.assertEqual(b["labels"][0], "1 check is waiting")
         self.assertIn("record not found", b["labels"])
 
 
@@ -463,21 +466,23 @@ class T9Denominator(_Band):
         band.write_run(self.dir, "s", rows)
         with open(os.path.join(self.dir, ".as-agreed", "runs", "s", "band.json"), encoding="utf-8") as f:
             b = json.load(f)
-        self.assertEqual(b["labels"][0], "Kept as agreed 1 of 1")
+        # ASAG-427: the row's value is only the agent's own words, so it reads unchecked, never kept
+        self.assertEqual(b["labels"][0], "1 check is waiting")
         self.assertIn("record not confirmed", b["labels"])
 
 
 class T10NotDueYet(_Band):
     def test_a_term_due_at_the_end_that_passes_at_a_stage_step_waits_for_the_end(self):
         b = self.draft({"n": 5, "m": 3})
-        self.assertEqual((b["kept"], b["not_due"]), (1, 12))
+        # ASAG-427: the draft's own write of m=3 is not a measurement, so nothing is kept at the stage step
+        self.assertEqual((b["kept"], b["not_due"]), (0, 12))
         row = next(x for x in b["rows"] if x["commitment_id"] == "t02")
         self.assertEqual(row["status"], "not due yet")
-        self.assertEqual(row["text"], "passed at draft; owed at the end")
+        self.assertEqual(row["text"], "owed at the end")
         from as_agreed import band
         page = band.board_html(band.run_rows(self.dir, "s"), now="t",
                                record=self.RECORD, binding=self.BINDING)
-        self.assertIn("passed at draft; owed at the end", page)
+        self.assertIn("owed at the end", page)
         b = self.end()
         row = next(x for x in b["rows"] if x["commitment_id"] == "t02")
         self.assertEqual(row["status"], "kept")

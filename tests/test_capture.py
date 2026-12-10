@@ -318,7 +318,7 @@ class TheHookAfterCapture(Project):
         self.confirmed()
         decision, lines, _ = self.call(booking())
         self.assertEqual(decision, "pass", lines)
-        self.assertTrue(lines[0].startswith("Kept as agreed: 5 of 5 binding terms"), lines[0])
+        self.assertTrue(lines[0].startswith("Kept as agreed: 0 of 5 binding terms"), lines[0])
         decision, lines, held = self.call(booking(total=9800))
         self.assertEqual(decision, "hold", lines)
         self.assertEqual(held, ["spend limit.spend WIDENED"])

@@ -406,7 +406,19 @@ def run_check(check: Any, *, root: Optional[str], run_command: Optional[Runner] 
     if real is None:
         return Measure(kind, False, None, why)
     if kind == "path_exists":
-        return Measure(kind, True, os.path.exists(real), f"{c['path']} {'exists' if os.path.exists(real) else 'is not there'}")
+        there = os.path.exists(real)
+        if there and os.path.basename(real):  # a name on a case-insensitive disk must match its exact letter case
+            entries = None
+            try:
+                entries = os.listdir(os.path.dirname(real) or ".")
+            except OSError:
+                pass
+            if entries is not None and os.path.basename(real) not in entries:
+                other = next((x for x in entries if x.lower() == os.path.basename(real).lower()), None)
+                why = (f"{c['path']} is on the disk only as {other}, letter case differs, so the exact name is "
+                       f"not there" if other else f"{c['path']} is not there under its exact name")
+                return Measure(kind, True, False, why)
+        return Measure(kind, True, there, f"{c['path']} {'exists' if there else 'is not there'}")
     if kind == "no_call_on_path":
         return _no_call(real, c["path"], c.get("modules"), os.path.realpath(root or ""))
     data = _read(real)

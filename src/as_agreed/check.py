@@ -51,6 +51,9 @@ class Verdict:
     unit_agreed: Optional[str] = None      # the agreed unit, where the link names another (draft 9)
     unit_read: Optional[str] = None        # the unit the link gave, declared or read (draft 9)
     unit_converted: bool = False           # the value was converted to the agreed unit, then classed (draft 9)
+    evidence_grade: Optional[str] = "the agent's own words"  # 0.4.0 (ASAG-427): the grade code can stand behind for
+    #   this value; a measurement or a meter raises it to a tool result; None: nothing was proven
+    agreed_grade: Optional[str] = None     # 0.4.0 (ASAG-427): the grade the record agrees for the criterion, if any
 
     @property
     def label(self) -> str:
@@ -66,7 +69,7 @@ class Verdict:
         else:
             d["status"] = self.status
         for key in ("undecided", "trajectory", "marker_fates", "confidence", "site_undecided", "missing_key", "read",
-                    "proposed_class", "refusal", "unit_agreed", "unit_read"):
+                    "proposed_class", "refusal", "unit_agreed", "unit_read", "evidence_grade", "agreed_grade"):
             value = getattr(self, key)
             if value is not None:
                 d[key] = value

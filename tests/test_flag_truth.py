@@ -70,7 +70,8 @@ class MiddleHopLoss(unittest.TestCase):
         code, lines = reconcile("drop-middle")
         self.assertEqual(code, 1, "\n".join(lines))
         f = parsed(lines)
-        self.assertEqual((f["kept"], f["terms"], f["held"], f["unchecked"]), (2, 3, 1, 0), headline(lines))
+        # 0.4.0 (ASAG-427): the two surviving typed terms arrive as the agent's own words, so none keeps
+        self.assertEqual((f["kept"], f["terms"], f["held"], f["unchecked"]), (0, 3, 1, 2), headline(lines))
         self.assertEqual(f["held_fields"], [("guests", "limit.guests", "DROPPED")])
         self.assertEqual(len(danger(lines)), 1, danger(lines))
         self.assertTrue(danger(lines)[0].startswith("DANGER commitment guests limit.guests DROPPED (tier 1) at "
@@ -125,9 +126,10 @@ class MiddleHopLoss(unittest.TestCase):
         with tempfile.TemporaryDirectory() as out:
             rep = ab.report(agreed, out, quiet=True)
         self.assertEqual(rep.code, 0, rep.gate_line)
-        self.assertEqual(rep.flag_lines[0], "Kept as agreed: 1 of 1 binding terms, checked at delivery; 0 held; "
-                                            "0 unchecked")
-        self.assertEqual(rep.flag_lines[1], "1 of 1 terms kept that would have been lost")
+        # 0.4.0 (ASAG-427): the handover's value is the agent's own words, so the term does not keep
+        self.assertEqual(rep.flag_lines[0], "Kept as agreed: 0 of 1 binding terms, checked at delivery; 0 held; "
+                                            "1 unchecked")
+        self.assertEqual(rep.flag_lines[1], "0 of 1 terms kept that would have been lost")
 
 
 class NotRestatedUntyped(unittest.TestCase):
@@ -135,7 +137,8 @@ class NotRestatedUntyped(unittest.TestCase):
         code, lines = reconcile("clean-untyped-must")
         self.assertEqual(code, 1, "\n".join(lines))
         f = parsed(lines)
-        self.assertEqual((f["kept"], f["terms"], f["held"], f["unchecked"]), (3, 3, 0, 0), headline(lines))
+        # 0.4.0 (ASAG-427): the chain's values are the agent's own words, so none keeps
+        self.assertEqual((f["kept"], f["terms"], f["held"], f["unchecked"]), (0, 3, 0, 3), headline(lines))
         self.assertEqual(len(danger(lines)), 1, danger(lines))
         self.assertTrue(danger(lines)[0].startswith("DANGER commitment prose_1 UNDECLARED"), danger(lines))
         line = untyped_line(lines)
@@ -169,8 +172,8 @@ class NotRestatedUntyped(unittest.TestCase):
 class TypedHeadline(unittest.TestCase):
     def test_the_headline_counts_typed_terms_and_untyped_fields_have_their_own_line(self):
         _, lines = reconcile("clean-untyped-must")
-        self.assertEqual(headline(lines), "Kept as agreed: 3 of 3 binding terms, checked at delivery; 0 held (the "
-                                          "run is held by 1 untyped term: prose_1 MUST); 0 unchecked")
+        self.assertEqual(headline(lines), "Kept as agreed: 0 of 3 binding terms, checked at delivery; 0 held (the "
+                                          "run is held by 1 untyped term: prose_1 MUST); 3 unchecked")
         # 4 binding commitments, each with obligor, obligee, act and modality that no link declared
         self.assertIn("Not checked by code: 16 untyped fields of binding terms (obligor, obligee, act, modality), "
                       "declared at no link", lines)
@@ -187,7 +190,8 @@ class TypedHeadline(unittest.TestCase):
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(io.StringIO()):
                 cli(["reconcile", str(FIX / "clean-untyped-must"), "--out", out, "--baseline-minutes", "30"])
-        self.assertIn("Review returned: none; 16 terms wait for your read (your baseline: 30 min per run)",
+        # 0.4.0 (ASAG-427): the three typed terms wait too (own words, nothing measured them): 16 + 3
+        self.assertIn("Review returned: none; 19 terms wait for your read (your baseline: 30 min per run)",
                       buf.getvalue().splitlines())
 
 

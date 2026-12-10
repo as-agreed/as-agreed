@@ -24,6 +24,7 @@ import tempfile
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from .drift import MISSING, get_path
+from . import version  # the release version the ledger rows carry (0.4.0, ASAG-427 fix 5)
 from .hold import tally
 from .version import LOCAL, surfaces as _version_surfaces
 
@@ -269,12 +270,115 @@ def _agreed(value: Any) -> str:
 
 
 def _arrived(r: Mapping[str, Any]) -> str:
+    """What the row's own call carried (one source per row, 0.4.0 ASAG-427), labelled with the call number."""
+    n = _call_of(r.get("link"))
+    at = f" (call {n})" if n is not None else ""
     if "arrived" in r:
         v = r["arrived"]
-        return v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
+        if v is None:
+            return f"not carried by this call{at}"
+        return (v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)) + at
     if r.get("drift_class") == "DROPPED":
-        return "nothing: the key is missing"
-    return "not recorded"
+        return f"nothing: the key is missing{at}"
+    return f"not carried by this call{at}"
+
+
+FIRE_HIGH, FIRE_LOW = 0.9, 0.01  # a gate that fires on nearly everything, or nearly nothing, says nothing
+
+
+def claim_gate(rows: Iterable[Mapping[str, Any]]) -> Dict[str, Any]:
+    """The claim gate's fire rate, flagged (0.4.0, ASAG-427, fix 4): above about 90% or below about 1% of checks
+    dropping the claim, the gate is uninformative — it only repeats its alarm or stays silent — and its counts are
+    hidden. The flag is built here; the blind second reading and the cause of the drops belong to ASAG-422."""
+    checks = [r for r in rows if r.get("kind") == "verdict" and r.get("unit_kind") == "claim"
+              and r.get("status") in ("PRESERVED", "CHANGED", "DANGER", "DROPPED")]
+    n, dropped = len(checks), sum(1 for r in checks if r.get("status") == "DROPPED")
+    if not n:
+        return {"checked": 0, "dropped": 0, "informative": True, "line": ""}
+    rate = dropped / n
+    if rate > FIRE_HIGH or rate < FIRE_LOW:
+        word = "nearly every claim" if rate > FIRE_HIGH else "hardly any claim"
+        return {"checked": n, "dropped": dropped, "rate": rate, "informative": False,
+                "line": "Claim gate flagged uninformative: on this run it fired on " + word + ", so its counts "
+                        "would only repeat the alarm; the counts stay hidden while its second reading is pending"}
+    return {"checked": n, "dropped": dropped, "rate": rate, "informative": True,
+            "line": f"Claim gate: {dropped} of {n} claim checks dropped the claim, {n - dropped} carried it"}
+
+
+def replay(rows: List[Mapping[str, Any]], root: Optional[str] = None, stamp: Optional[str] = None,
+           disk: Optional[Mapping[str, bool]] = None, disk_source: str = "") -> List[Dict[str, Any]]:
+    """Re-decide a run's ledger rows against what was owed (0.4.0, ASAG-427): a criterion whose record carries a
+    check is re-measured on the disk under `root` (exact letter case) and grades a tool result; where the disk
+    itself is gone, `disk` carries what the disk held when the obligee verified it (path -> it was there under its
+    exact name), `disk_source` names that record, and the row grades system of record; a value only the agent's
+    words hold grades the agent's own words and never keeps; a key the output did not hold is NOT PROVEN, never
+    dropped. Every row is stamped with the release version. A replay of copied ledgers for the Board; the run's own
+    ledger is never rewritten."""
+    from .capture import engine_view
+    from .commitment import Commitment
+    from .drift import DROPPED, FAITHFUL, NOT_PROVEN, decide_value
+    from .evidence import run_check
+    marked = stamp if stamp is not None else version.installed()
+    crits: Dict[Tuple[str, str], Tuple[Mapping[str, Any], Any]] = {}
+    for c in rows:
+        if not (isinstance(c, Mapping) and c.get("kind") == "commitment" and c.get("commitment_id")):
+            continue  # the record's terms, one row each; the as_agreed row holds only their ids
+        cc = None
+        try:
+            term = {k: v for k, v in dict(c).items()
+                    if k not in ("kind", "format", "pipeline", "run_id", "as_agreed", "ts")}
+            cc = Commitment.from_mapping(engine_view(term))
+        except Exception:  # noqa: BLE001 (a term the engine cannot read grades on its rows alone)
+            cc = None
+        for a in c.get("acceptance_criteria") or []:
+            if isinstance(a, Mapping) and a.get("criterion_id"):
+                crits[(str(c.get("commitment_id")), f"acceptance_criteria.{a['criterion_id']}")] = (a, cc)
+    out: List[Dict[str, Any]] = []
+    for r in rows:
+        r = dict(r)
+        if r.get("kind") == "verdict" and r.get("unit_kind") == "commitment":
+            crit = crits.get((str(r.get("unit")), str(r.get("field"))))
+            check = crit[0].get("check") if crit is not None and isinstance(crit[0].get("check"), dict) else None
+            path = str(check.get("path") or "") if check else ""
+            if crit is not None and crit[1] is not None and check and root is not None:
+                m = run_check(check, root=root)
+                if m.ran:
+                    f = decide_value(crit[1], str(r.get("field")), m.value)
+                    if f.drift_class is not None:
+                        r.update({"drift_class": f.drift_class, "trajectory": None, "undecided": None,
+                                  "missing_key": None, "evidence_grade": "tool result", "arrived": m.value,
+                                  "reason": f"measured by code on the disk at replay: {m.reason}"})
+            elif crit is not None and crit[1] is not None and disk is not None:
+                there = disk.get(str(r.get("field")))
+                if there is None and path:
+                    there = disk.get(path)
+                if there is not None:
+                    there = bool(there)
+                    f = decide_value(crit[1], str(r.get("field")), there)
+                    if f.drift_class is not None:
+                        name = path or str(r.get("field"))
+                        why = f"{name} {'held on the disk' if there else 'was not on the disk'}" \
+                              + (f", as recorded in {disk_source}" if disk_source else "")
+                        r.update({"drift_class": f.drift_class, "trajectory": None, "undecided": None,
+                                  "missing_key": None, "evidence_grade": "system of record", "arrived": there,
+                                  "reason": f"measured on the disk at replay: {why}"})
+            if r.get("drift_class") == DROPPED and r.get("missing_key"):
+                r.update({"drift_class": None, "trajectory": None, "undecided": NOT_PROVEN, "evidence_grade": None,
+                          "reason": str(r.get("reason", "")) + "; not proven: the key was not in this call's output"})
+            elif r.get("drift_class") in FAITHFUL and "arrived" not in r:
+                m = re.match(r"^\s*\S+ = (.+?)\s*$", str(r.get("reason", "")))
+                if m:
+                    try:
+                        r["arrived"] = json.loads(m.group(1))
+                    except ValueError:
+                        r["arrived"] = m.group(1)
+            if "arrived" not in r:
+                r["arrived"] = None
+            if r.get("evidence_grade") is None and r.get("undecided") != NOT_PROVEN:
+                r["evidence_grade"] = "the agent's own words"
+        r["as_agreed_version"] = marked
+        out.append(r)
+    return out
 
 
 CSS = """:root{--bg:#fbfbfa;--card:#fff;--fg:#17181a;--mu:#5d6066;--line:#d9dadc;--aa:#16764a;--aabg:#e2f3ea;
@@ -340,6 +444,8 @@ POINTING = """(function(){
 })();"""
 
 HOP = {0: "arrived as agreed", 1: "code could not decide", 2: "did not match what was agreed"}
+# a drawing label never reads as a summary count (0.4.0, ASAG-427 fix 7): the per-step label says the step
+HOP_NODE = {0: "arrived as agreed at this step", 1: "code could not decide", 2: "did not match what was agreed"}
 END = {"kept": "Kept as agreed", "held": "Held", "through": "Changed and not held", "open": "Unchecked: your read",
        "waiting": "Passed on, no result yet", "notdue": "Not due yet"}
 FOLD = 7  # most agreements drawn; above it, the first FOLD - 1 and one node for the rest
@@ -674,7 +780,7 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
         if n[0] == "A":
             return fold_label if n[1] == ("_more",) else agreement(n[1], 26)
         if n[0] == "H":
-            return "not carried here" if n[2] == "not here" else HOP[n[2]]
+            return "not carried here" if n[2] == "not here" else HOP_NODE[n[2]]
         return END[n[1]]
 
     def node_kind(n: Tuple[Any, ...]) -> str:
@@ -814,6 +920,8 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
                        zip(s["labels"], ["ok", "amber" if s["held"] else "", ""] + (["mu"] if "not_due" in s else [])
                            + ["red"])]
                     + [f'<span class="seal">{e(lab)}</span>' for lab in s["labels_passed"][1:]])
+    gate = claim_gate(rows)
+    gate_html = f'\n<p class="note gate-line">{e(gate["line"])}</p>' if gate["line"] else ""
     when = now or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     if not terms:
         main_html = ("<h1>No step of this task has been checked yet</h1>\n<p class=\"lead\">The Board fills in when the "
@@ -831,7 +939,7 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
         main_html = f"""<h1>Did what you agreed arrive?</h1>
 <p class="what">This page compares what you asked your agent for with what it delivered, one agreed term at a time
 (an amount, a date, a condition). Code did the comparing; nothing here grades the work.</p>
-<div class="seals">{seals}</div>
+<div class="seals">{seals}</div>{gate_html}
 <p class="lead">{e(stake)}</p>
 <div class="wrap">
 <div class="draw card"><svg viewBox="0 0 {width} {height}" role="group" aria-label="Where each agreed term went, from what was agreed through each hand-off to where it ended">
@@ -1355,8 +1463,9 @@ def write_run(root: str, session: Any, rows: Iterable[Mapping[str, Any]], record
     with _Run(root, session, make=True, record=record) as run:
         fd = _own_file(run, "ledger.jsonl", os.O_RDWR | os.O_APPEND | os.O_CREAT)
         with os.fdopen(fd, "r+", encoding="utf-8") as f:
-            for r in rows:
-                f.write(json.dumps(r, ensure_ascii=False, default=str) + "\n")
+            for r in rows:  # every row carries the release version that wrote it (0.4.0, ASAG-427 fix 5)
+                f.write(json.dumps(dict(r, as_agreed_version=version.installed()), ensure_ascii=False,
+                                   default=str) + "\n")
             f.flush()
             f.seek(0)
             every = [json.loads(line) for line in f if line.strip()]
@@ -1436,13 +1545,25 @@ def board_temp(rows: Iterable[Mapping[str, Any]], ledger: Optional[str] = None) 
     return path
 
 
-def main(path: str, board: Optional[str] = None, board_temp_: bool = False) -> int:
+def main(path: str, board: Optional[str] = None, board_temp_: bool = False,
+         check_root: Optional[str] = None, disk_facts: Optional[str] = None) -> int:
     """`board_temp_` (the button's own call): the ledger is read only as a regular file, never through a link, and the
     page goes to a new private file whose path the JSON gives as `board`; with no ledger yet, the page is the no-task
-    page (ASAG-309, ASAG-304)."""
+    page (ASAG-309, ASAG-304). `check_root` (0.4.0, ASAG-427): the rows are replayed first (`band.replay`), each
+    criterion with a record check re-measured on the disk under that folder, so a copied ledger renders on what was
+    owed, not on what the agent said. `disk_facts`: a JSON file of `{path: bool}` — what the disk held when the
+    obligee verified it — for ledgers whose disk is gone; rows graded from it cite it."""
     try:
         try:
             rows = read_rows(path, own=board_temp_)
+            if check_root is not None or disk_facts is not None:
+                disk, source = None, ""
+                if disk_facts is not None:
+                    with open(disk_facts, encoding="utf-8") as f:
+                        facts = json.load(f)
+                    disk = {k: bool(v) for k, v in (facts.get("fields") or facts.get("paths") or {}).items()}
+                    source = str(facts.get("source") or disk_facts)
+                rows = replay(rows, root=check_root, disk=disk, disk_source=source)
         except FileNotFoundError:
             if not board_temp_:
                 print(f"as-agreed band: {path} cannot be read: no such file", file=sys.stderr)

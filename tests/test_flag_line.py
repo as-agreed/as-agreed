@@ -70,8 +70,8 @@ class TheFirstLineNamesTheHold(unittest.TestCase):
     def test_a_chain_held_only_by_a_prose_must_reads_the_hold_on_its_first_line(self):
         code, gate, first = reconcile(FIX / "clean-untyped-must")
         self.assertEqual((code, gate), (1, "gate: HOLD (1 reasons)"))
-        self.assertEqual(first, "Kept as agreed: 3 of 3 binding terms, checked at delivery; 0 held (the run is held "
-                                "by 1 untyped term: prose_1 MUST); 0 unchecked")
+        self.assertEqual(first, "Kept as agreed: 0 of 3 binding terms, checked at delivery; 0 held (the run is held "
+                                "by 1 untyped term: prose_1 MUST); 3 unchecked")
 
     def test_a_chain_held_only_by_a_prose_must_not_names_its_modality(self):
         code, _, first = reconcile(FIX / "must-not-prose-dropped")
@@ -99,13 +99,15 @@ class TheFirstLineNamesTheHold(unittest.TestCase):
     def test_a_passed_chain_reads_as_before(self):
         code, gate, first = reconcile(FIX / "should-prose")
         self.assertEqual((code, gate), (0, "gate: pass"))
-        self.assertEqual(first, "Kept as agreed: 3 of 3 binding terms, checked at delivery; 0 held; 0 unchecked")
+        # 0.4.0 (ASAG-427): the chain's values are the agent's own words, so none keeps
+        self.assertEqual(first, "Kept as agreed: 0 of 3 binding terms, checked at delivery; 0 held; 3 unchecked")
 
     def test_a_typed_hold_reads_as_before(self):
         code, _, first = reconcile(FIX / "drop-middle")
         self.assertEqual(code, 1)
-        self.assertEqual(first, "Kept as agreed: 2 of 3 binding terms, checked at a brief and delivery; 1 held "
-                                "(guests limit.guests DROPPED: present upstream, absent downstream); 0 unchecked")
+        # 0.4.0 (ASAG-427): the held loss stays held; the two surviving terms are own words, so 2 unchecked
+        self.assertEqual(first, "Kept as agreed: 0 of 3 binding terms, checked at a brief and delivery; 1 held "
+                                "(guests limit.guests DROPPED: present upstream, absent downstream); 2 unchecked")
 
     def test_a_typed_hold_beside_an_untyped_one_names_the_typed_hold_as_before(self):
         """The first line already shows the hold; the untyped term stays on its own line, and the typed names stay
@@ -126,9 +128,11 @@ class TheShapeTheLabReads(unittest.TestCase):
     """The typed count, the line shape and the names the lab reads do not move."""
 
     def test_every_fixture_chain_loads_with_its_typed_count(self):
-        want = {"clean-untyped-must": (3, 3, 0, 0), "must-not-prose-dropped": (3, 3, 0, 0),
-                "prose-only": (0, 0, 0, 0), "should-prose": (3, 3, 0, 0), "drop-middle": (2, 3, 1, 0),
-                "must-not-carried-dropped": (3, 4, 1, 0)}
+        # 0.4.0 (ASAG-427): only a code-measured value keeps, and the fixtures carry none, so kept is 0 everywhere
+        # and every typed term that kept before reads unchecked; the held counts and the line shape stand
+        want = {"clean-untyped-must": (0, 3, 0, 3), "must-not-prose-dropped": (0, 3, 0, 3),
+                "prose-only": (0, 0, 0, 0), "should-prose": (0, 3, 0, 3), "drop-middle": (0, 3, 1, 2),
+                "must-not-carried-dropped": (0, 4, 1, 3)}
         for chain, counts in want.items():
             _, _, first = reconcile(FIX / chain)
             f = parsed(first)

@@ -3,3 +3,10 @@ graft examples
 graft readings
 graft tests
 global-exclude __pycache__ *.py[cod] ledger.jsonl .DS_Store
+# ASAG-427: the five leak-scanned run ledgers are regression fixtures, not run output; re-added
+# after the global exclude so the board-fix tests travel with the package
+include tests/fixtures/board-fix/7fc339be-a3f1-4374-bab9-0f893fb6ea89/ledger.jsonl
+include tests/fixtures/board-fix/b65934a9-916e-4b3f-9b98-241236c21a7c/ledger.jsonl
+include tests/fixtures/board-fix/4067fae7-a30c-4345-9d36-a2115f11790e/ledger.jsonl
+include tests/fixtures/board-fix/bd9c6423-aeb8-4998-b050-788bafa98dd6/ledger.jsonl
+include tests/fixtures/board-fix/61aa1c47-13a7-4a8a-b67a-d0bd0884640a/ledger.jsonl

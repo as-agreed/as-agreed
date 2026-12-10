@@ -2,8 +2,9 @@
 that lists each binding term with what was agreed, what arrived and the result.
 
 The three fixtures are what the plugin's hook writes for three calls on an invented payment of at most 18,400 USD:
-kept (18000), held (19800) and unchecked (an amount in words). `test_the_fixtures_are_what_the_hook_writes` keeps them
-true to the hook. They are named `<case>.ledger.jsonl` because MANIFEST.in leaves every file named `ledger.jsonl` out
+faithful (18000), held (19800) and unchecked (an amount in words). ASAG-427 grades the faithful delivery the agent's
+own words, so it is unchecked, not kept. `test_the_fixtures_are_what_the_hook_writes` keeps them true to the hook.
+They are named `<case>.ledger.jsonl` because MANIFEST.in leaves every file named `ledger.jsonl` out
 of the source package."""
 import contextlib
 import io
@@ -28,13 +29,16 @@ from as_agreed.hold import flag  # noqa: E402
 from as_agreed.hook import main as hook  # noqa: E402
 
 FIX = ROOT / "tests" / "fixtures" / "band"
-# the three label strings of the mock, plans/2026-11-22-product/band-and-board.html, states A, B and C
-MOCK = {"kept": ["Kept as agreed 2 of 2", "held 0", "unchecked 0"],
-        "held": ["Kept as agreed 1 of 2", "held 1", "unchecked 0"],
-        "unchecked": ["Kept as agreed 1 of 2", "held 0", "unchecked 1"]}
-# ASAG-350: the term in words, never its record id; the one term that waits, named
-WHY = {"kept": "", "held": "Held — I'm fixing it; nothing needed from you: amount: 19800 where at most 18400 USD was agreed",
-       "unchecked": "1 term waits for your read: amount"}
+# the three label strings of the mock, plans/2026-11-22-product/band-and-board.html, states A, B and C.
+# ASAG-427: only a value code or a meter measured keeps (the fixtures' deliveries are the agent's own words,
+# so every faithful value is unchecked, not kept); a measured loss is still held.
+MOCK = {"kept": ["2 checks are waiting", "held 0", "unchecked 2"],
+        "held": ["Held 1 of 2 — the steps stopped before they took effect; nothing needed from you", "unchecked 1"],
+        "unchecked": ["2 checks are waiting", "held 0", "unchecked 2"]}
+# ASAG-350: the term in words, never its record id; the terms that wait, the first named
+WHY = {"kept": "2 terms wait for your read; the first: act",
+       "held": "Held — I'm fixing it; nothing needed from you: amount: 19800 where at most 18400 USD was agreed",
+       "unchecked": "2 terms wait for your read; the first: act"}
 # ASAG-423 item 7 (N7): a turn that ends with everything kept says so — "done" and "waiting" never look alike
 NOTHING_WAITS = "Nothing waits on you · Board shows the proof"
 END_KEPT = [{"commitment_id": "pay", "status": "kept", "reason": "kept at delivery"}]
@@ -134,7 +138,9 @@ class TheEndOfTheTurn(unittest.TestCase):
     """ASAG-423 item 7 (N7): with the close's end rows, all kept means the person reads that nothing waits."""
 
     def test_state_with_end_rows_all_kept_says_nothing_waits(self):
-        self.assertEqual(band.state(rows("kept"), end=END_KEPT)["why"], NOTHING_WAITS)
+        # ASAG-427: the close's kept alone proves nothing — on the ledger alone the two terms wait for a read;
+        # with the record (ASAG-344) the close's end rows count, and the quiet close says nothing waits
+        self.assertEqual(band.state(rows("kept"), end=END_KEPT)["why"], "2 terms wait for your read; the first: act")
         with Project() as p:
             rec, binding = band.record_of(p.dir)
             got = band.state(rows("kept"), record=rec, binding=binding, end=END_KEPT)
@@ -148,8 +154,8 @@ class TheEndOfTheTurn(unittest.TestCase):
             rec, binding = band.record_of(p.dir)
             self.assertNotEqual(band.state(rows("kept"), record=rec, binding=binding, end=end)["why"], NOTHING_WAITS)
 
-    def test_mid_run_kept_stays_quiet(self):  # the line is the close's: mid-run the band still ends its why at ""
-        self.assertEqual(band.state(rows("kept"))["why"], "")
+    def test_mid_run_names_the_wait_when_nothing_is_proven(self):  # ASAG-427: no measured value, no quiet line
+        self.assertEqual(band.state(rows("kept"))["why"], "2 terms wait for your read; the first: act")
 
 
 class TheHookWritesTheRun(unittest.TestCase):
@@ -169,13 +175,15 @@ class TheHookWritesTheRun(unittest.TestCase):
                 with open(os.path.join(folder, "board.html"), encoding="utf-8") as f:
                     self.assertEqual(loads(f.read()), 0)
 
-    def test_a_retry_that_passes_counts_as_kept_by_the_check(self):
+    def test_a_retry_that_passes_is_kept_only_when_measured(self):
+        # ASAG-427: the hold caught the widened amount and the retry passed the gate, but the retry's values are
+        # the agent's own words, so nothing is kept by them — the hold no longer reads as a save
         with Project() as p:
             self.assertTrue(denied(p.call(event("held", "s1"))[1]))
             self.assertFalse(denied(p.call(event("kept", "s1"))[1]))
             written = band.read_rows(os.path.join(p.folder("s1"), "ledger.jsonl"))
             self.assertEqual(band.labels(written), MOCK["kept"])
-            self.assertEqual(flag(written)[1], "1 of 2 terms kept that would have been lost, 18,400 USD at stake")
+            self.assertEqual(flag(written)[1], "0 of 2 terms kept that would have been lost")
 
     def test_each_session_is_its_own_task(self):
         with Project() as p:
@@ -354,7 +362,9 @@ class TheBoard(unittest.TestCase):
         html = band.board_html(rows("kept"))
         self.assertNotRegex(html, r'<tr class="(held|through)"')
         self.assertIn("18000", html)
-        self.assertIn("Nothing was lost: all 2 terms arrived as agreed.", html)
+        # ASAG-427: nothing was lost, but nothing is kept either — both values are the agent's own words
+        self.assertIn("No term of 2 was lost that code can show. 2 of 2 terms wait for you, because code could not "
+                      "compare them: act; amount. Read them yourself in what the agent delivered.", html)
 
     def test_the_unchecked_page_says_the_term_waits(self):
         html = band.board_html(rows("unchecked"))
@@ -393,18 +403,20 @@ class TheBoard(unittest.TestCase):
         """The rows with only the `limit.amount` term: a task of one term, as in the walk."""
         return [r for r in rs if r.get("kind") != "verdict" or r.get("field") == "limit.amount"]
 
-    def test_walk_8_kept_after_a_hold_names_the_hold_in_the_headline(self):
+    def test_walk_8_kept_after_a_hold_reads_as_waiting(self):
+        # ASAG-427: the hold caught the widened amount, but the retry's values are the agent's own words, so
+        # nothing is kept and nothing was lost — the headline reads as waiting, in the terms' own words (ASAG-350)
         with Project() as p:
             p.call(event("held", "walk-8"))
             p.call(event("kept", "walk-8"))
             rs = band.read_rows(os.path.join(p.folder("walk-8"), "ledger.jsonl"))
         lead = re.search(r'<p class="lead">(.*?)</p>', band.board_html(rs)).group(1)
-        self.assertNotIn("Nothing was lost", lead)
-        self.assertIn("after a hold", lead)
-        self.assertIn("an earlier try of amount was stopped", lead)  # ASAG-350: the term in words
+        self.assertEqual(lead, "No term of 2 was lost that code can show. 2 of 2 terms wait for you, because code "
+                               "could not compare them: act; amount. Read them yourself in what the agent delivered.")
         one = re.search(r'<p class="lead">(.*?)</p>', band.board_html(self.one_term(rs))).group(1)
         self.assertNotRegex(one, r"\b1 terms\b")
-        self.assertIn("Kept as agreed 1 of 1 term,", one)
+        self.assertEqual(one, "No term of 1 was lost that code can show. 1 of 1 term waits for you, because code "
+                              "could not compare it: amount. Read it yourself in what the agent delivered.")
 
     def test_walk_8_one_term_reads_term_not_terms(self):
         for name in MOCK:
