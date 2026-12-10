@@ -57,9 +57,10 @@ def event(name, session=None):
 
 
 def steady(value):
-    """A row without what changes from one run to the next: times and the run's id."""
+    """A row without what changes from one run to the next: times, the run's id and the release that wrote it."""
     if isinstance(value, dict):
-        return {k: steady(v) for k, v in value.items() if k not in ("ts", "run_id", "captured_at")}
+        return {k: steady(v) for k, v in value.items()
+                if k not in ("ts", "run_id", "captured_at", "as_agreed_version")}
     if isinstance(value, list):
         return [steady(v) for v in value]
     return value
