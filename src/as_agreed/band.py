@@ -452,6 +452,13 @@ def move_part(rows: Iterable[Mapping[str, Any]], record: Optional[Mapping[str, A
         held_list = [r for r in t.held if resolved((r.get("unit"), r.get("field"))) == "held"]
         through_list = [r for r in t.through if resolved((r.get("unit"), r.get("field"))) == "through"]
         open_list = [r for r in t.open_ if resolved((r.get("unit"), r.get("field"))) == "open"]
+        # ASAG-428: a close kept downgraded to not proven (only the agent's word behind it) waits for the
+        # person's read like any open term — the ledger's standing kept must never read as nothing lost
+        guarded = {str(x.get("commitment_id")) for x in end or ()
+                   if "only the agent's own words" in str(x.get("reason") or "")}
+        open_list += [r for k, r in t.last.items()
+                      if str(k[0]) in guarded and resolved(k) == "open"
+                      and all(id(r) != id(x) for x in open_list)]
     else:
         held_list, through_list, open_list = t.held, t.through, t.open_
     cs = _commitments(rows)
@@ -815,6 +822,22 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
                            + ["red"])]
                     + [f'<span class="seal">{e(lab)}</span>' for lab in s["labels_passed"][1:]])
     when = now or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    # ASAG-428 (A7): the close render (`end` given, as write_session passes) carries the receipt layout — the
+    # headline, the chips, the two cards and the every-term table of the page people forward. The mid-run Board
+    # keeps today's header and table: a term that is not due yet must never read "not proven".
+    receipt_fx = receipt_k = None
+    if end is not None:
+        from .capture import record_sha256
+        rrows = receipt_rows(rows, record=record, binding=binding, end=end)
+        receipt_k = receipt_counts(rrows)
+        calls_seen = sorted({c for c in (_call_of(r.get("link")) for r in rows
+                                         if r.get("kind") == "verdict" and r.get("unit_kind") == "commitment")
+                             if c is not None})
+        receipt_fx = {"rows": rrows, "order": str((record or {}).get("order") or ""),
+                      "confirmed": str((record or {}).get("confirmed_at") or "")[:16].replace("T", " "),
+                      "confirmed_by": str((record or {}).get("confirmed_by") or ""),
+                      "built": when, "version": version or LOCAL, "calls": len(calls_seen),
+                      "fingerprint": record_sha256(record)[:12] if record else "", "example": False}
     if not terms:
         main_html = ("<h1>No step of this task has been checked yet</h1>\n<p class=\"lead\">The Board fills in when the "
                      "agent's first step that carries an agreed term is checked against your record. Until then there "
@@ -828,12 +851,7 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
             note = (f'\n<p class="note">Not checked by code: {len(unchecked_units)} agreement{"s" if many else ""} no '
                     f"step's output carries ({e('; '.join(agreement(u) for u in unchecked_units))}). Read "
                     f"{'them' if many else 'it'} yourself.</p>")
-        main_html = f"""<h1>Did what you agreed arrive?</h1>
-<p class="what">This page compares what you asked your agent for with what it delivered, one agreed term at a time
-(an amount, a date, a condition). Code did the comparing; nothing here grades the work.</p>
-<div class="seals">{seals}</div>
-<p class="lead">{e(stake)}</p>
-<div class="wrap">
+        draw = f"""<div class="wrap">
 <div class="draw card"><svg viewBox="0 0 {width} {height}" role="group" aria-label="Where each agreed term went, from what was agreed through each hand-off to where it ended">
 {chr(10).join(svg)}
 </svg>
@@ -845,18 +863,36 @@ stopped before the change took effect; red went through changed; grey is for you
 <p>Each number counts terms from your record, checked against what each step handed on. Nothing here grades the work.</p></div>
 {chr(10).join(texts)}
 </aside>
-</div>
+</div>"""
+        outcome_and_move = (f"\n{outcome_part(rows, grades=grades, record=record, binding=binding, end=end)}\n"
+                            f"{move_part(rows, record=record, binding=binding, now=when, end=end)}")
+        if receipt_fx is not None:
+            one_end = _guarded_end(end, receipt_fx["rows"])  # one tally: the parts read the graded rows
+            op = outcome_part(rows, grades=grades, record=record, binding=binding, end=one_end)
+            mp = move_part(rows, record=record, binding=binding, now=when, end=one_end)
+            outcome_and_move = f"\n{op}\n{mp}"
+            main_html = (receipt_blocks(receipt_fx, receipt_k)
+                         + f'<h2 class="every">Where each term went</h2>\n{draw}'
+                         + outcome_and_move + "\n" + RECEIPT_READER)
+        else:
+            main_html = f"""<h1>Did what you agreed arrive?</h1>
+<p class="what">This page compares what you asked your agent for with what it delivered, one agreed term at a time
+(an amount, a date, a condition). Code did the comparing; nothing here grades the work.</p>
+<div class="seals">{seals}</div>
+<p class="lead">{e(stake)}</p>
+{draw}
 <h2 class="every">Every term</h2>
 <div class="card table"><table><thead><tr><th>Term</th><th>Agreed</th><th>What arrived last</th><th>What As-Agreed did</th>
 </tr></thead><tbody>
 {chr(10).join(trs)}
-</tbody></table></div>{note}
-{outcome_part(rows, grades=grades, record=record, binding=binding, end=end)}
-{move_part(rows, record=record, binding=binding, now=when, end=end)}"""
+</tbody></table></div>{note}{outcome_and_move}"""
     source = f"the ledger {e(title)}" if title else "this task's ledger"
     shown_version = e(version or LOCAL)
     update_line = (f'\n<p class="note">{e(align)}</p>' if align else "") \
         + (f'\n<p class="note">{e(update)}</p>' if update else "")  # ASAG-423: the align line names both copies
+    receipt_foot = (f'Record fingerprint <code>{e(receipt_fx["fingerprint"])}</code>. Each verdict and what '
+                    "arrived come from the same call. " if receipt_fx is not None and receipt_fx["fingerprint"]
+                    else "")
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -865,13 +901,13 @@ stopped before the change took effect; red went through changed; grey is for you
 <meta name="color-scheme" content="light dark">
 <title>As-Agreed Board</title>
 <style>
-{CSS}
+{CSS}{RECEIPT_CSS if receipt_fx is not None else ""}
 </style>
 </head>
 <body><main>
 <p class="eyebrow">As-Agreed {shown_version} &middot; Board &middot; as of {e(when)}</p>{update_line}
 {main_html}
-<p class="foot">Built {e(when)} from {source}. This page is a file on your machine; it loads nothing and sends
+<p class="foot">{receipt_foot}Built {e(when)} from {source}. This page is a file on your machine; it loads nothing and sends
 nothing.</p>
 </main>
 <script>
@@ -884,6 +920,7 @@ nothing.</p>
 
 # The Board's last part, "What this means for you" (ASAG-348; ASAG-346 M2's design: its words.md and developer-card.md)
 REASONS = (("changed", "A value changed"), ("lost", "Nothing arrived"), ("short", "Proof below the agreed level"),
+           ("ungraded", "Only the agent's word, no measurement"),
            ("notdue", "Not due yet"),
            ("not_reached", "The session has not reached the step that owes it"),
            ("person", "Only you can judge it"), ("undecided", "Code could not decide"))
@@ -1013,6 +1050,14 @@ def outcome_part(rows: Iterable[Mapping[str, Any]], grades: Iterable[Mapping[str
                 for k in keys:
                     if terms[k] not in ("changed", "lost", "short", "person", "undecided"):
                         terms[k] = "notdue"
+    if end is not None:  # ASAG-428: one tally with the receipt page's grade bar — a close kept whose only proof
+        from .outcome import NOT_PROVEN  # is the agent's own words reads ungraded, never kept (engine fix 3)
+        for x in end or ():
+            if isinstance(x, Mapping) and x.get("status") == NOT_PROVEN and \
+                    "only the agent's own words" in str(x.get("reason") or ""):
+                for k in [k for k in terms if str(k[0]) == str(x.get("commitment_id"))]:
+                    if terms[k] == "kept":
+                        terms[k] = "ungraded"
     if not terms:
         return ""
     units_all = list(dict.fromkeys(u for u, _ in terms))
@@ -1074,6 +1119,8 @@ def outcome_part(rows: Iterable[Mapping[str, Any]], grades: Iterable[Mapping[str
         if why == "short":
             g = short.get(key) or short.get((key[0], None)) or {}
             return f"{nm}: the agreed proof is {g.get('agreed') or 'not stated'}; what came is {g.get('found') or 'nothing'}."
+        if why == "ungraded":  # ASAG-428: the close says kept, but only the agent's own words back it
+            return f"{nm}: only the agent's own words say it arrived; nothing has measured it yet."
         if why == "notdue":
             x = by_rows.get(str(key[0])) or {}
             return f"{nm}: not due yet: {x.get('text') or 'its step has not run yet'}."
@@ -1200,6 +1247,478 @@ def outcome_part(rows: Iterable[Mapping[str, Any]], grades: Iterable[Mapping[str
                    f"give the same task again.</p><p>{e(change)}{here}</p>{other}"
                    f'<p class="note">{small}</p></section>')
     return "\n".join(out)
+
+
+# --- ASAG-428: the receipt page people forward (the close's Board page, and `as-agreed board --share`).
+# The design: plans/2026-11-18-agent-swarm/orders/ASAG-428/slice.md. Every count on the page comes from one
+# source (`receipt_counts`); the row contract is slice.md's, until the engine card publishes its own (A4).
+
+RECEIPT_WORD = {"kept": "kept as agreed", "changed": "changed", "lost": "lost", "not_proven": "not proven"}
+RECEIPT_GRADE_WORD = {"disk": "measured on disk", "meter": "measured by a meter", "tool": "a tool's result",
+                      "person": "your judgment", "self": "the agent's own words"}
+RECEIPT_GLYPH = {"disk": "▣", "meter": "◔", "tool": "▤", "person": "◇", "self": "❝"}
+_RECEIPT_ORDER = {"lost": 0, "changed": 1, "not_proven": 2, "kept": 3}
+_DISK_CHECKS = ("path_exists", "row_count", "line_count", "count_matches")
+_END_GRADES = {"measured on disk": "disk", "measured by a meter": "meter", "a tool's result": "tool",
+               "your judgment": "person", "the agent's own words": "self", "tool result": "tool"}
+
+
+def _esc(v: Any) -> str:
+    return html.escape(str(v), quote=True)
+
+
+def _rplural(n: int, w: str = "term") -> str:
+    return f"{n} {w}{'' if n == 1 else 's'}"
+
+
+def receipt_counts(rows: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
+    """The one source of every number on the page, the copy and the image (engine fix 7: the same counts as the
+    summary). `held` counts the rows a hold stopped; `kept_by` splits the kept rows by their proof grade."""
+    c = {k: 0 for k in RECEIPT_WORD}
+    g = {k: 0 for k in RECEIPT_GRADE_WORD}
+    held = after = 0
+    for r in rows:
+        c[r["verdict"]] += 1
+        g[r["grade"]] += 1
+        held += bool(r.get("held"))
+        after += bool(r.get("after_hold"))
+    kept_by = {k: sum(1 for r in rows if r["verdict"] == "kept" and r["grade"] == k) for k in RECEIPT_GRADE_WORD}
+    return {"n": len(rows), **c, "held": held, "after_hold": after, "grades": g, "kept_by": kept_by}
+
+
+def _record_check_kind(c: Mapping[str, Any]) -> str:
+    for a in c.get("acceptance_criteria") or []:
+        if isinstance(a, Mapping) and isinstance(a.get("check"), dict):
+            return str(a["check"].get("kind") or "")
+    return ""
+
+
+def _route_grade(c: Mapping[str, Any], unproven: bool = False) -> str:
+    """The grade the engine can stand behind for a term, from the proof route the record names — never more
+    (A6): a record check that reads a file is measured on disk, another record check is a tool's result, a
+    person's route is your judgment, and everything the 0.3.x engine compares from what the step delivered is
+    the agent's own words. A row with no proof carries nobody's measurement: its grade is the claim that stands
+    (the agent's), or the person's judgment the record waits for."""
+    from .secure import plain_route
+    if unproven:
+        return "person" if "you decide" in (plain_route(c) or "") else "self"
+    kind = _record_check_kind(c)
+    if kind in _DISK_CHECKS:
+        return "disk"
+    if kind:
+        return "tool"
+    route = plain_route(c) or ""
+    if "you decide" in route:
+        return "person"
+    if route.startswith("code checks that") or route.startswith("code counts"):
+        return "disk"
+    if route.startswith("a check code runs"):
+        return "tool"
+    return "self"
+
+
+def receipt_rows(rows: Sequence[Mapping[str, Any]], record: Optional[Mapping[str, Any]] = None,
+                 binding: Any = None, end: Optional[Sequence[Mapping[str, Any]]] = None) -> List[Dict[str, Any]]:
+    """The receipt page's rows, one per term, in the design's row contract (slice.md): `term`, `agreed`,
+    `arrived`, `call`, `grade`, `verdict`, `held`, `effect`, `after_hold`. The verdict and what arrived come
+    from the same close row (`end`, the Statement's classified rows); the call number comes from the ledger's
+    last verdict row for the term — the same hand-off, labelled with its call (engine fix 6), never invented
+    when the ledger's link shape carries none. A kept verdict never rests on the agent's own words: a close row
+    that says kept with a self grade reads not proven (engine fix 3)."""
+    from .drift import DROPPED, NARROWED
+    from .hold import _rank
+    from .outcome import CHANGED, HELD, KEPT, LOST, NOT_PROVEN
+    rows = list(rows)
+    t = tally(rows)
+    cs = _commitments(rows)
+    record_cs = {str(c.get("commitment_id")): c for c in (record or {}).get("commitments") or []
+                 if isinstance(c, Mapping)}
+    finals = {str(x.get("commitment_id")): x for x in end or ()}
+    held_ids, through_ids = {id(r) for r in t.held}, {id(r) for r in t.through}
+    cids = [str(c.get("commitment_id")) for c in (record or {}).get("commitments") or [] if isinstance(c, Mapping)]
+    cids += [u for u in dict.fromkeys(str(u) for u, _ in t.last) if u not in cids]
+    last_row: Dict[str, Mapping[str, Any]] = {}
+    for r in rows:
+        if r.get("kind") == "verdict" and r.get("unit_kind") == "commitment" and r.get("must"):
+            last_row[str(r.get("unit"))] = r
+    out: List[Dict[str, Any]] = []
+    for cid in cids:
+        c = record_cs.get(cid) or cs.get(cid) or {}
+        x = finals.get(cid)
+        lr = last_row.get(cid)
+        call = _call_of(lr.get("link")) if lr else None
+        if x is not None:
+            st = str(x.get("status") or NOT_PROVEN)
+            verdict = {KEPT: "kept", HELD: "changed", CHANGED: "changed", LOST: "lost"}.get(st, "not_proven")
+            held = st == HELD or (verdict in ("changed", "lost") and bool(x.get("held")))
+            unproven = verdict == "not_proven"
+            grade = _END_GRADES.get(str(x.get("grade") or "").strip()) or _route_grade(c, unproven)
+            after = bool(x.get("after_hold"))
+            if verdict == "kept" and grade == "self":  # engine fix 3: an ungraded self-report never yields kept
+                verdict, unproven, after = "not_proven", True, False
+                grade = _route_grade(c, True)
+            row = {"verdict": verdict, "held": held, "grade": grade,
+                   "agreed": str(x.get("agreed") or ""), "arrived": str(x.get("arrived") or ""),
+                   "after_hold": after}
+        else:
+            mine = [r for (u, _f), r in t.last.items() if str(u) == cid]
+            if any(id(r) in held_ids for r in mine):
+                verdict, held = "changed", True
+            elif any(id(r) in through_ids for r in mine):
+                dropped = any(r.get("drift_class") in (DROPPED, NARROWED) for r in mine if id(r) in through_ids)
+                verdict, held = ("lost" if dropped else "changed"), False
+            elif mine and all(_rank(r) == 0 for r in mine):
+                verdict, held = "kept", False
+            else:
+                verdict, held = "not_proven", False
+            row = {"verdict": verdict, "held": held,
+                   "grade": _route_grade(c, verdict == "not_proven"),
+                   "agreed": "", "arrived": _arrived(mine[-1]) if mine else "",
+                   "after_hold": any(k in t.saved for k in t.last if str(k[0]) == cid)}
+        row.update(term=_agreement(c, cid, 80), call=call, commitment_id=cid,
+                   effect=_agreement(c, cid, 60) if row["held"] else "")
+        out.append(row)
+    return out
+
+
+def _receipt_headline(k: Mapping[str, Any]) -> Tuple[str, str]:
+    """(the headline, the sub-line) in plain words, from the one counts source."""
+    if k["n"] == 0:
+        return "No terms were confirmed for this order, so nothing could be checked.", ""
+    if k["kept"] == k["n"]:
+        big = f"All {k['n']} agreed terms arrived as agreed."
+    else:
+        big = f"{k['kept']} of {k['n']} agreed terms arrived as agreed."
+    parts = []
+    if k["held"]:
+        parts.append(f"{k['held']} held before it took effect" if k["held"] == 1 else
+                     f"{k['held']} held before they took effect")
+    wd = k["changed"] + k["lost"] - k["held"]
+    if wd:
+        parts.append(f"{wd} changed and written down")
+    if k["not_proven"]:
+        parts.append(f"{k['not_proven']} not proven")
+    kb = k["kept_by"]
+    how = [f"{kb[g]} {RECEIPT_GRADE_WORD[g]}" for g in ("disk", "meter", "tool", "person") if kb[g]]
+    proof = ("Every kept term was measured: " + ", ".join(how) + ".") if how else \
+        ("Every kept term rests on the agent's own words." if k["kept"] else "")
+    return big, ((("; ".join(parts) + ". ") if parts else "") + proof).strip()
+
+
+def _receipt_chips(k: Mapping[str, Any]) -> str:
+    items = [("kept", f"Kept as agreed {k['kept']}"), ("held", f"Held {k['held']}"),
+             ("changed", f"Changed {k['changed']}"), ("lost", f"Lost {k['lost']}"),
+             ("not_proven", f"Not proven {k['not_proven']}")]
+    return "".join(f'<li class="chip {c}">{_esc(t)}</li>' for c, t in items)
+
+
+def _receipt_bar(k: Mapping[str, Any], cls: str = "vbar") -> str:
+    segs = [(v, k[v]) for v in ("kept", "changed", "lost", "not_proven") if k[v]]
+    label = f"{k['n']} terms agreed: " + ", ".join(f"{n} {RECEIPT_WORD[v]}" for v, n in segs)
+    inner = "".join(f'<span class="seg {v}" style="flex:{n}"></span>' for v, n in segs)
+    return f'<div class="{cls}" role="img" aria-label="{_esc(label)}">{inner}</div>'
+
+
+def _receipt_grade_strip(k: Mapping[str, Any]) -> str:
+    g = k["grades"]
+    segs = [(x, g[x]) for x in ("disk", "meter", "tool", "person", "self") if g[x]]
+    inner = "".join(f'<span class="gseg {x}" style="flex:{n}"></span>' for x, n in segs)
+    legend = "".join(f'<li><span class="glyph {x}" aria-hidden="true">{RECEIPT_GLYPH[x]}</span> '
+                     f'{_esc(RECEIPT_GRADE_WORD[x])} <b>{n}</b></li>' for x, n in segs)
+    label = "How each term was proven: " + ", ".join(f"{n} {RECEIPT_GRADE_WORD[x]}" for x, n in segs)
+    return (f'<div class="gbar" role="img" aria-label="{_esc(label)}">{inner}</div><ul class="glegend">{legend}'
+            f"</ul>")
+
+
+def _receipt_verdict_cell(r: Mapping[str, Any]) -> str:
+    w = "kept after a hold" if r.get("after_hold") else RECEIPT_WORD[r["verdict"]]
+    extra = ""
+    if r["verdict"] in ("changed", "lost"):
+        extra = (f'<span class="then">held before {_esc(r.get("effect") or "it took effect")}</span>' if r.get("held")
+                 else '<span class="then">written down; the work went on</span>')
+    if r["verdict"] == "not_proven" and r["grade"] == "self":
+        extra = '<span class="then">only the agent says so</span>'
+    return f'<span class="word {r["verdict"]}">{_esc(w)}</span>{extra}'
+
+
+def _receipt_value(v: Any, share: bool, shown: bool) -> str:
+    if share and not shown:
+        return '<span class="vh">not shared</span>'
+    if share:
+        return f'<span class="vv">{_esc(v)}</span>'
+    return f'<span class="vh" aria-hidden="true">hidden</span><span class="vv">{_esc(v)}</span>'
+
+
+def _receipt_table(rows: Sequence[Mapping[str, Any]], share: bool = False, show: Sequence[str] = ()) -> str:
+    out = []
+    for r in sorted(rows, key=lambda r: (_RECEIPT_ORDER[r["verdict"]],
+                                         r["call"] if r.get("call") is not None else 10 ** 9)):
+        shown = "all" in show or r["term"] in show
+        sw = ("" if share else f'<label class="rowsw"><input type="checkbox" aria-label="Show the values of '
+              f'{_esc(r["term"])}"> show</label>')
+        call = f'<span class="call">call {r["call"]}</span>' if r.get("call") is not None else ""
+        out.append(
+            f'<tr class="{r["verdict"]}"><th scope="row" data-l="Term">{_esc(r["term"])}{sw}</th>'
+            f'<td data-l="Agreed">{_receipt_value(r.get("agreed") or "", share, shown)}</td>'
+            f'<td data-l="Arrived">{_receipt_value(r.get("arrived") or "", share, shown)}{call}</td>'
+            f'<td data-l="Proof"><span class="grade {r["grade"]}"><span aria-hidden="true">'
+            f'{RECEIPT_GLYPH[r["grade"]]}</span> {_esc(RECEIPT_GRADE_WORD[r["grade"]])}</span></td>'
+            f'<td data-l="Result">{_receipt_verdict_cell(r)}</td></tr>')
+    return ('<table><caption class="sr">Every agreed term, what arrived, how it was proven, and the result</caption>'
+            '<thead><tr><th scope="col">Term</th><th scope="col">Agreed</th><th scope="col">Arrived</th>'
+            '<th scope="col">Proof</th><th scope="col">Result</th></tr></thead><tbody>' + "".join(out) +
+            "</tbody></table>")
+
+
+def _guarded_end(end: Optional[Sequence[Mapping[str, Any]]],
+                 rrows: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]]:
+    """The close's rows as the receipt page reads them (ASAG-428, one tally): a kept whose only proof is the
+    agent's own words reads not proven, so the outcome part and Your move count what the grade bar counts."""
+    from .outcome import KEPT, NOT_PROVEN
+    by_cid = {str(r.get("commitment_id")): r for r in rrows}
+    out = []
+    for x in end or ():
+        r = by_cid.get(str(x.get("commitment_id")))
+        if r is not None and x.get("status") == KEPT and r.get("verdict") == "not_proven":
+            x = dict(x, status=NOT_PROVEN, held=False, after_hold=False,
+                     reason="only the agent's own words say it arrived, and nothing has measured it yet")
+        out.append(x)
+    return out
+
+
+def _receipt_row_guarded(r: Mapping[str, Any]) -> Dict[str, Any]:
+    """Engine fix 3 on the page: a kept verdict whose only proof is the agent's own words reads not proven —
+    the page never shows a kept that rests on an ungraded self-report (H-A's failure bar)."""
+    if r.get("verdict") == "kept" and r.get("grade") == "self":
+        return dict(r, verdict="not_proven", held=False, after_hold=False)
+    return dict(r)
+
+
+def receipt_blocks(fx: Mapping[str, Any], k: Optional[Mapping[str, Any]] = None, share: bool = False,
+                   show: Sequence[str] = ()) -> str:
+    """The receipt page's own blocks (the design, ASAG-428): the headline, the chips, the two cards and the
+    every-term table with its switches. One HTML fragment, no script; every value escaped. `share`: the copy a
+    person forwards — values its sender did not choose are left out of the file, and no switches ship."""
+    rows = [_receipt_row_guarded(r) for r in fx["rows"]]
+    k = receipt_counts(rows)  # the guard counts, whatever the caller passed: one source, always
+    big, sub = _receipt_headline(k)
+    ex = ('<p class="example"><b>Example.</b> The order, the terms and the values on this page are invented to '
+          "show the design. None of it is a real run.</p>") if fx.get("example") else ""
+    controls = "" if share else (
+        '<div class="controls"><label><input type="checkbox" id="showall"> Show values on this page</label>'
+        "<span>Values are hidden until you choose. To forward a file, use <code>as-agreed board --share</code>: "
+        "values you did not choose are left out of that file.</span></div>")
+    if share:
+        controls = ('<p class="controls"><span>This copy was made to be shared. '
+                    + ("It holds the values its sender chose to show." if show else
+                       "Its values were left out by its sender.") + "</span></p>")
+    who = (f'Agreed by {_esc(fx["confirmed_by"])} at {_esc(fx["confirmed"])}, before the work started; checked '
+           "at every hand-off." if fx.get("confirmed_by") and fx.get("confirmed") else
+           (f"{_rplural(k['n'])} confirmed {_esc(fx['confirmed'])}." if fx.get("confirmed") else ""))
+    calls = (f" Checked at {_rplural(fx['calls'], 'call')}." if fx.get("calls") else "")
+    return (f'{ex}<p class="order">{_esc(fx.get("order") or "")}</p><h1>{_esc(big)}</h1>'
+            f'<p class="sub">{_esc(sub)}</p>'
+            f'<ul class="chips" aria-label="Counts">{_receipt_chips(k)}</ul>'
+            f'<div class="two"><section class="card" aria-labelledby="h-what"><h2 id="h-what">What arrived</h2>'
+            f'{_receipt_bar(k)}<p class="foot">{who}{calls}</p></section>'
+            f'<section class="card" aria-labelledby="h-proof"><h2 id="h-proof">How each term was proven</h2>'
+            f'{_receipt_grade_strip(k)}</section></div>'
+            f'<section class="card" aria-labelledby="h-terms"><h2 id="h-terms">Every term</h2>{controls}'
+            f'{_receipt_table(rows, share, show)}</section>')
+
+
+# For the invited reader (the Product owner's three items, ASAG-428 card comment of 2026-12-10): what a receipt
+# is, that not proven is said out loud, and how to start their own — their next order, no sign-up wall, no price.
+RECEIPT_READER = ('<aside class="reader" aria-labelledby="rd"><h2 id="rd">What is this page?</h2>'
+                  "<p>A receipt from As-Agreed. Before the work started, a person confirmed the terms an AI agent "
+                  "owed. At every hand-off, code checked each term against what arrived: on disk, by a meter, or "
+                  "in a tool's result. Where only the agent's own words say a term arrived, this page says "
+                  "<b>not proven</b>. Nobody graded the work.</p>"
+                  "<p><b>Run your next order this way: start from these terms.</b> In Claude Code: <code>claude "
+                  "plugin marketplace add as-agreed/as-agreed</code> then <code>claude plugin install "
+                  "as-agreed@as-agreed</code>. In Python: <code>python3 -m pip install as-agreed</code>. Open "
+                  "source (Apache-2.0); no account. The guide: asagreed.dev/agent</p></aside>")
+
+RECEIPT_CSS = """
+:root{--bg:#f7f7f5;--card:#fff;--fg:#17181a;--mu:#5c5f66;--line:#e2e2de;--kept:#1d6b2f;--changed:#8a5100;
+--lost:#a40e26;--np:#6e6e73;--acc:#2d3a8c;--keptbg:#e3f1e6;--changedbg:#fbefdc;--lostbg:#fbe3e7;--npbg:#ececee}
+@media (prefers-color-scheme:dark){:root{--bg:#121314;--card:#1c1d20;--fg:#ececec;--mu:#a6a9ae;--line:#34363a;
+--kept:#6fcf86;--changed:#f0b45c;--lost:#ff8a9a;--np:#b5b7bc;--acc:#9fb0ff;--keptbg:#16301d;--changedbg:#3a2a12;
+--lostbg:#3d1820;--npbg:#2a2b2f}}
+body{margin:0;background:var(--bg);color:var(--fg);
+font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;overflow-wrap:anywhere}
+main{max-width:1040px;margin:0 auto;padding:28px 20px 40px}
+.eyebrow{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mu);margin:0 0 6px}
+.example{border:2px dashed var(--changed);background:var(--changedbg);border-radius:10px;padding:8px 12px;
+margin:0 0 16px;font-size:14px}
+h1{font-size:34px;line-height:1.15;margin:4px 0 8px;letter-spacing:-.01em}
+.order{font-size:17px;color:var(--mu);margin:0 0 4px}
+.sub{font-size:18px;margin:0 0 16px}
+.chips{list-style:none;display:flex;flex-wrap:wrap;gap:8px;padding:0;margin:0 0 18px}
+.chip{border:1px solid var(--line);border-radius:999px;padding:3px 12px;font-size:14px;font-weight:600;
+background:var(--card)}
+.chip.kept{color:var(--kept);background:var(--keptbg)}.chip.changed{color:var(--changed)}.chip.lost{color:var(--lost)}
+.chip.not_proven{color:var(--np)}.chip.held{color:var(--changed)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin:0 0 18px}
+.card h2,.reader h2{font-size:17px;margin:0 0 10px}
+.vbar,.gbar{display:flex;height:18px;border-radius:6px;overflow:hidden;gap:2px;margin:0 0 10px}
+.seg.kept{background:var(--kept)}
+.seg.changed{background:repeating-linear-gradient(135deg,var(--changed) 0 6px,transparent 6px 9px)}
+.seg.lost{background:repeating-linear-gradient(45deg,var(--lost) 0 3px,transparent 3px 6px)}
+.seg.not_proven{background:radial-gradient(var(--np) 1.6px,transparent 1.8px) 0 0/7px 7px}
+.gseg.disk{background:var(--acc)}.gseg.meter{background:color-mix(in srgb,var(--acc) 65%,var(--card))}
+.gseg.tool{background:color-mix(in srgb,var(--acc) 40%,var(--card))}.gseg.person{background:var(--np)}
+.gseg.self{background:radial-gradient(var(--np) 1.6px,transparent 1.8px) 0 0/7px 7px}
+.glegend{list-style:none;display:flex;flex-wrap:wrap;gap:6px 18px;padding:0;margin:0;font-size:14px;color:var(--mu)}
+.glegend b{color:var(--fg)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.controls{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;font-size:14px;color:var(--mu);margin:0 0 10px}
+.controls label{color:var(--fg);font-weight:600}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+thead th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--mu)}
+tbody th{font-weight:600}
+.rowsw{display:block;font-weight:400;font-size:12px;color:var(--mu);margin-top:4px}
+.call{display:block;font-size:12px;color:var(--mu)}
+.grade{white-space:nowrap;font-size:14px}.grade.self{color:var(--np);font-style:italic}
+.word{font-weight:700}.word.kept{color:var(--kept)}.word.changed{color:var(--changed)}.word.lost{color:var(--lost)}
+.word.not_proven{color:var(--np)}
+.then{display:block;font-size:13px;color:var(--mu)}
+.vv{display:none}.vh{color:var(--mu);font-style:italic}
+body:has(#showall:checked) .vv,tr:has(.rowsw input:checked) .vv{display:inline}
+body:has(#showall:checked) .vh[aria-hidden],tr:has(.rowsw input:checked) .vh[aria-hidden]{display:none}
+.share .vv{display:inline}
+.reader{border:1px solid var(--acc);border-radius:14px;padding:18px 20px;margin:24px 0 12px;background:var(--card)}
+code{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--npbg);padding:1px 5px;border-radius:5px}
+.foot{font-size:13px;color:var(--mu)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+input:focus-visible,a:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+@media (max-width:700px){h1{font-size:26px}.two{grid-template-columns:1fr}
+thead{display:none}table,tbody,th,td{display:block}tr{display:grid;grid-template-columns:1fr 1fr;gap:2px 12px;
+border:1px solid var(--line);border-radius:12px;padding:8px 12px;margin:0 0 10px;background:var(--card)}
+th,td{border:0;padding:4px 0}tbody th{grid-column:1 / -1}
+td::before{content:attr(data-l);display:block;font-size:11px;letter-spacing:.06em;text-transform:uppercase;
+color:var(--mu)}}
+"""
+
+
+def receipt_page(fx: Mapping[str, Any], share: bool = False, show: Sequence[str] = ()) -> str:
+    """The receipt page, whole: the design's local page, and with `share` the copy a person forwards. One file;
+    no script; nothing loaded from outside; every value escaped."""
+    k = receipt_counts(fx["rows"])
+    body = (f'<main class="{"share" if share else "local"}">'
+            f'<p class="eyebrow">As-Agreed · receipt · {_esc(fx.get("version") or "")} · built '
+            f'{_esc(fx.get("built") or "")}</p>'
+            + receipt_blocks(fx, k, share, show) + RECEIPT_READER
+            + f'<p class="foot">Record fingerprint <code>{_esc(fx.get("fingerprint") or "")}</code>. Each verdict '
+              "and what arrived come from the same call. This page is one file; it loads nothing and sends "
+              "nothing.</p></main>")
+    big, _ = _receipt_headline(k)
+    return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
+            f'content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark">'
+            f"<title>As-Agreed receipt: {_esc(big)}</title><style>{RECEIPT_CSS}</style></head><body>{body}"
+            f"</body></html>")
+
+
+RECEIPT_CARD_CSS = """
+body{margin:0;width:1200px;height:630px;background:#f7f7f5;color:#17181a;
+font:20px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+.c{box-sizing:border-box;width:1200px;height:630px;padding:56px 64px;display:flex;flex-direction:column;
+border-top:14px solid #2d3a8c;position:relative}
+.top{font-size:20px;letter-spacing:.1em;text-transform:uppercase;color:#5c5f66}
+.ex{position:absolute;top:40px;right:64px;border:3px dashed #8a5100;color:#8a5100;font-weight:700;padding:4px 14px;
+border-radius:10px;background:#fbefdc}
+h1{font-size:64px;line-height:1.05;margin:26px 0 14px;letter-spacing:-.02em;max-width:1000px}
+.sub{font-size:26px;color:#3a3c41;margin:0 0 30px;max-width:1040px}
+.vbar{display:flex;height:34px;border-radius:8px;overflow:hidden;gap:3px;margin:0 0 14px}
+.seg.kept{background:#1d6b2f}
+.seg.changed{background:repeating-linear-gradient(135deg,#8a5100 0 10px,transparent 10px 15px)}
+.seg.lost{background:repeating-linear-gradient(45deg,#a40e26 0 5px,transparent 5px 10px)}
+.seg.not_proven{background:radial-gradient(#6e6e73 2.6px,transparent 2.9px) 0 0/11px 11px}
+.legend{display:flex;gap:28px;font-size:22px;font-weight:600}
+.kept{color:#1d6b2f}.changed{color:#8a5100}.lost{color:#a40e26}.np{color:#6e6e73}
+.foot{margin-top:auto;display:flex;justify-content:space-between;font-size:20px;color:#5c5f66}
+.foot b{color:#17181a}
+"""
+
+
+def receipt_card(fx: Mapping[str, Any]) -> str:
+    """The 1200×630 share image's source (the design's stretch goal): the headline, the sub-line, the verdict
+    bar and the legend, no term and no value. Screenshot it to PNG, or ship the file and the PNG waits."""
+    k = receipt_counts(fx["rows"])
+    big, sub = _receipt_headline(k)
+    leg = [f'<span class="kept">Kept as agreed {k["kept"]}</span>']
+    for key, cls, w in (("held", "changed", "Held"), ("changed", "changed", "Changed"), ("lost", "lost", "Lost"),
+                        ("not_proven", "np", "Not proven")):
+        if k[key]:
+            leg.append(f'<span class="{cls}">{w} {k[key]}</span>')
+    ex = '<div class="ex">Example · invented</div>' if fx.get("example") else ""
+    return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><style>{RECEIPT_CARD_CSS}</style>'
+            f'</head><body><div class="c">{ex}<div class="top">As-Agreed · receipt</div><h1>{_esc(big)}</h1>'
+            f'<p class="sub">{_esc(sub)}</p>{_receipt_bar(k)}<div class="legend">{"".join(leg)}</div>'
+            f'<div class="foot"><span>Checked by code against the terms a person confirmed. No score.</span>'
+            f"<b>asagreed.dev</b></div></div></body></html>")
+
+
+def board_main(ledger: str, out: Optional[str] = None, share: Optional[str] = None, card: Optional[str] = None,
+               show: Optional[str] = None) -> int:
+    """`as-agreed board <ledger.jsonl> [--out <page.html>] [--share <file.html> [--show all|term,...]] "
+    "[--card <image-source.html>]` (ASAG-428): the receipt page of the run's close, built the way the close
+    itself builds it — the verdicts are read from the run folder's receipts by `outcome.classify`, the same
+    rows the close line counts. No close yet (no receipts): exit 2, nothing is invented. The share copy leaves
+    out of its file every value its sender did not choose; the local page hides them with CSS only."""
+    from . import outcome
+    from .capture import record_sha256
+    path = os.path.abspath(ledger)
+    run = os.path.dirname(path)
+    folder = os.path.dirname(os.path.dirname(run))  # the record folder (.as-agreed), as board_page names it
+    project = os.path.dirname(folder)  # the folder the record and its checks are read under
+    try:
+        rows = read_rows(path)
+    except OSError as e:
+        print(f"as-agreed board: {ledger} cannot be read: {e.strerror or e}", file=sys.stderr)
+        return 2
+    rec, binding = record_of(project)
+    if rec is None or not confirmed(rec):
+        print("as-agreed board: the record in this folder is missing or not confirmed; nothing to show",
+              file=sys.stderr)
+        return 2
+    receipts_path = os.path.join(run, outcome.RECEIPTS)
+    if not os.path.exists(receipts_path):
+        print("as-agreed board: no close yet: no receipts in the run folder; share the page after the task ends",
+              file=sys.stderr)
+        return 2
+    with open(receipts_path, encoding="utf-8") as f:
+        receipt_rows_ = [json.loads(x) for x in f if x.strip()]
+    if not receipt_rows_:
+        print("as-agreed board: no close yet: no hand-off was checked", file=sys.stderr)
+        return 2
+    end = outcome.classify(rec, receipt_rows_, root=project, binding=binding)
+    calls_seen = sorted({c for c in (_call_of(r.get("link")) for r in rows
+                                     if r.get("kind") == "verdict" and r.get("unit_kind") == "commitment")
+                         if c is not None})
+    fx = {"rows": receipt_rows(rows, record=rec, binding=binding, end=end),
+          "order": str(rec.get("order") or ""),
+          "confirmed": str(rec.get("confirmed_at") or "")[:16].replace("T", " "),
+          "confirmed_by": str(rec.get("confirmed_by") or ""),
+          "built": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+          "version": _version_surfaces(folder).get("version") or LOCAL,
+          "calls": len(calls_seen), "fingerprint": record_sha256(rec)[:12], "example": False}
+    chosen = ("all",) if show == "all" else tuple(x for x in (show or "").split(",") if x.strip())
+    written = []
+    try:
+        for target, text in ((out or os.path.join(run, "receipt.html"), receipt_page(fx)),
+                             (share, receipt_page(fx, share=True, show=chosen) if share else None),
+                             (card, receipt_card(fx) if card else None)):
+            if target and text is not None:
+                with open(target, "w", encoding="utf-8") as f:
+                    f.write(text)
+                written.append(target)
+    except OSError as e:
+        print(f"as-agreed board: the page could not be written: {e.strerror or e}", file=sys.stderr)
+        return 2
+    print("wrote " + ", ".join(written))
+    return 0
 
 
 def run_folder(root: str, session: Any, record: Optional[str] = None) -> str:

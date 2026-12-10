@@ -101,6 +101,16 @@ def main(argv: Optional[List[str]] = None) -> int:
     bd.add_argument("--board-temp", action="store_true",
                     help="the Board button's call: read the ledger only as a regular file, never through a link, write "
                          "the page to a new private temporary file and give its path in the JSON as `board`")
+    brd = sub.add_parser("board", help="the receipt page people forward (ASAG-428), from a run's close: the local "
+                                       "page with the values hidden, and with --share the copy a person forwards")
+    brd.add_argument("ledger")
+    brd.add_argument("--out", default=None, help="the local page here (default: receipt.html in the run folder)")
+    brd.add_argument("--share", default=None, help="write the share copy here: every value its sender did not "
+                                                   "choose is left out of the file")
+    brd.add_argument("--show", default=None, help="with --share: all, or comma-separated term names whose values "
+                                                  "the copy holds")
+    brd.add_argument("--card", default=None, help="write the 1200x630 share image's source here (the PNG waits "
+                                                  "for a screenshot)")
     sh = sub.add_parser("show", help="each term of the record with its value, the person's words (`said`) and its "
                                      "marks, before the person confirms (see as_agreed/capture.py)")
     sh.add_argument("folder", nargs="?", default=None, help="the folder that holds record.json, or its parent; "
@@ -199,6 +209,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     if a.cmd == "band":
         from .band import main as band
         return band(a.ledger, a.board, a.board_temp)
+    if a.cmd == "board":
+        from .band import board_main
+        return board_main(a.ledger, out=a.out, share=a.share, card=a.card, show=a.show)
     if a.cmd in ("show", "confirm"):
         from . import capture
         code, text = (capture.show if a.cmd == "show" else capture.confirm)(a.folder)
