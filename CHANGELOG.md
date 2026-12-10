@@ -1,7 +1,8 @@
 # Changes
 
-## 0.4.0 (batch, not released)
+## 0.4.0, 2026-12-10
 
+- One count on every surface (ASAG-439). The Board, its drawing, the band, the close line, the run report and the hook line give the same count. A term whose only proof is the agent's own words reads not proven there too. So you may see fewer terms kept than in 0.3.9. A change the person allowed reads changed.
 - The map says what its counts are. The page on sending a map and the text gate in `docs/reference.md` carry a label. A word list reads each claim's status, and no second reader has checked that list. So the counts show where to look; they are not a measurement (ASAG-429). The page's sentences are shorter, to pass the public word check.
 - A term the record forbids is named as a prohibition wherever it shows (ASAG-423). The band and the Board read "Pay the refund (must not)". So does the line the Board offers to type. The walk had found a must-not shown as its opposite. The Statement's wording is now the one wording.
 - The close keeps the version, update and two-copies lines in band.json. The band redraws when the turn ends. So the close's own line, such as "Nothing waits on you", shows without the person typing first.
