@@ -212,7 +212,7 @@ class CountersCarryMeaning(Base):
         self.write_record(rec)
         binding_json = json.loads((self.folder / "binding.json").read_text(encoding="utf-8"))
         s = state([], record=rec, binding=binding_json)
-        self.assertEqual(s["labels"][0], "2 checks are waiting", s["labels"])
+        self.assertEqual(s["labels"][0], "Watching 2 agreed terms", s["labels"])  # ASAG-435 item D2 (S4)
         self.assertNotIn("Kept as agreed 0 of", s["labels"][0])
 
     def test_a_band_of_only_holds_says_the_steps_stopped_and_nothing_is_needed(self):

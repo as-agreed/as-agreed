@@ -141,8 +141,8 @@ def state(rows: Iterable[Mapping[str, Any]], mode: Optional[str] = None, record:
     elif held and not through:  # ASAG-371: a hold is the fix in progress, never a naked zero
         labels = [f"Held {held} of {n} — the steps stopped before they took effect; nothing needed from you",
                   f"unchecked {open_}"]
-    elif not through:  # ASAG-371: nothing decided yet — the counter says what the checks are doing
-        labels = [f"{n} check{'s' if n != 1 else ''} {'are' if n != 1 else 'is'} waiting",
+    elif not through:  # ASAG-371: nothing decided yet; ASAG-435 item D2 (S4): the counter names what is watched
+        labels = [f"Watching {n} agreed term{'s' if n != 1 else ''}",
                   f"held {held}", f"unchecked {open_}"]
     else:  # a real zero: a change took effect that no hold stopped, and the count says so
         labels = [f"Kept as agreed {kept} of {n}", f"held {held}", f"unchecked {open_}"]
@@ -196,8 +196,8 @@ def _state_by_record(rows: List[Dict[str, Any]], mode: Optional[str], record: Ma
     elif count["held"] and not through:  # ASAG-371: a hold is the fix in progress, never a naked zero
         labels = [f"Held {count['held']} of {n} — the steps stopped before they took effect; nothing needed from "
                   f"you", f"unchecked {count['unchecked']}", f"not due yet {count[NOT_DUE]}"]
-    elif not through:  # ASAG-371: nothing decided yet — the counter says what the checks are doing
-        labels = [f"{n} check{'s' if n != 1 else ''} {'are' if n != 1 else 'is'} waiting", f"held {count['held']}",
+    elif not through:  # ASAG-371: nothing decided yet; ASAG-435 item D2 (S4): the counter names what is watched
+        labels = [f"Watching {n} agreed term{'s' if n != 1 else ''}", f"held {count['held']}",
                   f"unchecked {count['unchecked']}", f"not due yet {count[NOT_DUE]}"]
     else:  # a real zero: a change took effect that no hold stopped, and the count says so
         labels = [f"Kept as agreed {count['kept']} of {n}", f"held {count['held']}",

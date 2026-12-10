@@ -46,17 +46,25 @@ async function version($: EngineInterface): Promise<string> {
 // project, and the record: none, received, drafted or recorded. Asked only while the task has no band file yet.
 // ASAG-423 item 1 (V3): the same one call returns the align line, so a second copy at another version is named
 // on the band from the first screen.
+// ASAG-435 item D5 (band-words S11): when the library does not answer — no python3, a crash, a timeout, no plugin
+// folder — the stage is `not-running`, never the "on" words: the band must not promise what nothing checks.
 async function stageOf($: EngineInterface): Promise<{ stage: string; update: string }> {
   const plugin = (await $.process.hookEnv()).CLAUDE_PLUGIN_ROOT
-  if (plugin === undefined || plugin === '') return { stage: '', update: '' }
-  const ran = await $.process.run(
-    ['python3', '-m', 'as_agreed', 'mode', '--stage', '--json', '--project', await $.session.root()],
-    {
-      cwd: `${plugin}/src`,
-      timeoutMs: 30000,
-    },
-  )
-  const out = ran.exitCode === 0 ? ran.stdout.trim() : ''
+  if (plugin === undefined || plugin === '') return { stage: 'not-running', update: '' }
+  let ran
+  try {
+    ran = await $.process.run(
+      ['python3', '-m', 'as_agreed', 'mode', '--stage', '--json', '--project', await $.session.root()],
+      {
+        cwd: `${plugin}/src`,
+        timeoutMs: 30000,
+      },
+    )
+  } catch {
+    return { stage: 'not-running', update: '' } // a timeout, or a run the engine could not start
+  }
+  if (ran.exitCode !== 0) return { stage: 'not-running', update: '' }
+  const out = ran.stdout.trim()
   try {
     const v: unknown = JSON.parse(out)
     const stage = typeof (v as { stage?: unknown })?.stage === 'string' ? (v as { stage: string }).stage : ''
@@ -71,8 +79,13 @@ async function stageOf($: EngineInterface): Promise<{ stage: string; update: str
 const IDLE_LINE: Record<string, string> = {
   received: '· task received · the agent writes down the terms before the work',
   drafted: '· terms drafted · nothing runs until you confirm · tell the agent "confirm", then Allow',
+  // ASAG-435 item D5 (S11): the only state where the plugin runs and nothing checks — it says so.
+  'not-running': '· not checking: the As-Agreed library did not run · /as-agreed:update',
+  // ASAG-435 item D4 (S10): the band file is there but cannot be read — never no band.
+  unreadable: `· on · this task's band could not be read · Board shows what was recorded`,
 }
-const NOTHING_SAID = '· no record in this folder yet · say your task with its limit or date'
+// ASAG-435 item D1 (S1): the words name that the plugin is on first.
+const NOTHING_SAID = '· on · nothing agreed here yet · give a task with a limit or a date'
 
 // The record's mode (.as-agreed/mode.json); none, or one that cannot be read, is Watch, as the hook reads it (D-402).
 async function readMode($: EngineInterface): Promise<Mode> {
@@ -87,7 +100,7 @@ async function readMode($: EngineInterface): Promise<Mode> {
 
 // A project with a record shows the band from the start, with its mode; a task with no checked step shows the mode
 // alone. A project with no record shows the idle line, so the person sees As-Agreed is on (ASAG-303). A band file that
-// cannot be read shows no band.
+// cannot be read draws the could-not-be-read line (ASAG-435 item D4, S10): the band never goes blank.
 async function refresh($: EngineInterface) {
   const text = await $.fs.read(`${await folder($)}/band.json`).catch(() => '')
   let next: Band | null = null
@@ -97,14 +110,20 @@ async function refresh($: EngineInterface) {
   } catch {
     next = null
   }
+  if (next === null && text !== '') {
+    // ASAG-435 item D4 (S10): a band file that cannot be read still draws a band, in its own words.
+    next = { labels: [], terms: 0, kept: 0, held: 0, changed_not_held: 0, unchecked: 0, why: '', redone: 0,
+             idle: true, stage: 'unreadable' }
+  }
   if (next === null && text === '') {
     const bound = await $.fs.read(`${await $.session.root()}/.as-agreed/binding.json`).then(
       () => true,
       () => false,
     )
     next = { labels: [], terms: 0, kept: 0, held: 0, changed_not_held: 0, unchecked: 0, why: '', redone: 0 }
-    const info = await stageOf($).catch(() => ({ stage: '', update: '' }))
-    if (!bound || info.stage === 'drafted')
+    const info = await stageOf($).catch(() => ({ stage: 'not-running', update: '' }))
+    // ASAG-435 item D5 (S11): the library did not answer — the not-checking line draws whatever the folder holds.
+    if (!bound || info.stage === 'drafted' || info.stage === 'not-running')
       next = { ...next, idle: true, stage: info.stage, version: await version($).catch(() => '') }
     if (info.update) next = { ...next, update: info.update } // ASAG-423 item 1: the align line, from the same call
   }

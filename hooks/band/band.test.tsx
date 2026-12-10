@@ -32,7 +32,7 @@ const BAND = {
 type Ran = { argv: string[]; cwd?: string }
 const CYCLE = ['proactive', 'ask', 'watch']
 const BINDING = { [`${ROOT}/.as-agreed/binding.json`]: '{"steps": []}' }
-type Setup = { root?: string; os?: string; page?: string; built?: number; stage?: string; stageJson?: string; env?: Record<string, string>; opened?: number }
+type Setup = { root?: string; os?: string; page?: string; built?: number; stage?: string; stageJson?: string; env?: Record<string, string>; opened?: number; stageFail?: number; noRoot?: boolean }
 // ASAG-423 item 1 (V3): the align line the library returns with the stage, when a second copy sits at another version
 const ALIGN = "Two copies of As-Agreed disagree: this one is 0.3.9, the terminal's as-agreed is 0.3.7. Align both in a terminal: claude plugin update as-agreed and python3 -m pip install -U as-agreed; then as-agreed --version and the band's version agree."
 
@@ -51,7 +51,7 @@ function engine(on: On, files: Record<string, string>, setup: Setup = {}) {
     return text !== undefined ? { value: text } : { deny: 'no such file' }
   })
   on('env.get', (_, e) => ({ value: e.name === 'OS' ? setup.os : setup.env?.[e.name] }))
-  on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_ROOT: PLUGIN } }))
+  on('process.hookEnv', () => ({ value: setup.noRoot ? {} : { CLAUDE_PLUGIN_ROOT: PLUGIN } }))
   on('ui.toast', (_, e) => {
     toasts.push(e.text)
     return { value: undefined }
@@ -59,10 +59,12 @@ function engine(on: On, files: Record<string, string>, setup: Setup = {}) {
   on('process.run', (_, e) => {
     if (e.argv[3] === 'mode' && e.argv[4] === '--stage') {
       staged.push({ argv: [...e.argv], cwd: e.init?.cwd })
-      const stdout = e.argv.includes('--json')
+      // ASAG-435 item D5: a failed run stands for the library not answering (no python3, a crash, a timeout).
+      const failed = setup.stageFail !== undefined
+      const stdout = failed ? '' : e.argv.includes('--json')
         ? `${JSON.stringify({ stage: setup.stage ?? 'none', update: setup.stageJson ?? '' })}\n`
         : `${setup.stage ?? 'none'}\n`
-      return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+      return { value: { exitCode: failed ? setup.stageFail : 0, stdout, stderr: failed ? 'boom\n' : '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
     ran.push({ argv: [...e.argv], cwd: e.init?.cwd })
     if (e.argv[3] === 'mode') {
@@ -186,12 +188,17 @@ test("where the system's opener fails (a container), the toast gives the page's 
   expect(toasts).toEqual([`the Board is at ${PAGE}. Open it in a browser on this machine.`])
 })
 
-test('a file that is not the band shows no band', async ($, on) => {
+// ASAG-435 item D4 (band-words S10): a band file that cannot be read still shows a band — the could-not-be-read
+// line, with Board — never no band at all.
+const UNREADABLE = `· on · this task's band could not be read · Board shows what was recorded`
+
+test('a file that is not the band shows the could-not-be-read line', async ($, on) => {
   engine(on, { [`${FOLDER}/band.json`]: '{"labels": ' })
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
 
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect(await ui.find({ type: 'Button', key: 'board' })).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: UNREADABLE }))?.text).toBe(UNREADABLE)
+  expect((await ui.find({ type: 'Button', key: 'board' }))?.text).toBe('Board ↗')
   await ui.unmount()
 })
 
@@ -248,7 +255,8 @@ test('/as-agreed run by anything but the person changes nothing', async ($, on) 
 })
 
 // ASAG-303 (slice B1 of ASAG-257): a folder with no record shows that As-Agreed is on, its mode and the next step.
-const IDLE = ['As-Agreed ·', '· no record in this folder yet · say your task with its limit or date'] as const
+// ASAG-435 item D1 (band-words S1): the words now name that the plugin is on first.
+const IDLE = ['As-Agreed ·', '· on · nothing agreed here yet · give a task with a limit or a date'] as const
 
 test('an empty project folder shows the idle line, the mode button, Watch, and Board', async ($, on) => {
   engine(on, {})
@@ -405,8 +413,9 @@ test('the band redraws when the turn ends', async ($, on) => {
 })
 
 // ASAG-423 item 5 (N4): right after the confirm (the hook writes band.json, tests/test_confirm_ask.py) the band
-// counts the record — "3 checks are waiting · … · not due yet 3" — never the mode alone.
-const WAITING = {"labels": ["3 checks are waiting", "held 0", "unchecked 0", "not due yet 3"], "terms": 3, "kept": 0, "held": 0, "changed_not_held": 0, "unchecked": 0, "why": "3 terms not due yet: each is checked at the step that owes it · Board shows which", "passed_on": 0, "no_result": 0, "labels_passed": [], "mode": "watch", "labels_mode": ["Watch · nothing stopped"], "redone": 0}
+// counts the record — "Watching 3 agreed terms · … · not due yet 3" — never the mode alone. ASAG-435 item D2
+// (band-words S4): the first label names what is watched.
+const WAITING = {"labels": ["Watching 3 agreed terms", "held 0", "unchecked 0", "not due yet 3"], "terms": 3, "kept": 0, "held": 0, "changed_not_held": 0, "unchecked": 0, "why": "3 terms not due yet: each is checked at the step that owes it · Board shows which", "passed_on": 0, "no_result": 0, "labels_passed": [], "mode": "watch", "labels_mode": ["Watch · nothing stopped"], "redone": 0}
 
 test('a confirmed record with no checked step draws a count, never the mode alone', async ($, on) => {
   engine(on, { ...BINDING, [`${FOLDER}/band.json`]: JSON.stringify(WAITING) })
@@ -445,6 +454,29 @@ test('with nothing said yet the idle line is as before', async ($, on) => {
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
   expect((await ui.find({ type: 'Text', text: IDLE[1] }))?.text).toBe(IDLE[1])
+  await ui.unmount()
+})
+
+// ASAG-435 item D5 (band-words S11): when the library does not answer (no python3, a crash, a timeout), the band
+// must never read as "on" while nothing checks — it names it and points at /as-agreed:update.
+const NOT_CHECKING = '· not checking: the As-Agreed library did not run · /as-agreed:update'
+
+test('when the library does not answer, the idle line says nothing is checked', async ($, on) => {
+  engine(on, {}, { stageFail: 1 })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: NOT_CHECKING }))?.text).toBe(NOT_CHECKING)
+  expect(await ui.find({ type: 'Text', text: IDLE[1] })).toBeUndefined()
+  expect((await ui.find({ type: 'Button', key: 'board' }))?.text).toBe('Board ↗')
+  await ui.unmount()
+})
+
+test('with no plugin folder, the idle line says nothing is checked too', async ($, on) => {
+  engine(on, {}, { noRoot: true })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: NOT_CHECKING }))?.text).toBe(NOT_CHECKING)
+  expect(await ui.find({ type: 'Text', text: IDLE[1] })).toBeUndefined()
   await ui.unmount()
 })
 

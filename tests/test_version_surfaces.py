@@ -140,7 +140,7 @@ class Band(Temp):
         out.update(version.surfaces(str(self.folder)))
         self.assertEqual(out["version"], version.installed())
         self.assertEqual(out["update"], "")
-        self.assertIn("check is waiting", out["labels"][0])  # ASAG-371: the counter says what waits
+        self.assertEqual("Watching 1 agreed term", out["labels"][0])  # ASAG-371: never a naked 0 of N; D2 (S4), ASAG-435
 
     def test_band_json_carries_the_line_when_a_newer_version_is_cached(self):
         self.cache(**{"latest": "9.9.9", "fixes": "a glued unit is read"})
