@@ -217,6 +217,8 @@ python3 ledger.py run examples/planted-failure --against-all --only hedged,not_f
 
 ![The flow picture of the planted-failure example](https://raw.githubusercontent.com/as-agreed/as-agreed/main/examples/planted-failure/flow.svg)
 
+**Not validated.** The text gate and its picture read each claim's status from its wording, by a word list. No second reader has checked that list. So its counts show where to look. They are not a measurement.
+
 ## Its limits
 
 It compares only the fields that you declare, and it does not read a field from text. A declared value in English number words counts as its number, so "three" is 3. If a value is below an agreed minimum, the result is `WIDENED`. If a key such as `done` has `false` where `true` was agreed, the result is `WEAKENED`. The hook checks only the tool calls in the binding. It does not stop a change to `.as-agreed/` that a file tool does not make. It reads `.as-agreed/` in the folder where Claude Code starts, or the folder that `AS_AGREED_RECORD` or `.as-agreed-record` names. The hook checks each call alone, so it does not hold a term that an earlier call lost. The band keeps the values of each checked call in `runs/`, next to the record that the hook found. They stay on this machine until you delete that folder.
