@@ -4,9 +4,9 @@ import type { Engine } from 'claude-code/testing'
 
 // The states src/as_agreed/band.py writes for tests/fixtures/band/<case>.ledger.jsonl; tests/test_band.py checks
 // that these three lines stay what Python writes.
-const KEPT = {"labels": ["Kept as agreed 2 of 2", "held 0", "unchecked 0"], "terms": 2, "kept": 2, "held": 0, "changed_not_held": 0, "unchecked": 0, "why": "Nothing waits on you · Board shows the proof", "passed_on": 0, "no_result": 0, "labels_passed": [], "mode": "proactive", "labels_mode": ["Proactive · fixes breaks"], "redone": 0}
-const HELD = {"labels": ["Kept as agreed 1 of 2", "held 1", "unchecked 0"], "terms": 2, "kept": 1, "held": 1, "changed_not_held": 0, "unchecked": 0, "why": "Held — I'm fixing it; nothing needed from you: amount: 19800 where at most 18400 USD was agreed", "passed_on": 0, "no_result": 0, "labels_passed": [], "mode": "proactive", "labels_mode": ["Proactive · fixes breaks", "redone 1"], "redone": 1}
-const UNCHECKED = {"labels": ["Kept as agreed 1 of 2", "held 0", "unchecked 1"], "terms": 2, "kept": 1, "held": 0, "changed_not_held": 0, "unchecked": 1, "why": "1 term waits for your read: amount", "passed_on": 0, "no_result": 0, "labels_passed": [], "mode": "proactive", "labels_mode": ["Proactive · fixes breaks"], "redone": 0}
+const KEPT = {"labels": ["Watching 2 agreed terms", "held 0", "unchecked 2"], "terms": 2, "kept": 0, "held": 0, "changed_not_held": 0, "unchecked": 2, "why": "2 terms wait for your read; the first: act", "passed_on": 0, "no_result": 0, "labels_passed": [], "mode": "proactive", "labels_mode": ["Proactive · fixes breaks"], "redone": 0}
+const HELD = {"labels": ["Held 1 of 2 — the steps stopped before they took effect; nothing needed from you", "unchecked 1"], "terms": 2, "kept": 0, "held": 1, "changed_not_held": 0, "unchecked": 1, "why": "Held — I'm fixing it; nothing needed from you: amount: 19800 where at most 18400 USD was agreed", "passed_on": 0, "no_result": 0, "labels_passed": [], "mode": "proactive", "labels_mode": ["Proactive · fixes breaks", "redone 1"], "redone": 1}
+const UNCHECKED = {"labels": ["Watching 2 agreed terms", "held 0", "unchecked 2"], "terms": 2, "kept": 0, "held": 0, "changed_not_held": 0, "unchecked": 2, "why": "2 terms wait for your read; the first: act", "passed_on": 0, "no_result": 0, "labels_passed": [], "mode": "proactive", "labels_mode": ["Proactive · fixes breaks"], "redone": 0}
 
 const ROOT = '/project'
 const SESSION = 'fixture-held'
@@ -32,9 +32,9 @@ const BAND = {
 type Ran = { argv: string[]; cwd?: string }
 const CYCLE = ['proactive', 'ask', 'watch']
 const BINDING = { [`${ROOT}/.as-agreed/binding.json`]: '{"steps": []}' }
-type Setup = { root?: string; os?: string; page?: string; built?: number; stage?: string; stageJson?: string; env?: Record<string, string>; opened?: number }
+type Setup = { root?: string; os?: string; page?: string; built?: number; stage?: string; stageJson?: string; stageLast?: { run: string; labels: string[]; why: string }; env?: Record<string, string>; opened?: number; stageFail?: number; noRoot?: boolean }
 // ASAG-423 item 1 (V3): the align line the library returns with the stage, when a second copy sits at another version
-const ALIGN = "Two copies of As-Agreed disagree: this one is 0.3.9, the terminal's as-agreed is 0.3.7. Align both in a terminal: claude plugin update as-agreed and python3 -m pip install -U as-agreed; then as-agreed --version and the band's version agree."
+const ALIGN = "Two copies of As-Agreed disagree: this one is 0.3.9, the terminal's as-agreed is 0.3.7. Align both in a terminal: claude plugin marketplace update as-agreed, then claude plugin update as-agreed and python3 -m pip install -U as-agreed; then as-agreed --version and the band's version agree."
 
 // Nothing sits beneath the plugin: these hooks stand for the engine, the project's files and the library's command.
 function engine(on: On, files: Record<string, string>, setup: Setup = {}) {
@@ -45,12 +45,13 @@ function engine(on: On, files: Record<string, string>, setup: Setup = {}) {
   on('session.id', () => ({ value: SESSION }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('prompt.submit', (_, e) => ({ text: (e as { text?: string }).text ?? '' }))
+  on('turn.complete', () => ({ text: 'turn ended' }))
   on('fs.read', (_, e) => {
     const text = files[e.path]
     return text !== undefined ? { value: text } : { deny: 'no such file' }
   })
   on('env.get', (_, e) => ({ value: e.name === 'OS' ? setup.os : setup.env?.[e.name] }))
-  on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_ROOT: PLUGIN } }))
+  on('process.hookEnv', () => ({ value: setup.noRoot ? {} : { CLAUDE_PLUGIN_ROOT: PLUGIN } }))
   on('ui.toast', (_, e) => {
     toasts.push(e.text)
     return { value: undefined }
@@ -58,10 +59,13 @@ function engine(on: On, files: Record<string, string>, setup: Setup = {}) {
   on('process.run', (_, e) => {
     if (e.argv[3] === 'mode' && e.argv[4] === '--stage') {
       staged.push({ argv: [...e.argv], cwd: e.init?.cwd })
-      const stdout = e.argv.includes('--json')
-        ? `${JSON.stringify({ stage: setup.stage ?? 'none', update: setup.stageJson ?? '' })}\n`
+      // ASAG-435 item D5: a failed run stands for the library not answering (no python3, a crash, a timeout).
+      const failed = setup.stageFail !== undefined
+      const stdout = failed ? '' : e.argv.includes('--json')
+        ? `${JSON.stringify({ stage: setup.stage ?? 'none', update: setup.stageJson ?? '',
+                              ...(setup.stageLast ? { last: setup.stageLast } : {}) })}\n`
         : `${setup.stage ?? 'none'}\n`
-      return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+      return { value: { exitCode: failed ? setup.stageFail : 0, stdout, stderr: failed ? 'boom\n' : '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
     ran.push({ argv: [...e.argv], cwd: e.init?.cwd })
     if (e.argv[3] === 'mode') {
@@ -185,12 +189,17 @@ test("where the system's opener fails (a container), the toast gives the page's 
   expect(toasts).toEqual([`the Board is at ${PAGE}. Open it in a browser on this machine.`])
 })
 
-test('a file that is not the band shows no band', async ($, on) => {
+// ASAG-435 item D4 (band-words S10): a band file that cannot be read still shows a band — the could-not-be-read
+// line, with Board — never no band at all.
+const UNREADABLE = `· on · this task's band could not be read · Board shows what was recorded`
+
+test('a file that is not the band shows the could-not-be-read line', async ($, on) => {
   engine(on, { [`${FOLDER}/band.json`]: '{"labels": ' })
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
 
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect(await ui.find({ type: 'Button', key: 'board' })).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: UNREADABLE }))?.text).toBe(UNREADABLE)
+  expect((await ui.find({ type: 'Button', key: 'board' }))?.text).toBe('Board ↗')
   await ui.unmount()
 })
 
@@ -247,7 +256,8 @@ test('/as-agreed run by anything but the person changes nothing', async ($, on) 
 })
 
 // ASAG-303 (slice B1 of ASAG-257): a folder with no record shows that As-Agreed is on, its mode and the next step.
-const IDLE = ['As-Agreed ·', '· no record in this folder yet · say your task with its limit or date'] as const
+// ASAG-435 item D1 (band-words S1): the words now name that the plugin is on first.
+const IDLE = ['As-Agreed ·', '· on · nothing agreed here yet · give a task with a limit or a date'] as const
 
 test('an empty project folder shows the idle line, the mode button, Watch, and Board', async ($, on) => {
   engine(on, {})
@@ -355,6 +365,56 @@ test('the idle band draws the align line the library returns', async ($, on) => 
   await ui.unmount()
 })
 
+// ASAG-423 fix run 2, item 5 (slice item 8, walk-2 moment 10): a new session in a folder whose order closed
+// draws the newest run's tally, marked "last run:", and Board opens that run's ledger.
+test('a new session after a close draws the last run tally, and Board opens that run', async ($, on) => {
+  const { ran, staged } = engine(on, { ...BINDING, [`${ROOT}/.as-agreed/runs/old/band.json`]: JSON.stringify(KEPT) },
+    { stage: 'recorded', stageLast: { run: 'old', labels: KEPT.labels, why: KEPT.why, folder: `${ROOT}/.as-agreed` } })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: `last run: ${KEPT.labels[0]}` }))?.text)
+    .toBe(`last run: ${KEPT.labels[0]}`)
+  expect((await ui.find({ type: 'Text', text: KEPT.why }))?.text).toBe(KEPT.why)
+  await ui.press({ key: 'board' })
+  await ui.unmount()
+  expect(staged[0]?.argv.includes('--json')).toBe(true)
+  expect(ran.some(r => r.argv.includes(`${ROOT}/.as-agreed/runs/old/ledger.jsonl`))).toBe(true)
+})
+
+// ASAG-423 review round 4, finding 1: the record folder travels as it is - a space or a non-Latin letter
+// in it is not damage, because the ledger path travels as a separate argv and no shell reads it.
+test("the last run's Board opens its ledger in a folder with a space in its name", async ($, on) => {
+  const root = '/Users/мой/My Project'
+  const { ran } = engine(on,
+    { ...BINDING, [`${root}/.as-agreed/runs/old/band.json`]: JSON.stringify(KEPT) },
+    { root, stage: 'recorded', stageLast: { run: 'old', labels: KEPT.labels, why: KEPT.why, folder: `${root}/.as-agreed` } })
+  await $.session.start({ cwd: root, surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await ui.press({ key: 'board' })
+  await ui.unmount()
+  expect(ran.some(r => r.argv.includes(`${root}/.as-agreed/runs/old/ledger.jsonl`))).toBe(true)
+})
+
+// ASAG-423 fix run 3 (walk moment 1): the line wraps at the column count instead of being cut, so the update
+// commands can be read and acted on — at 130 columns it ended at "claude plu…".
+test('the align line wraps, it is not cut at the column count', async ($, on) => {
+  engine(on, { [`${PLUGIN}/.claude-plugin/plugin.json`]: JSON.stringify({ version: '0.3.9' }) },
+    { stage: 'none', stageJson: ALIGN })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const idle = await ui.find({ type: 'Text', text: ALIGN })
+  expect(idle?.props?.wrap).toBe('wrap')
+  await ui.unmount()
+})
+
+test('the active band wraps its align line too', async ($, on) => {
+  engine(on, { [`${FOLDER}/band.json`]: JSON.stringify({ ...HELD, align: ALIGN }) })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: ALIGN }))?.props?.wrap).toBe('wrap')
+  await ui.unmount()
+})
+
 test('the active band draws the align line band.json carries', async ($, on) => {
   engine(on, { [`${FOLDER}/band.json`]: JSON.stringify({ ...HELD, align: ALIGN }) })
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
@@ -363,9 +423,29 @@ test('the active band draws the align line band.json carries', async ($, on) => 
   await ui.unmount()
 })
 
+// ASAG-423 fix run 2 (walk moments 7 and 9): the Stop hook rewrites band.json when the turn ends, so the band
+// reads it then — the stale "I'm fixing it" clears and "Nothing waits on you" draws without the person typing.
+test('the band redraws when the turn ends', async ($, on) => {
+  const files: Record<string, string> = { ...BINDING, [`${FOLDER}/band.json`]: JSON.stringify(HELD) }
+  engine(on, files)
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  const during = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await during.find({ type: 'Text', text: HELD.why }))?.text).toBe(HELD.why)
+  await during.unmount()
+
+  files[`${FOLDER}/band.json`] = JSON.stringify(KEPT) // the close rewrote it
+  const ended = await ($.turn as unknown as { complete: (a: unknown) => Promise<unknown> }).complete({ answer: {} })
+  await ended
+  const after = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await after.find({ type: 'Text', text: KEPT.why }))?.text).toBe(KEPT.why) // the close's own line
+  expect(await after.find({ type: 'Text', text: HELD.why })).toBeUndefined()
+  await after.unmount()
+})
+
 // ASAG-423 item 5 (N4): right after the confirm (the hook writes band.json, tests/test_confirm_ask.py) the band
-// counts the record — "3 checks are waiting · … · not due yet 3" — never the mode alone.
-const WAITING = {"labels": ["3 checks are waiting", "held 0", "unchecked 0", "not due yet 3"], "terms": 3, "kept": 0, "held": 0, "changed_not_held": 0, "unchecked": 0, "why": "3 terms not due yet: each is checked at the step that owes it · Board shows which", "passed_on": 0, "no_result": 0, "labels_passed": [], "mode": "watch", "labels_mode": ["Watch · nothing stopped"], "redone": 0}
+// counts the record — "Watching 3 agreed terms · … · not due yet 3" — never the mode alone. ASAG-435 item D2
+// (band-words S4): the first label names what is watched.
+const WAITING = {"labels": ["Watching 3 agreed terms", "held 0", "unchecked 0", "not due yet 3"], "terms": 3, "kept": 0, "held": 0, "changed_not_held": 0, "unchecked": 0, "why": "3 terms not due yet: each is checked at the step that owes it · Board shows which", "passed_on": 0, "no_result": 0, "labels_passed": [], "mode": "watch", "labels_mode": ["Watch · nothing stopped"], "redone": 0}
 
 test('a confirmed record with no checked step draws a count, never the mode alone', async ($, on) => {
   engine(on, { ...BINDING, [`${FOLDER}/band.json`]: JSON.stringify(WAITING) })
@@ -404,6 +484,29 @@ test('with nothing said yet the idle line is as before', async ($, on) => {
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
   expect((await ui.find({ type: 'Text', text: IDLE[1] }))?.text).toBe(IDLE[1])
+  await ui.unmount()
+})
+
+// ASAG-435 item D5 (band-words S11): when the library does not answer (no python3, a crash, a timeout), the band
+// must never read as "on" while nothing checks — it names it and points at /as-agreed:update.
+const NOT_CHECKING = '· not checking: the As-Agreed library did not run · /as-agreed:update'
+
+test('when the library does not answer, the idle line says nothing is checked', async ($, on) => {
+  engine(on, {}, { stageFail: 1 })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: NOT_CHECKING }))?.text).toBe(NOT_CHECKING)
+  expect(await ui.find({ type: 'Text', text: IDLE[1] })).toBeUndefined()
+  expect((await ui.find({ type: 'Button', key: 'board' }))?.text).toBe('Board ↗')
+  await ui.unmount()
+})
+
+test('with no plugin folder, the idle line says nothing is checked too', async ($, on) => {
+  engine(on, {}, { noRoot: true })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: NOT_CHECKING }))?.text).toBe(NOT_CHECKING)
+  expect(await ui.find({ type: 'Text', text: IDLE[1] })).toBeUndefined()
   await ui.unmount()
 })
 

@@ -86,7 +86,9 @@ class AListOfRowsIsRead(_Project):
         decision, why = self.write(json.dumps(GOOD))
         self.assertEqual(decision, "allow", why)
         s = band.state(self.rows())
-        self.assertEqual((s["kept"], s["terms"]), (3, 3))
+        # ASAG-427: the rows are the agent's own write and nothing measured them, so none counts as kept in the
+        # band; the step's own receipt lines still read the step-level verdict kept
+        self.assertEqual((s["kept"], s["terms"]), (0, 3))
         lines = self.receipts()[-1]["receipt"]["lines"]
         self.assertEqual({t["status"] for t in lines if t["field"].startswith("limit.")}, {"kept"})
 

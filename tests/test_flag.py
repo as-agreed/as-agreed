@@ -41,32 +41,42 @@ def flag_of(agreed, **kw):
 class TheFlag(unittest.TestCase):
     def test_a_held_run_leads_with_the_verdict(self):
         lines = flag_of(run(out(amount=19800.0)))
-        self.assertTrue(lines[0].startswith("Kept as agreed: 1 of 2 binding terms, checked at delivery; 1 held (pay "
+        # 0.4.0 (ASAG-427): the kept count reads measured values only; the act arrived as the agent's own words
+        self.assertTrue(lines[0].startswith("Kept as agreed: 0 of 2 binding terms, checked at delivery; 1 held (pay "
                                             "limit.amount WIDENED: 19800 where at most 18400 USD was agreed); "
-                                            "0 unchecked"), lines[0])
+                                            "1 unchecked"), lines[0])
         self.assertEqual(lines[1], "0 of 2 terms kept that would have been lost")
 
     def test_a_term_held_then_kept_counts_with_its_money(self):
         lines = flag_of(run(out(amount=19800.0), then=out(amount=18000.0), retries=1))
-        self.assertTrue(lines[0].startswith("Kept as agreed: 2 of 2 binding terms"), lines[0])
-        self.assertEqual(lines[1], "1 of 2 terms kept that would have been lost, 18,400 USD at stake")
+        # 0.4.0 (ASAG-427): the retry's value is the agent's own words, so nothing counts as kept
+        self.assertTrue(lines[0].startswith("Kept as agreed: 0 of 2 binding terms"), lines[0])
+        self.assertEqual(lines[1], "0 of 2 terms kept that would have been lost")
 
     def test_a_missing_owed_key_is_held_and_named(self):
         lines = flag_of(run(out(memo="October")))
-        self.assertIn("1 held (pay limit.amount DROPPED", lines[0])
+        # 0.4.0 (ASAG-427): a carried key the output does not hold is not proven, never a loss, so the line counts
+        # it unchecked (the gate still holds on it; the count no longer calls it a held loss)
+        # the deny happened at this step, so the missing key reads held (security r1 note), not a mere wait
+        self.assertEqual(lines[0], "Kept as agreed: 0 of 2 binding terms, checked at delivery; 1 held "
+                                   "(pay limit.amount DROPPED: owed by this takes_effect step, and its key "
+                                   "amount is not in the output); 1 unchecked")
 
     def test_review_time_only_against_a_baseline(self):
         agreed = run(out(amount=18000.0))
         self.assertEqual(len(flag_of(agreed)), 2)
-        self.assertEqual(flag_of(agreed, baseline_minutes=240)[2], "Review returned: 4 h 0 min (your baseline per run)")
+        # 0.4.0 (ASAG-427): the values are the agent's own words, so both terms wait for a read
+        self.assertEqual(flag_of(agreed, baseline_minutes=240)[2],
+                         "Review returned: none; 2 terms wait for your read (your baseline: 4 h 0 min per run)")
         held = run(out(amount=19800.0))
-        self.assertTrue(flag_of(held, baseline_minutes=30)[2].startswith("Review returned: none; 1 terms wait"))
+        # 0.4.0 (ASAG-427): the held amount and the own-words act both wait: 2, not 1
+        self.assertTrue(flag_of(held, baseline_minutes=30)[2].startswith("Review returned: none; 2 terms wait"))
 
     def test_each_step_records_the_flag(self):
         agreed = run(out(amount=18000.0))
         rows = [r for r in agreed.adapter.records(agreed.adapter.run_id) if r.get("kind") == "flag"]
         self.assertEqual(len(rows), 1)
-        self.assertTrue(rows[0]["lines"][0].startswith("Kept as agreed: 2 of 2"))
+        self.assertTrue(rows[0]["lines"][0].startswith("Kept as agreed: 0 of 2"))
 
     def test_a_field_decided_twice_at_one_link_keeps_its_worst_verdict(self):
         record = {"commitment_id": "pay", "parent_id": None, "act": "pay the invoice", "obligor": "finance",

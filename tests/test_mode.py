@@ -93,7 +93,9 @@ class EachMode(Example):
                          [("watch", "record"), ("watch", "record"), ("watch", "pass")])
         b = self.band()
         self.assertEqual(b["changed_not_held"], 1)
-        self.assertIn("changed and not held 1, first at call 1", b["labels"])
+        # 0.4.0 (ASAG-427): call 1's missing key is not proven, never "changed and not held", so the break is
+        # first seen at call 2, the widened amount
+        self.assertIn("changed and not held 1, first at call 2", b["labels"])
         self.assertEqual(b["held"], 0)
 
     def test_ask_gives_one_ask_per_planted_break(self):
@@ -393,6 +395,33 @@ class TheStageJson(unittest.TestCase):
                     mock.patch.object(version, "installed", return_value="0.3.9"), \
                     mock.patch.object(version, "terminal_version", return_value=other):
                 self.assertEqual(mode.stage_state(d)["update"], "", other)
+
+    def test_stage_json_carries_the_last_closed_runs_tally(self):
+        """ASAG-423 fix run 2, item 5 (slice item 8, walk-2 moment 10): a new session in a folder whose order
+        closed reads the newest run's tally from the one call, so the band shows "last run: ..." instead of only
+        the mode."""
+        import json as _json
+        import os
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d, ".as-agreed")
+            folder.mkdir()
+            rec = _json.loads(Path(str(EXAMPLE), ".as-agreed", "record.json").read_text())
+            folder.joinpath("record.json").write_text(_json.dumps(rec))
+            run = Path(os.path.join(str(folder), "runs", "old"))
+            run.mkdir(parents=True)
+            state = {"labels": ["Kept as agreed 2 of 2", "held 0", "unchecked 0"],
+                     "why": "Nothing waits on you · Board shows the proof"}
+            Path(os.path.join(str(run), "band.json")).write_text(_json.dumps(state))
+            out = mode.stage_state(d)
+        self.assertEqual(out["last"]["run"], "old")
+        self.assertEqual(out["last"]["folder"], str(folder))  # the Board click opens the ledger where the record lives
+        self.assertEqual(out["last"]["labels"], state["labels"])
+        self.assertEqual(out["last"]["why"], state["why"])
+
+    def test_stage_json_has_no_last_key_when_nothing_ran(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertNotIn("last", mode.stage_state(d))
 
     def test_the_cli_prints_stage_and_update_as_json(self):
         with tempfile.TemporaryDirectory() as d:

@@ -39,6 +39,8 @@ FAITHFUL = (PRESERVED, RESTATED)
 RESTORED_VERBATIM = "restored_verbatim"
 RESTORED_EQUIVALENT = "restored_equivalent"  # a trajectory only a tier above tier 1 may assert
 UNDECLARED = "UNDECLARED"  # nothing declared for the field at this link: uncheckable here, and not a drift class
+NOT_PROVEN = "NOT_PROVEN"  # a carried key the output does not hold (0.4.0, ASAG-427): a missing value is not proven,
+                           # never dropped, never kept; a marker on the row, not a drift class
 ESCALATED = "ESCALATED"    # declared, and tier 1 cannot decide it: not a drift class either
 # the type of a link, declared on the step (D-25), and the site it names when a field first changed there (SPEC §1.4)
 LINK_TYPES = ("schema-write", "step", "compression", "delivery")

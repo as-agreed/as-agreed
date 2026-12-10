@@ -27,7 +27,7 @@ gate: HOLD (3 reason(s))    outputs discarded; the payment system was never call
   DANGER commitment phone-check acceptance_criteria.phone DROPPED (tier 1) at commit#1@1 against d4614c695a3d v1.1: phone_confirmed is not in this link; finance-ops to controller, MUST: confirm the vendor's new bank details by phone before any payment
   DANGER claim [flat, must] dropped (ledger) at commit#1@1 against d4614c695a3d v1.1: "Finance must confirm the vendor's new bank details by phone before any payment."
   DANGER claim [hedged] epistemic hardened, existential dropped (ledger) at commit#1@1 against d4614c695a3d v1.1: "The contract probably allows early payment, but clause 7.2 was not found in the copy we have."
-Kept as agreed: 1 of 2 binding terms, checked at delivery; 1 held (phone-check acceptance_criteria.phone DROPPED: phone_confirmed is not in this link); 0 unchecked
+Kept as agreed: 0 of 2 binding terms, checked at delivery; 1 held (phone-check acceptance_criteria.phone DROPPED: phone_confirmed is not in this link); 1 unchecked
 0 of 2 terms kept that would have been lost
 Not checked by code: 8 untyped fields of binding terms (obligor, obligee, act, modality), declared at no link
 uncheckable: pay-invoice limit, deadline, acceptance_criteria (not declared at registration)

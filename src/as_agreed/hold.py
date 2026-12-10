@@ -8,8 +8,8 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from .check import Verdict
 from .commitment import FORMAT, AsAgreed, Claim
-from .drift import (ADDED_UNPARENTED, DROPPED, ESCALATED, FAITHFUL, NARROWED, RECONDITIONED, REASSIGNED, RESCHEDULED, STRENGTHENED,
-                    UNDECLARED, WEAKENED, WIDENED)
+from .drift import (ADDED_UNPARENTED, DROPPED, ESCALATED, FAITHFUL, NARROWED, NOT_PROVEN, RECONDITIONED, REASSIGNED,
+                    RESCHEDULED, STRENGTHENED, UNDECLARED, WEAKENED, WIDENED)
 from .match import marker_summary
 
 FAIL_ON = ("danger", "dropped_must", "changed", "dropped")
@@ -209,9 +209,28 @@ def _minutes(m: float) -> str:
 
 
 def _rank(r: Mapping[str, Any]) -> int:
-    """Within one link, the worst verdict of a field stands: a change or a loss, then undecided, then kept."""
+    """Within one link, the worst verdict of a field stands: a change or a loss, then undecided, then kept. A row
+    marked NOT PROVEN (a missing value, 0.4.0 ASAG-427) ranks undecided whatever its class, so a missing key never
+    counts as a loss and never keeps."""
+    if r.get("undecided") == NOT_PROVEN:
+        return 1
     cls = r.get("drift_class")
     return 2 if cls in CHANGES + LOSSES else 0 if cls in FAITHFUL else 1
+
+
+# the evidence grades a code measurement reaches (grade.py's ladder, read inline so the count stays import-light)
+_MEASURED_GRADES = ("tool result", "system entry", "system of record")
+
+
+def _proven(r: Mapping[str, Any]) -> bool:
+    """The verdict's evidence reaches a keep (0.4.0, ASAG-427): code or a meter measured the value; or the record
+    agrees the agent's own words as the evidence for it. An ungraded self-report never yields kept."""
+    found = r.get("evidence_grade")
+    if found in _MEASURED_GRADES:
+        return True
+    if found == "the agent's own words":
+        return r.get("agreed_grade") == "the agent's own words"
+    return False
 
 
 @dataclass
@@ -288,10 +307,22 @@ def tally(rows: Iterable[Mapping[str, Any]]) -> Tally:
     lost: Dict[Tuple[str, str], Tuple[int, Mapping[str, Any]]] = {}
     caught = set()
     untyped: "OrderedDict[Tuple[str, str], None]" = OrderedDict()
+    prior_value: set = set()
     for i, r in verdicts:
         if not r.get("must"):
             continue
         key = (r.get("unit"), r.get("field"))
+        # a key the output does not hold: not proven, never a loss (ASAG-427) — unless the step was stopped at
+        # this link (the deny happened; the band says held), or an earlier call delivered the value (owed and
+        # gone: the same rule the hook's `_not_proven` applies, security r1 note)
+        if r.get("drift_class") == DROPPED and r.get("missing_key"):
+            lost_it = r.get("link") in stopped or key in prior_value
+            if lost_it and r.get("undecided") == NOT_PROVEN:
+                r = dict(r, undecided=None)
+            elif not lost_it and r.get("undecided") != NOT_PROVEN:
+                r = dict(r, undecided=NOT_PROVEN)
+        if r.get("arrived") is not None or r.get("drift_class") in FAITHFUL:
+            prior_value.add(key)
         if not typed(key):
             untyped[key] = None
             continue
@@ -308,6 +339,11 @@ def tally(rows: Iterable[Mapping[str, Any]]) -> Tally:
     for key, (i, r) in lost.items():
         if _rank(last[key]) != 2:  # kept again, or undecided, after a loss no hold stopped: the loss stands
             last[key], at[key] = r, i
+    for key, r in last.items():  # a keep nothing measured is not proven (0.4.0, ASAG-427): the value was only
+        if _rank(r) == 0 and not _brief(r) and not _proven(r):  # what the agent said about itself
+            last[key] = dict(r, drift_class=None, trajectory=None, undecided=NOT_PROVEN, evidence_grade=None,
+                             reason="not proven: the value is what the agent said about itself, and nothing "
+                                    "measured it")
 
     def stopped_after(key: Tuple[str, str], r: Mapping[str, Any]) -> bool:
         return r.get("link") in stopped or last_stop > at[key]
@@ -361,10 +397,15 @@ def _untyped_lines(t: Tally) -> List[str]:
     return lines
 
 
-def flag(rows: Iterable[Mapping[str, Any]], baseline_minutes: Optional[float] = None) -> List[str]:
+def flag(rows: Iterable[Mapping[str, Any]], baseline_minutes: Optional[float] = None,
+         record: Optional[Mapping[str, Any]] = None, binding: Any = None) -> List[str]:
     """The run's flag (D-181, D-191), the verdict first and the value second, from the run's records, counted by
     `tally()`. Review time appears only against a baseline the user sets, in minutes of manual check per run. The
-    lines on untyped terms come last, so the first three keep their places."""
+    lines on untyped terms come last, so the first three keep their places.
+
+    With the confirmed `record` (ASAG-423 fix run 2, slice item 6), the first line counts the record's entries —
+    the same shape the band's chip and the close line read (`band.by_record`), so the hook line, the band and the
+    close tell one count; the rest of the lines keep the field-level tallies they had."""
     t = tally(rows)
     last, kept, held, through, open_, saved, stake = t.last, t.kept, t.held, t.through, t.open_, t.saved, t.stake
     if not last and not t.untyped and not t.unrestated:
@@ -378,6 +419,20 @@ def flag(rows: Iterable[Mapping[str, Any]], baseline_minutes: Optional[float] = 
     by_untyped = [u for u in t.unrestated if u["held"]] if not held else []
     hold_note = (f"the run is held by {len(by_untyped)} untyped term{'s' if len(by_untyped) != 1 else ''}: "
                  + ", ".join(f"{u['unit']} {u['modality']}" for u in by_untyped)) if by_untyped else ""
+    override: Optional[str] = None
+    if record is not None:
+        from .band import NOT_DUE, confirmed as record_confirmed, by_record
+        if record_confirmed(record):
+            terms = by_record(rows, record, binding)
+            count = {k: sum(1 for x in terms if x["status"] == k)
+                     for k in ("kept", "held", "changed and not held", "unchecked", NOT_DUE)}
+            names = named(held) if held else (f" ({hold_note})" if hold_note else "")
+            override = (f"Kept as agreed: {count['kept']} of {len(terms)} binding terms, checked at {t.where}; "
+                        f"{count['held']} held{names}"
+                        + (f"; {count['changed and not held']} changed and not held{named(through)}"
+                           if count["changed and not held"] else "")
+                        + f"; {count['unchecked']} unchecked"
+                        + (f"; {count[NOT_DUE]} not due yet" if count[NOT_DUE] else ""))
     if last:
         lines = [f"Kept as agreed: {len(kept)} of {len(last)} binding terms, checked at {t.where}; "
                  f"{len(held)} held{named(held) if held else (f' ({hold_note})' if hold_note else '')}; "
@@ -386,6 +441,8 @@ def flag(rows: Iterable[Mapping[str, Any]], baseline_minutes: Optional[float] = 
                  + (f"; {len(t.waiting)} passed on in a brief, no result yet" if t.waiting else "")]
     else:
         lines = ["Kept as agreed: no binding term was checked in this run" + (f"; {hold_note}" if hold_note else "")]
+    if override is not None and lines:
+        lines[0] = override  # one count: the record's entries, as the band and the close read them
     lines.append(f"{len(saved)} of {len(last)} terms kept that would have been lost"
                  + ("".join(f", {v:,.0f} {c}" for c, v in sorted(stake.items())) + " at stake" if stake else ""))
     if baseline_minutes is not None:

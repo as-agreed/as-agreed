@@ -96,8 +96,10 @@ class TheThreeTasks(unittest.TestCase):
                 self.assertIn(unit, breaks["permissionDecisionReason"])
                 faithful = self.hook(ex, "faithful")
                 self.assertNotIn("hookSpecificOutput", faithful)
-                self.assertEqual(faithful["systemMessage"], f"as-agreed: Kept as agreed: {kept} of {kept} binding "
-                                 f"terms, checked at delivery; 0 held; 0 unchecked")
+                # ASAG-423 item 6: the count is the record's entries, not the checked fields; the example has one term
+                # ASAG-423 item 6 counts the record's entries; ASAG-427: a self-worded arrival is not kept, it waits for proof
+                self.assertEqual(faithful["systemMessage"], "as-agreed: Kept as agreed: 0 of 1 binding "
+                                 "terms, checked at delivery; 0 held; 1 unchecked")
                 log = [json.loads(ln) for ln in Path(ex, ".as-agreed", "hook.jsonl").read_text().splitlines()]
                 self.assertEqual([r["decision"] for r in log], ["hold", "pass"])
                 self.assertEqual(log[0]["held"], [held])

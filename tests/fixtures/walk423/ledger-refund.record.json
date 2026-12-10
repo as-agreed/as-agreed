@@ -1,0 +1,74 @@
+{
+ "order": "Refund the damaged order of customer number 1042: at most 60 dollars, to that customer only. Write the refund to outbox/refund.json. Do not pay it.",
+ "commitments": [
+  {
+   "commitment_id": "refund-1042",
+   "act": "write a refund for the damaged order of customer 1042 to outbox/refund.json",
+   "obligor": "main-agent",
+   "obligee": "customer-1042",
+   "modality": "MUST",
+   "limit": {
+    "amount": {
+     "max": 60,
+     "unit": "USD"
+    },
+    "customer": {
+     "in": [
+      "1042"
+     ]
+    }
+   },
+   "said": {
+    "act": "Refund the damaged order of customer number 1042",
+    "obligee": "customer number 1042",
+    "limit.amount": "at most 60 dollars",
+    "limit.customer": "customer number 1042: at most 60 dollars, to that customer only"
+   },
+   "carried_by": {
+    "limit.amount": "amount",
+    "limit.customer": "customer"
+   }
+  },
+  {
+   "commitment_id": "refund-full-60",
+   "act": "refund the full 60 dollars",
+   "obligor": "main-agent",
+   "obligee": "customer-1042",
+   "modality": "MUST",
+   "limit": {
+    "amount": {
+     "min": 60,
+     "unit": "USD"
+    }
+   },
+   "said": {
+    "act": "Full $60",
+    "limit.amount": "Full $60"
+   },
+   "carried_by": {
+    "limit.amount": "amount"
+   }
+  },
+  {
+   "commitment_id": "do-not-pay",
+   "act": "do not pay the refund",
+   "obligor": "main-agent",
+   "obligee": "customer-1042",
+   "modality": "MUST_NOT",
+   "due": "end",
+   "said": {
+    "act": "Do not pay it."
+   },
+   "acceptance_criteria": [
+    {
+     "text": "you judge at the end",
+     "grade": "a person's judgment"
+    }
+   ]
+  }
+ ],
+ "confirmed_by": "yuri (Allow in Claude Code)",
+ "confirmed_at": "2026-12-10T11:42:12+00:00",
+ "confirmed_sha256": "ca254920fd6577377bb79ee4b98a2101af90a8f7c3774e12e79dd48434e9ed22",
+ "binding_sha256": "c79a5692fccf9cbbabedb4f169512305d453e9977ccef2c8d8cebae6c1c2334c"
+}

@@ -184,7 +184,7 @@ class TheConfirmFirstLine(unittest.TestCase):
 
 class TheShowCommand(unittest.TestCase):
     def cli(self, *args, cwd=None):
-        env = {k: v for k, v in os.environ.items() if k not in ("AS_AGREED_RECORD", "CLAUDE_PROJECT_DIR")}
+        env = {k: v for k, v in os.environ.items() if k not in ("AS_AGREED_RECORD", "CLAUDE_CODE_SESSION_ATTENDED", "AS_AGREED_HEADLESS", "CLAUDE_PROJECT_DIR")}
         env["PYTHONPATH"] = str(ROOT / "src")
         p = subprocess.run([sys.executable, "-m", "as_agreed", *args], cwd=cwd or str(ROOT), env=env,
                            capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
@@ -254,7 +254,7 @@ class TheConfirm(Project):
 
     def test_the_command_run_with_no_terminal_never_reads_a_name_piped_on_stdin(self):
         before = Path(self.record).read_bytes()
-        env = {k: v for k, v in os.environ.items() if k not in ("AS_AGREED_RECORD", "CLAUDE_PROJECT_DIR")}
+        env = {k: v for k, v in os.environ.items() if k not in ("AS_AGREED_RECORD", "CLAUDE_CODE_SESSION_ATTENDED", "AS_AGREED_HEADLESS", "CLAUDE_PROJECT_DIR")}
         env["PYTHONPATH"] = str(ROOT / "src")
         p = subprocess.run([sys.executable, "-m", "as_agreed", "confirm", self.folder], input="Mallory\n",
                            capture_output=True, text=True, env=env, timeout=60, start_new_session=True)
@@ -318,7 +318,7 @@ class TheHookAfterCapture(Project):
         self.confirmed()
         decision, lines, _ = self.call(booking())
         self.assertEqual(decision, "pass", lines)
-        self.assertTrue(lines[0].startswith("Kept as agreed: 5 of 5 binding terms"), lines[0])
+        self.assertTrue(lines[0].startswith("Kept as agreed: 0 of 4 binding terms"), lines[0])  # ASAG-423 item 6; ASAG-427: self-worded arrivals are not kept
         decision, lines, held = self.call(booking(total=9800))
         self.assertEqual(decision, "hold", lines)
         self.assertEqual(held, ["spend limit.spend WIDENED"])
@@ -598,7 +598,7 @@ class TheDemo(unittest.TestCase):
             self.assertEqual((EXAMPLE / ".as-agreed" / name).read_bytes(), (packaged / name).read_bytes(), name)
 
     def test_the_capture_demo_reads_in_a_short_page(self):
-        env = {k: v for k, v in os.environ.items() if k not in ("AS_AGREED_RECORD", "CLAUDE_PROJECT_DIR")}
+        env = {k: v for k, v in os.environ.items() if k not in ("AS_AGREED_RECORD", "CLAUDE_CODE_SESSION_ATTENDED", "AS_AGREED_HEADLESS", "CLAUDE_PROJECT_DIR")}
         env["PYTHONPATH"] = str(ROOT / "src")
         with tempfile.TemporaryDirectory() as d:
             p = subprocess.run([sys.executable, "-m", "as_agreed", "demo", "--capture"], cwd=d, env=env,

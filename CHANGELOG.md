@@ -2,6 +2,19 @@
 
 ## 0.4.0 (batch, not released)
 
+- The map says what its counts are. The page on sending a map and the text gate in `docs/reference.md` carry a label. A word list reads each claim's status, and no second reader has checked that list. So the counts show where to look; they are not a measurement (ASAG-429). The page's sentences are shorter, to pass the public word check.
+- A term the record forbids is named as a prohibition everywhere it is named: the band's lines, the Board's head sentence, drawing, table and the line it offers to type all read "Pay the refund (must not)" for a MUST_NOT act — the walk had a must-not shown as its opposite, telling the person to type the opposite (ASAG-423). The Statement's own wording is now the one wording, through one function.
+- The close keeps the version, update and two-copies lines in band.json, and the band redraws when the turn ends: the close's own line ("Nothing waits on you", the cleared holds) draws without the person typing first.
+- The two-copies line wraps instead of being cut, so the update commands can be read and acted on at 130 columns.
+- A close with holds reads "Done. Held 2 of 4 — the steps stopped before the change took effect; nothing went through.", singular and plural right; it no longer reads "Of 1 terms, none finished kept".
+- A headless session's `show` offers no confirm: it says the session cannot ask a person, runs as Watch, and the record is confirmed in a session that can ask.
+
+- The verdicts measure what was owed, not what the agent said (ASAG-427). Each verdict carries a grade of its evidence. A self-report with no grade never reads kept: it reads not proven.
+- A value left out reads not proven, or held where the step was stopped. It stays lost when an earlier call delivered it.
+- A file is found only under its exact name, letter case included. A folder that cannot be listed grades unchecked. A link with the right name that leads nowhere is not the file.
+- The claim gate's counts are hidden, with a flag, while its rate of firing says nothing. Every ledger row carries the release version.
+- The band does not go blank (ASAG-435). When idle, it says As-Agreed is on. With a record, it reads "Watching N agreed terms". When the library does not answer, it says it is not checking and names `/as-agreed:update`. A band file it cannot read gets its own line.
+- `/as-agreed:help` lists every command and the two buttons on the band (ASAG-431). `/as-agreed:update` gives the update steps, the restart and how to turn on auto-update. Each hook names As-Agreed in its status message.
 - To update, run two lines in a terminal, in this order: `claude plugin marketplace update as-agreed`, then `claude plugin update as-agreed`. The second line alone answers "already at the latest version" and updates nothing. Earlier entries name only the second line.
 - The receipt page people forward (ASAG-428). `as-agreed board <ledger>` writes it from a run's close. Its headline is the summary counts. It shows a bar for the verdicts and a bar for the grades of proof. Each term has one row, with its call and its grade. Values stay hidden until you choose them.
 - `as-agreed board <ledger> --share <file>` writes the copy a person forwards. A value its sender did not choose is left out of the file. `--show` names the terms whose values the copy holds.

@@ -406,7 +406,32 @@ def run_check(check: Any, *, root: Optional[str], run_command: Optional[Runner] 
     if real is None:
         return Measure(kind, False, None, why)
     if kind == "path_exists":
-        return Measure(kind, True, os.path.exists(real), f"{c['path']} {'exists' if os.path.exists(real) else 'is not there'}")
+        # every name below the root is compared against its folder's own listing before any link resolves,
+        # so a name that differs only in letter case never measures as there (0.4.0, ASAG-427; security r1
+        # finding 2: a folder that cannot be listed grades unchecked, never exists)
+        parts = [p for p in str(relative_path(c["path"])).split(os.sep) if p not in ("", ".")]
+        cur = os.path.abspath(root or "")
+        for part in parts:
+            try:
+                entries = os.listdir(cur)
+            except OSError:
+                return Measure(kind, False, None,
+                               f"{c['path']} cannot be checked: {os.path.basename(cur) or cur} cannot be listed")
+            if part not in entries:
+                other = next((x for x in entries if x.lower() == part.lower()), None)
+                if other is None:
+                    why = f"{c['path']} is not there under its exact name"
+                else:
+                    i = parts.index(part)
+                    actual = os.path.join(*parts[:i], other, *parts[i + 1:])
+                    why = (f"{c['path']} is on the disk only as {actual}, letter case differs, so the exact "
+                           f"name is not there")
+                return Measure(kind, True, False, why)
+            cur = os.path.join(cur, part)
+        there = os.path.exists(cur)  # a right-named link to nowhere is not the file there (security r2, finding 3)
+        return Measure(kind, True, there,
+                       f"{c['path']} {'exists' if there else 'is not there'} "
+                       f"(each name checked against its folder's listing, exact letter case)")
     if kind == "no_call_on_path":
         return _no_call(real, c["path"], c.get("modules"), os.path.realpath(root or ""))
     data = _read(real)

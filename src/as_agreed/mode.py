@@ -196,9 +196,56 @@ def labels(mode: str, redone: int) -> Dict[str, Any]:
     return {"mode": mode if mode in MODES else DEFAULT, "labels_mode": out, "redone": redone}
 
 
+def last_run(record_folder: str) -> Optional[Dict[str, Any]]:
+    """The newest run's tally under `<record folder>/runs` (ASAG-423 fix run 2, item 5 — slice item 8): a new
+    session in a folder whose order closed reads it from the one stage call, and the band shows "last run: …"
+    instead of only the mode. Reads each `band.json` as the run's own regular file, never through a link; None
+    when none can be read, or the newest one names no labels. File reads only, no process, no network."""
+    from .band import _own_file
+    newest: Optional[Dict[str, Any]] = None
+    at = 0.0
+    try:
+        runs = os.path.join(record_folder, "runs")
+        names = os.listdir(runs)
+    except OSError:
+        return None
+    for name in names:
+        path = os.path.join(runs, name, "band.json")
+        try:
+            if not os.path.isfile(path) or os.path.islink(path) or os.path.getmtime(path) <= at:
+                continue
+            with os.fdopen(_own_file(None, path, os.O_RDONLY), encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            continue
+        labels = data.get("labels") if isinstance(data, dict) else None
+        if isinstance(labels, list) and labels and all(isinstance(x, str) for x in labels):
+            why = data.get("why")
+            # the run's own folder (review round 3, finding 3): the Board click opens the ledger where the
+            # record actually lives, never the project root's guess
+            newest = {"run": name, "labels": labels, "why": why if isinstance(why, str) else "",
+                      "folder": record_folder}
+            at = os.path.getmtime(path)
+    return newest
+
+
 def stage_state(project: str) -> Dict[str, Any]:
-    """`mode --stage --json` (ASAG-423 item 1): the stage, and the align line that names a second copy of
-    As-Agreed at another version ("" when the copies agree, or none is found). File reads only, no process, no
-    network — the idle band answers "on, and which version" from the one library call it already makes."""
+    """`mode --stage --json` (ASAG-423 item 1): the stage, the align line that names a second copy of
+    As-Agreed at another version ("" when the copies agree, or none is found), and — when this folder's runs
+    hold one — the newest run's tally (fix run 2, item 5). File reads only, no process, no network — the band
+    answers "on, which version, and what did the last run do" from the one library call it already makes."""
     from . import version
-    return {"stage": stage(project), "update": version.align_line(version.installed(), version.terminal_version())}
+    out: Dict[str, Any] = {"stage": stage(project),
+                           "update": version.align_line(version.installed(), version.terminal_version())}
+    from .locate import FOLDER, locate
+    try:
+        found = locate(os.path.abspath(project or os.getcwd()))
+    except Exception:  # noqa: BLE001 (the band only shows; a lookup that fails reads as nothing said)
+        found = None
+    folders = [str(found.folder)] if found is not None and found.folder and not found.error else []
+    for folder in folders + [os.path.join(os.path.abspath(project or os.getcwd()), FOLDER)]:
+        last = last_run(folder)
+        if last:
+            out["last"] = last
+            break
+    return out

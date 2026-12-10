@@ -2,8 +2,9 @@
 that lists each binding term with what was agreed, what arrived and the result.
 
 The three fixtures are what the plugin's hook writes for three calls on an invented payment of at most 18,400 USD:
-kept (18000), held (19800) and unchecked (an amount in words). `test_the_fixtures_are_what_the_hook_writes` keeps them
-true to the hook. They are named `<case>.ledger.jsonl` because MANIFEST.in leaves every file named `ledger.jsonl` out
+faithful (18000), held (19800) and unchecked (an amount in words). ASAG-427 grades the faithful delivery the agent's
+own words, so it is unchecked, not kept. `test_the_fixtures_are_what_the_hook_writes` keeps them true to the hook.
+They are named `<case>.ledger.jsonl` because MANIFEST.in leaves every file named `ledger.jsonl` out
 of the source package."""
 import contextlib
 import io
@@ -28,13 +29,16 @@ from as_agreed.hold import flag  # noqa: E402
 from as_agreed.hook import main as hook  # noqa: E402
 
 FIX = ROOT / "tests" / "fixtures" / "band"
-# the three label strings of the mock, plans/2026-11-22-product/band-and-board.html, states A, B and C
-MOCK = {"kept": ["Kept as agreed 2 of 2", "held 0", "unchecked 0"],
-        "held": ["Kept as agreed 1 of 2", "held 1", "unchecked 0"],
-        "unchecked": ["Kept as agreed 1 of 2", "held 0", "unchecked 1"]}
-# ASAG-350: the term in words, never its record id; the one term that waits, named
-WHY = {"kept": "", "held": "Held — I'm fixing it; nothing needed from you: amount: 19800 where at most 18400 USD was agreed",
-       "unchecked": "1 term waits for your read: amount"}
+# the three label strings of the mock, plans/2026-11-22-product/band-and-board.html, states A, B and C.
+# ASAG-427: only a value code or a meter measured keeps (the fixtures' deliveries are the agent's own words,
+# so every faithful value is unchecked, not kept); a measured loss is still held.
+MOCK = {"kept": ["Watching 2 agreed terms", "held 0", "unchecked 2"],
+        "held": ["Held 1 of 2 — the steps stopped before they took effect; nothing needed from you", "unchecked 1"],
+        "unchecked": ["Watching 2 agreed terms", "held 0", "unchecked 2"]}
+# ASAG-350: the term in words, never its record id; the terms that wait, the first named
+WHY = {"kept": "2 terms wait for your read; the first: act",
+       "held": "Held — I'm fixing it; nothing needed from you: amount: 19800 where at most 18400 USD was agreed",
+       "unchecked": "2 terms wait for your read; the first: act"}
 # ASAG-423 item 7 (N7): a turn that ends with everything kept says so — "done" and "waiting" never look alike
 NOTHING_WAITS = "Nothing waits on you · Board shows the proof"
 END_KEPT = [{"commitment_id": "pay", "status": "kept", "reason": "kept at delivery"}]
@@ -129,12 +133,119 @@ class TheBand(unittest.TestCase):
             self.assertEqual(json.loads(found.group(1)),
                              band.state(rows(name), end=END_KEPT if name == "kept" else None), name)
 
+    def test_a_confirmed_record_with_no_checked_step_reads_watching_n_agreed_terms(self):
+        """ASAG-435 item D2 (band-words S4): the counter names what is being watched — never a bare wait count."""
+        rec = {"order": "Book a hotel in Lisbon.", "commitments": [
+            {"commitment_id": "price", "act": "at most 300 EUR a night", "obligor": "agent", "obligee": "lab",
+             "modality": "MUST", "said": "at most 300", "limit": {"price": {"max": 300, "unit": "EUR"}}},
+            {"commitment_id": "distance", "act": "within 2 km", "obligor": "agent", "obligee": "lab",
+             "modality": "MUST", "said": "within 2 km", "limit": {"distance": {"max": 2}}},
+            {"commitment_id": "nights", "act": "the nights of 14 to 16 May", "obligor": "agent", "obligee": "lab",
+             "modality": "MUST", "said": "14 to 16 May",
+             "limit": {"nights": {"from": "2027-05-14", "until": "2027-05-16"}}}]}
+        s = band.state([], record=rec, binding={"steps": []})
+        self.assertEqual(s["labels"][0], "Watching 3 agreed terms", s["labels"])
+
+    def test_one_agreed_term_watched_reads_in_the_singular(self):
+        rec = {"order": "Send one reply.", "commitments": [
+            {"commitment_id": "count", "act": "at most 1 reply", "obligor": "agent", "obligee": "lab",
+             "modality": "MUST", "said": "1", "limit": {"count": {"max": 1}}}]}
+        s = band.state([], record=rec, binding={"steps": []})
+        self.assertEqual(s["labels"][0], "Watching 1 agreed term", s["labels"])
+
+
+class TheMustNotReadsAsOne(unittest.TestCase):
+    """ASAG-423 fix run, finding 1 (blocks the release): a MUST_NOT term is named as a prohibition on every
+    surface that names it — the band's lines, the Board's head sentence, drawing, table, and the line the Board
+    offers to type — with the one wording the Statement already uses, "(must not)". The walk's case: act
+    "pay the refund", modality MUST_NOT, the person's words "Do not pay it"."""
+
+    ROWS = [
+        {"kind": "commitment", "commitment_id": "refund-1042", "act": "write the refund", "modality": "MUST",
+         "limit": {"amount": {"max": 60, "unit": "USD"}}},
+        {"kind": "commitment", "commitment_id": "do-not-pay", "act": "pay the refund", "modality": "MUST_NOT",
+         "said": {"act": "Do not pay it"},
+         "acceptance_criteria": [{"id": "no-payment", "text": "you judge at the end",
+                                  "grade": "a person's judgment"}]},
+        {"kind": "verdict", "unit": "refund-1042", "unit_kind": "commitment", "must": True, "field": "act",
+         "link": "Write#1@1", "drift_class": "PRESERVED", "reason": "same words under normalisation",
+         "subject": "main-agent to person, MUST: write the refund"},
+        {"kind": "verdict", "unit": "do-not-pay", "unit_kind": "commitment", "must": True,
+         "field": "acceptance_criteria.no-payment", "link": "Write#1@1", "drift_class": None,
+         "reason": "no output key carries this field",
+         "subject": "main-agent to person, MUST_NOT: pay the refund"},
+        {"kind": "hold", "link": "Write#1@1", "passed": True, "code": 0, "attempt": 1,
+         "policy": {"on_loss": "record"}, "lines": [], "tiers": {}},
+        {"kind": "mode", "mode": "proactive", "action": "pass", "step": "step 1", "link": "Write#1@1"},
+    ]
+    BINDING = {"steps": [{"tool": "Write",
+                          "binding": {"kind": "write", "serves": ["refund-1042", "do-not-pay"]}}]}
+    RECORD = {"confirmed_by": "the person", "confirmed_at": "2026-12-10T10:00:00+00:00",
+              "commitments": [ROWS[0], ROWS[1]]}
+    ACT, TAGGED = "Pay the refund", "Pay the refund (must not)"
+
+    def test_the_band_names_the_prohibition(self):
+        # ASAG-427 integration: the refund's act is only the agent's own words, so it waits for a read too and the
+        # band names the first open term; the must-not's verdict comes first here so the band line names it
+        rows = [r for r in self.ROWS if r.get("unit") == "do-not-pay" and r.get("kind") == "verdict"] \
+            + [r for r in self.ROWS if not (r.get("unit") == "do-not-pay" and r.get("kind") == "verdict")]
+        s = band.state(rows, record=self.RECORD, binding=self.BINDING)
+        self.assertIn(self.TAGGED, s["why"])
+        self.assertEqual(s["why"].count(self.ACT), s["why"].count(self.TAGGED), s["why"])
+
+    def test_every_board_surface_names_it(self):
+        page = band.board_html(self.ROWS, record=self.RECORD, binding=self.BINDING)
+        self.assertGreater(page.count(self.ACT), 0)  # the walk's case renders the term at all
+        self.assertEqual(page.count(self.ACT), page.count(self.TAGGED), page)
+        self.assertIn(f"I read {self.TAGGED}", page)  # the line the Board offers to type names the prohibition
+
+    def test_a_must_stays_clean(self):  # the tag names a prohibition only: a MUST reads as before
+        self.assertEqual(band.act_words("write the refund", "MUST"), "write the refund")
+        self.assertEqual(band.act_words("write the refund", None), "write the refund")
+        s = band.state(self.ROWS)
+        self.assertNotIn("(must)", s["why"].replace("(must not)", ""))
+
+    def test_at_turn_end_the_unproven_term_is_named_for_your_read(self):
+        """ASAG-423 fix run 2, item 2 (walk-2 finding 4, moment 8): the close's band.json used to carry the raw
+        reason ("unchecked: never checked"); the line under the band now names the term and says it waits."""
+        end = [{"commitment_id": "refund-1042", "status": "kept", "reason": "kept at step 1",
+                "arrived": "write the refund", "where": "step 1"},
+               {"commitment_id": "do-not-pay", "status": "unchecked", "reason": "never checked",
+                "arrived": "not run", "where": "step 1"}]
+        s = band.state(self.ROWS, record=self.RECORD, binding=self.BINDING, end=end)
+        self.assertIn("waits for your read", s["why"])
+        self.assertIn("pay the refund (must not)", s["why"])  # the term, named, with its prohibition
+        self.assertNotIn("never checked", s["why"])  # the raw reason no longer stands alone
+
+    def test_the_close_names_it_on_the_statement_too(self):
+        """Reviewer finding 2 on `3a7900c`: at the close the Statement still read the bare act in the drawing's
+        names, the held/lost/changed/not-proven lists and the pointing text. Every mention names the prohibition."""
+        from as_agreed import outcome
+        end = [
+            {"commitment_id": "refund-1042", "act": "write the refund", "modality": "MUST",
+             "status": outcome.KEPT, "agreed": "write the refund", "arrived": "write the refund",
+             "reason": "inside what was agreed", "where": "step 1", "measured": True, "after_hold": False,
+             "proven_by": "code compares the value", "k": 1, "unit": "refund-1042", "field": "act"},
+            {"commitment_id": "do-not-pay", "act": "pay the refund", "modality": "MUST_NOT",
+             "status": outcome.NOT_PROVEN, "agreed": "you judge at the end", "arrived": "nothing",
+             "reason": "no output key carries this field", "where": "step 1", "measured": False,
+             "after_hold": False, "held": False, "proven_by": "a person's read", "k": 1, "unit": "do-not-pay", "field": "act"},
+        ]
+        board = band.board_html(self.ROWS, record=self.RECORD, binding=self.BINDING, end=end)
+        self.assertEqual(board.count(self.ACT), board.count(self.TAGGED), board)
+        statement = outcome.render(self.RECORD, end, as_of="2026-12-10 11:00 UTC")
+        act, tagged = self.ACT.lower(), self.TAGGED.lower()  # the Statement prints the act as the record holds it
+        self.assertGreater(statement.count(act), 0)  # the walk's case renders at all
+        self.assertEqual(statement.count(act), statement.count(tagged), statement)
+
 
 class TheEndOfTheTurn(unittest.TestCase):
     """ASAG-423 item 7 (N7): with the close's end rows, all kept means the person reads that nothing waits."""
 
     def test_state_with_end_rows_all_kept_says_nothing_waits(self):
-        self.assertEqual(band.state(rows("kept"), end=END_KEPT)["why"], NOTHING_WAITS)
+        # ASAG-427: the close's kept alone proves nothing — on the ledger alone the two terms wait for a read;
+        # with the record (ASAG-344) the close's end rows count, and the quiet close says nothing waits
+        self.assertEqual(band.state(rows("kept"), end=END_KEPT)["why"], "2 terms wait for your read; the first: act")
         with Project() as p:
             rec, binding = band.record_of(p.dir)
             got = band.state(rows("kept"), record=rec, binding=binding, end=END_KEPT)
@@ -148,8 +259,8 @@ class TheEndOfTheTurn(unittest.TestCase):
             rec, binding = band.record_of(p.dir)
             self.assertNotEqual(band.state(rows("kept"), record=rec, binding=binding, end=end)["why"], NOTHING_WAITS)
 
-    def test_mid_run_kept_stays_quiet(self):  # the line is the close's: mid-run the band still ends its why at ""
-        self.assertEqual(band.state(rows("kept"))["why"], "")
+    def test_mid_run_names_the_wait_when_nothing_is_proven(self):  # ASAG-427: no measured value, no quiet line
+        self.assertEqual(band.state(rows("kept"))["why"], "2 terms wait for your read; the first: act")
 
 
 class TheHookWritesTheRun(unittest.TestCase):
@@ -169,13 +280,15 @@ class TheHookWritesTheRun(unittest.TestCase):
                 with open(os.path.join(folder, "board.html"), encoding="utf-8") as f:
                     self.assertEqual(loads(f.read()), 0)
 
-    def test_a_retry_that_passes_counts_as_kept_by_the_check(self):
+    def test_a_retry_that_passes_is_kept_only_when_measured(self):
+        # ASAG-427: the hold caught the widened amount and the retry passed the gate, but the retry's values are
+        # the agent's own words, so nothing is kept by them — the hold no longer reads as a save
         with Project() as p:
             self.assertTrue(denied(p.call(event("held", "s1"))[1]))
             self.assertFalse(denied(p.call(event("kept", "s1"))[1]))
             written = band.read_rows(os.path.join(p.folder("s1"), "ledger.jsonl"))
             self.assertEqual(band.labels(written), MOCK["kept"])
-            self.assertEqual(flag(written)[1], "1 of 2 terms kept that would have been lost, 18,400 USD at stake")
+            self.assertEqual(flag(written)[1], "0 of 2 terms kept that would have been lost")
 
     def test_each_session_is_its_own_task(self):
         with Project() as p:
@@ -354,7 +467,9 @@ class TheBoard(unittest.TestCase):
         html = band.board_html(rows("kept"))
         self.assertNotRegex(html, r'<tr class="(held|through)"')
         self.assertIn("18000", html)
-        self.assertIn("Nothing was lost: all 2 terms arrived as agreed.", html)
+        # ASAG-427: nothing was lost, but nothing is kept either — both values are the agent's own words
+        self.assertIn("No term of 2 was lost that code can show. 2 of 2 terms wait for you, because code could not "
+                      "compare them: act; amount. Read them yourself in what the agent delivered.", html)
 
     def test_the_unchecked_page_says_the_term_waits(self):
         html = band.board_html(rows("unchecked"))
@@ -393,18 +508,20 @@ class TheBoard(unittest.TestCase):
         """The rows with only the `limit.amount` term: a task of one term, as in the walk."""
         return [r for r in rs if r.get("kind") != "verdict" or r.get("field") == "limit.amount"]
 
-    def test_walk_8_kept_after_a_hold_names_the_hold_in_the_headline(self):
+    def test_walk_8_kept_after_a_hold_reads_as_waiting(self):
+        # ASAG-427: the hold caught the widened amount, but the retry's values are the agent's own words, so
+        # nothing is kept and nothing was lost — the headline reads as waiting, in the terms' own words (ASAG-350)
         with Project() as p:
             p.call(event("held", "walk-8"))
             p.call(event("kept", "walk-8"))
             rs = band.read_rows(os.path.join(p.folder("walk-8"), "ledger.jsonl"))
         lead = re.search(r'<p class="lead">(.*?)</p>', band.board_html(rs)).group(1)
-        self.assertNotIn("Nothing was lost", lead)
-        self.assertIn("after a hold", lead)
-        self.assertIn("an earlier try of amount was stopped", lead)  # ASAG-350: the term in words
+        self.assertEqual(lead, "No term of 2 was lost that code can show. 2 of 2 terms wait for you, because code "
+                               "could not compare them: act; amount. Read them yourself in what the agent delivered.")
         one = re.search(r'<p class="lead">(.*?)</p>', band.board_html(self.one_term(rs))).group(1)
         self.assertNotRegex(one, r"\b1 terms\b")
-        self.assertIn("Kept as agreed 1 of 1 term,", one)
+        self.assertEqual(one, "No term of 1 was lost that code can show. 1 of 1 term waits for you, because code "
+                              "could not compare it: amount. Read it yourself in what the agent delivered.")
 
     def test_walk_8_one_term_reads_term_not_terms(self):
         for name in MOCK:

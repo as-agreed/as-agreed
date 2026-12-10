@@ -38,11 +38,47 @@ class Detection(unittest.TestCase):
             self.assertFalse(hl.is_headless({}, {"AS_AGREED_HEADLESS": v}), v)
         self.assertFalse(hl.is_headless({}, {}))
 
+    def test_claude_print_mode_is_a_session_that_cannot_ask(self):
+        """ASAG-423 fix run 2, item 3 (walk-2 finding 6): `claude -p` marks its session unattended in the
+        environment; the hook reads that, so the confirm offer never reaches a session that cannot run it."""
+        self.assertTrue(hl.is_headless({}, {"CLAUDE_CODE_SESSION_ATTENDED": "0"}))
+        self.assertFalse(hl.is_headless({}, {"CLAUDE_CODE_SESSION_ATTENDED": "1"}))
+        self.assertFalse(hl.is_headless({}, {"CLAUDE_CODE_SESSION_ATTENDED": ""}))
+        self.assertFalse(hl.is_headless({}, {}))
+
     def test_dont_ask_is_a_session_that_cannot_ask(self):
         self.assertTrue(hl.is_headless({"permission_mode": "dontAsk"}, {}))
         for m in ("default", "acceptEdits", "bypassPermissions", "plan", ""):
             self.assertFalse(hl.is_headless({"permission_mode": m}, {}), m)
         self.assertTrue(hl.is_headless({"permission_mode": "default"}, {"AS_AGREED_HEADLESS": "1"}))
+
+
+class NoConfirmOffered(unittest.TestCase):
+    """ASAG-423 fix run 4c (walk moment 12): a headless session was told to confirm — `! as-agreed confirm`,
+    which `claude -p` cannot run. `show` names no confirm where nobody can give one."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, str(self.dir), True)
+        self.folder = self.dir / ".as-agreed"
+        shutil.copytree(str(EXAMPLE / ".as-agreed"), str(self.folder))
+        rec = json.loads((self.folder / "record.json").read_text())
+        rec["confirmed_by"] = ""
+        (self.folder / "record.json").write_text(json.dumps(rec))
+
+    def test_show_in_a_headless_session_offers_no_confirm(self):
+        with mock.patch.dict(os.environ, {"AS_AGREED_HEADLESS": "1", "CLAUDE_PROJECT_DIR": str(self.dir)}):
+            code, text = capture.show(str(self.folder))
+        self.assertEqual(code, 0, text)
+        self.assertNotIn("as-agreed confirm", text)
+        self.assertIn("cannot ask a person", text)
+
+    def test_paired_an_interactive_session_still_names_the_confirm(self):
+        with mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": str(self.dir)}, clear=False):
+            os.environ.pop("AS_AGREED_HEADLESS", None)
+            code, text = capture.show(str(self.folder))
+        self.assertEqual(code, 0, text)
+        self.assertIn("as-agreed confirm", text)
 
 
 class NeverBlocked(unittest.TestCase):
@@ -143,7 +179,7 @@ class ThePromptLine(unittest.TestCase):
         self.addCleanup(shutil.rmtree, str(self.dir), True)
 
     def run_hook(self, extra=None):
-        env = {k: v for k, v in os.environ.items() if k != "AS_AGREED_RECORD"}
+        env = {k: v for k, v in os.environ.items() if k not in ("AS_AGREED_RECORD", "CLAUDE_CODE_SESSION_ATTENDED", "AS_AGREED_HEADLESS")}
         env.update(CLAUDE_PLUGIN_ROOT=str(ROOT), CLAUDE_PROJECT_DIR=str(self.dir),
                    HOME=str(self.dir / "home"))
         env.update(extra or {})

@@ -212,7 +212,7 @@ class CountersCarryMeaning(Base):
         self.write_record(rec)
         binding_json = json.loads((self.folder / "binding.json").read_text(encoding="utf-8"))
         s = state([], record=rec, binding=binding_json)
-        self.assertEqual(s["labels"][0], "2 checks are waiting", s["labels"])
+        self.assertEqual(s["labels"][0], "Watching 2 agreed terms", s["labels"])  # ASAG-435 item D2 (S4)
         self.assertNotIn("Kept as agreed 0 of", s["labels"][0])
 
     def test_a_band_of_only_holds_says_the_steps_stopped_and_nothing_is_needed(self):
@@ -232,6 +232,37 @@ class CountersCarryMeaning(Base):
         line = endings.finished(0, 2)
         self.assertNotIn("0 of 2", line)
         self.assertIn("Done", line)
+
+    def test_a_held_close_reads_in_one_line_for_the_person(self):
+        """ASAG-423 fix run 4b (walk moment 7): the close read "Of 1 terms, none finished kept — 1 were held";
+        it now says what was held in the band's own words, singular and plural right."""
+        self.assertEqual(endings.finished(0, 1, held=1),
+                         "Done. Held 1 of 1 — the step stopped before the change took effect; nothing went through.")
+        self.assertEqual(endings.finished(0, 3, held=2),
+                         "Done. Held 2 of 3 — the steps stopped before the change took effect; nothing went through.")
+        self.assertEqual(endings.finished(0, 1), "Done. Of 1 term, none finished kept.")
+
+    def test_a_held_close_next_to_a_change_names_the_change(self):
+        """Reviewer finding 1 on `3a7900c`: with a held term beside one that went through, "nothing went through"
+        was false — it hid a change the cornerstone says is always shown."""
+        line = endings.finished(0, 2, held=1, changed=1)
+        self.assertNotIn("nothing went through", line)
+        self.assertIn("1 term changed and went through", line)
+        self.assertIn("Held 1 of 2", line)
+        self.assertIn("nothing went through", endings.finished(0, 2, held=1, changed=0))
+        self.assertIn("2 terms changed and went through", endings.finished(0, 4, held=1, changed=2))
+
+    def test_a_held_close_never_claims_nothing_went_through_unless_every_term_is_held_or_kept(self):
+        """Reviewer finding 1 on `02273f0`: a not-proven term's step ran and its effect is unknown, so
+        "nothing went through" is a claim no proof backs. The words name each other count; a lost term reads
+        "lost", never "changed and went through" — nothing arrived for it."""
+        line = endings.finished(0, 2, held=1, not_proven=1)
+        self.assertNotIn("nothing went through", line)
+        self.assertIn("1 term not proven", line)
+        lost = endings.finished(0, 3, held=1, lost=1)
+        self.assertNotIn("nothing went through", lost)
+        self.assertIn("1 term lost", lost)
+        self.assertNotIn("changed and went through", lost)
 
 
 class PausedNamesQuestion(Base):

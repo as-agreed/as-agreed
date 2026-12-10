@@ -41,7 +41,7 @@ import tempfile
 import unicodedata
 from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Set, Tuple
 
-from . import secure
+from . import headless, secure
 from . import version as version_mod  # ASAG-368: the confirm question's version line and the update hint
 from .quantity import figures
 
@@ -525,6 +525,8 @@ def show_lines(rec: Dict[str, Any], where: str = "record.json", binding: Any = _
     lines.append("")
     if str(rec.get("confirmed_by") or "").strip():
         lines.append(f"Confirmed by {_safe(rec['confirmed_by'])} at {_safe(rec.get('confirmed_at') or 'an unstated time')}.")
+    elif headless.is_headless(None):  # ASAG-423 fix run 4c (walk moment 12): no confirm is offered where nobody
+        lines.append(headless.SHOW_LINE)  # can give one — the walk's `claude -p` session relayed "! as-agreed confirm"
     else:
         lines.append("Not confirmed. The person reads each term and mark, then runs `as-agreed confirm` in their own "
                      "terminal.")
