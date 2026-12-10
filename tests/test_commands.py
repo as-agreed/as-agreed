@@ -83,6 +83,12 @@ class TheUpdateCommand(unittest.TestCase):
         self.assertIn("auto-update", self.shown)
         self.assertIn("off by default", self.shown)
 
+    def test_the_menu_label_is_the_one_claude_code_shows(self):
+        """ASAG-443 item 5 (Tester, walk of the 0.4.0 cut): the skill said "Enable auto-update" where Claude
+        Code's plugin menu says "Turn on auto-update", so the person could not find the words to type."""
+        self.assertIn("choose Turn on auto-update", self.shown)
+        self.assertNotIn("Enable auto-update", self.shown)
+
     def test_it_says_how_to_check_the_version_after(self):
         self.assertIn("as-agreed --version", self.shown)
 
