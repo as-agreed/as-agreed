@@ -42,17 +42,17 @@ def checks_of(rows):
 
 def make_disk(tmp: str, run: str) -> str:
     """A disk snapshot with the exact names the run's checks read: the letter-case criterion gets only its
-    uppercase spelling (NOTE.md), as the run's folder held — the disk ignores letter case; the listing must not.
-    A pattern check's file holds the check's pattern, so the snapshot proves only existence, case and the pattern,
-    never prose (the fixtures are redacted, security r1)."""
+    uppercase spelling (the run's folder held CONSISTENCY.md, not consistency.md) — the disk ignores letter
+    case; the listing must not. A pattern check's file holds the check's pattern, so the snapshot proves only
+    existence, case and the pattern, never prose (the fixtures are runner-scrubbed, security r1 / 0.4.1)."""
     root = os.path.join(tmp, run[:8], "disk")
     rows = rows_of(run)
     for cid, a in checks_of(rows):
         path = str(a["check"].get("path") or "")
         if not path or os.path.isabs(path):
             continue
-        if os.path.basename(os.path.normpath(path)) == "note.md":
-            path = "NOTE.md"
+        if os.path.basename(os.path.normpath(path)) == "consistency.md":
+            path = "CONSISTENCY.md"
         full = os.path.join(root, path)
         os.makedirs(os.path.dirname(full) or root, exist_ok=True)
         with open(full, "w") as f:
@@ -307,7 +307,28 @@ class TestOneSourcePerRow(unittest.TestCase):
 
 
 class TestExpectedBoards(unittest.TestCase):
-    """The replayed boards match expected-boards.md (acceptance 4, 5), committed before any code change."""
+    """The replayed boards match the expected boards (acceptance 4, 5), committed before any code change.
+    0.4.1: the expected boards are kept by hash, with no prose in the shipped folder (Mika, 2026-12-10)."""
+
+    def expected_hashes(self):
+        out = {}
+        with open(FIXTURES / "expected-boards.sha256", encoding="utf-8") as f:
+            for line in f:
+                tag, digest = line.split()
+                out[tag] = digest
+        return out
+
+    def test_the_expected_boards_are_kept_by_hash(self):
+        import hashlib
+        want = self.expected_hashes()
+        tmp = tempfile.mkdtemp()
+        try:
+            for tag, run in (("run-a", RUN_A), ("run-b", RUN_B)):
+                rows = band.replay(rows_of(run), root=make_disk(tmp, run))
+                labels = json.dumps(band.labels(rows), ensure_ascii=False)
+                self.assertEqual(hashlib.sha256(labels.encode("utf-8")).hexdigest(), want[tag], tag)
+        finally:
+            shutil.rmtree(tmp)
 
     def test_run_a_matches_its_expected_board(self):
         tmp = tempfile.mkdtemp()
