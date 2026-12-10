@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tests"))
 
-from as_agreed import band, capture, outcome  # noqa: E402
+from as_agreed import band, capture, outcome, version  # noqa: E402
 from as_agreed.hook import main as hook_main  # noqa: E402
 from test_approved import term  # noqa: E402
 
@@ -104,6 +104,17 @@ class OneTally(CloseBase):
         c = self.counts(self.page("statement.html"))
         self.assertIn(f"Kept as agreed {c['kept']} of {c['total']}", line, line)
         self.assertEqual(self.band()["kept"], c["kept"])  # band.json was rebuilt at the same close
+
+    def test_the_close_keeps_the_version_surfaces_in_band_json(self):
+        """ASAG-423 walk fix 2: the two-copies line never drops off the band because the turn ended."""
+        self.confirm()
+        for name in ("draft-faithful", "pay-faithful"):
+            self.call(name)
+        self.call("stop")
+        shown = self.band()
+        self.assertEqual(shown.get("version"), version.installed())
+        self.assertIn("align", shown)  # the key the band draws, present even when the copies agree
+        self.assertTrue(set(shown) >= {"version", "update", "align"})
 
 
 def window_record():

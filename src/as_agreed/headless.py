@@ -14,7 +14,7 @@ from __future__ import annotations
 import os
 from typing import Any, Mapping, Optional
 
-__all__ = ["TRUTHY", "WHY", "PROMPT_LINE", "SHORT_NOTE", "is_headless"]
+__all__ = ["TRUTHY", "WHY", "PROMPT_LINE", "SHORT_NOTE", "SHOW_LINE", "is_headless"]
 
 TRUTHY = ("1", "true", "yes", "on")
 
@@ -27,6 +27,10 @@ PROMPT_LINE = ("As-Agreed: this session cannot ask a person (headless), so no re
 
 SHORT_NOTE = ("as-agreed: the proof for this step could not be established, and its effect cannot be undone; the "
               "session cannot ask a person, so it is written on the receipt as unconfirmed and the step runs (Watch).")
+
+SHOW_LINE = ("Not confirmed. This session cannot ask a person, so no record can be confirmed here and none is "
+             "drafted: the order runs as Watch, and the receipt reads unconfirmed with what could not be proven. "
+             "The record is confirmed in a session that can ask.")  # ASAG-423 fix run 4c: `show` offers no confirm
 
 
 def is_headless(event: Optional[Mapping[str, Any]], env: Optional[Mapping[str, str]] = None) -> bool:

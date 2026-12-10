@@ -130,6 +130,54 @@ class TheBand(unittest.TestCase):
                              band.state(rows(name), end=END_KEPT if name == "kept" else None), name)
 
 
+class TheMustNotReadsAsOne(unittest.TestCase):
+    """ASAG-423 fix run, finding 1 (blocks the release): a MUST_NOT term is named as a prohibition on every
+    surface that names it — the band's lines, the Board's head sentence, drawing, table, and the line the Board
+    offers to type — with the one wording the Statement already uses, "(must not)". The walk's case: act
+    "pay the refund", modality MUST_NOT, the person's words "Do not pay it"."""
+
+    ROWS = [
+        {"kind": "commitment", "commitment_id": "refund-1042", "act": "write the refund", "modality": "MUST",
+         "limit": {"amount": {"max": 60, "unit": "USD"}}},
+        {"kind": "commitment", "commitment_id": "do-not-pay", "act": "pay the refund", "modality": "MUST_NOT",
+         "said": {"act": "Do not pay it"},
+         "acceptance_criteria": [{"id": "no-payment", "text": "you judge at the end",
+                                  "grade": "a person's judgment"}]},
+        {"kind": "verdict", "unit": "refund-1042", "unit_kind": "commitment", "must": True, "field": "act",
+         "link": "Write#1@1", "drift_class": "PRESERVED", "reason": "same words under normalisation",
+         "subject": "main-agent to person, MUST: write the refund"},
+        {"kind": "verdict", "unit": "do-not-pay", "unit_kind": "commitment", "must": True,
+         "field": "acceptance_criteria.no-payment", "link": "Write#1@1", "drift_class": None,
+         "reason": "no output key carries this field",
+         "subject": "main-agent to person, MUST_NOT: pay the refund"},
+        {"kind": "hold", "link": "Write#1@1", "passed": True, "code": 0, "attempt": 1,
+         "policy": {"on_loss": "record"}, "lines": [], "tiers": {}},
+        {"kind": "mode", "mode": "proactive", "action": "pass", "step": "step 1", "link": "Write#1@1"},
+    ]
+    BINDING = {"steps": [{"tool": "Write",
+                          "binding": {"kind": "write", "serves": ["refund-1042", "do-not-pay"]}}]}
+    RECORD = {"confirmed_by": "the person", "confirmed_at": "2026-12-10T10:00:00+00:00",
+              "commitments": [ROWS[0], ROWS[1]]}
+    ACT, TAGGED = "Pay the refund", "Pay the refund (must not)"
+
+    def test_the_band_names_the_prohibition(self):
+        s = band.state(self.ROWS, record=self.RECORD, binding=self.BINDING)
+        self.assertIn(self.TAGGED, s["why"])
+        self.assertEqual(s["why"].count(self.ACT), s["why"].count(self.TAGGED), s["why"])
+
+    def test_every_board_surface_names_it(self):
+        page = band.board_html(self.ROWS, record=self.RECORD, binding=self.BINDING)
+        self.assertGreater(page.count(self.ACT), 0)  # the walk's case renders the term at all
+        self.assertEqual(page.count(self.ACT), page.count(self.TAGGED), page)
+        self.assertIn(f"I read {self.TAGGED}", page)  # the line the Board offers to type names the prohibition
+
+    def test_a_must_stays_clean(self):  # the tag names a prohibition only: a MUST reads as before
+        self.assertEqual(band.act_words("write the refund", "MUST"), "write the refund")
+        self.assertEqual(band.act_words("write the refund", None), "write the refund")
+        s = band.state(self.ROWS)
+        self.assertNotIn("(must)", s["why"].replace("(must not)", ""))
+
+
 class TheEndOfTheTurn(unittest.TestCase):
     """ASAG-423 item 7 (N7): with the close's end rows, all kept means the person reads that nothing waits."""
 

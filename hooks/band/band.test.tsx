@@ -45,6 +45,7 @@ function engine(on: On, files: Record<string, string>, setup: Setup = {}) {
   on('session.id', () => ({ value: SESSION }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('prompt.submit', (_, e) => ({ text: (e as { text?: string }).text ?? '' }))
+  on('turn.complete', () => ({ value: undefined }))
   on('fs.read', (_, e) => {
     const text = files[e.path]
     return text !== undefined ? { value: text } : { deny: 'no such file' }
@@ -355,12 +356,52 @@ test('the idle band draws the align line the library returns', async ($, on) => 
   await ui.unmount()
 })
 
+// ASAG-423 fix run 3 (walk moment 1): the line wraps at the column count instead of being cut, so the update
+// commands can be read and acted on — at 130 columns it ended at "claude plu…".
+test('the align line wraps, it is not cut at the column count', async ($, on) => {
+  engine(on, { [`${PLUGIN}/.claude-plugin/plugin.json`]: JSON.stringify({ version: '0.3.9' }) },
+    { stage: 'none', stageJson: ALIGN })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const idle = await ui.find({ type: 'Text', text: ALIGN })
+  expect(idle?.props?.wrap).toBe('wrap')
+  await ui.unmount()
+})
+
+test('the active band wraps its align line too', async ($, on) => {
+  engine(on, { [`${FOLDER}/band.json`]: JSON.stringify({ ...HELD, align: ALIGN }) })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: ALIGN }))?.props?.wrap).toBe('wrap')
+  await ui.unmount()
+})
+
 test('the active band draws the align line band.json carries', async ($, on) => {
   engine(on, { [`${FOLDER}/band.json`]: JSON.stringify({ ...HELD, align: ALIGN }) })
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
   expect((await ui.find({ type: 'Text', text: ALIGN }))?.text).toBe(ALIGN)
   await ui.unmount()
+})
+
+// ASAG-423 fix run 2 (walk moments 7 and 9): the Stop hook rewrites band.json when the turn ends, so the band
+// reads it then — the stale "I'm fixing it" clears and "Nothing waits on you" draws without the person typing.
+test('the band redraws when the turn ends', async ($, on) => {
+  const files: Record<string, string> = { ...BINDING, [`${FOLDER}/band.json`]: JSON.stringify(HELD) }
+  engine(on, files)
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  const during = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await during.find({ type: 'Text', text: HELD.why }))?.text).toBe(HELD.why)
+  await during.unmount()
+
+  files[`${FOLDER}/band.json`] = JSON.stringify(KEPT) // the close rewrote it
+  const ended = await ($.turn as unknown as { complete: (a: unknown) => Promise<unknown> }).complete({ answer: {} })
+  await ended
+  const after = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await after.find({ type: 'Text', text: 'Nothing waits on you · Board shows the proof' }))?.text)
+    .toBe('Nothing waits on you · Board shows the proof')
+  expect(await after.find({ type: 'Text', text: HELD.why })).toBeUndefined()
+  await after.unmount()
 })
 
 // ASAG-423 item 5 (N4): right after the confirm (the hook writes band.json, tests/test_confirm_ask.py) the band

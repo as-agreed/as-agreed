@@ -35,8 +35,11 @@ def failed(why: str) -> str:
 
 def finished(kept: int, total: int, held: Optional[int] = None) -> str:
     """A finished run: the kept count; a count of zero says what happened, never a naked "0 of N" (ASAG-371).
-    A different ending from both above."""
+    A close with holds reads them in the band's own words, singular and plural right (ASAG-423 fix run 4b: the
+    walk read "Of 1 terms, none finished kept — 1 were held"). A different ending from both above."""
     if kept == 0:
-        why = (f" — {held} were held: the steps stopped before they took effect" if held else "")
-        return f"Done. Of {total} terms, none finished kept{why}."
+        if held:
+            return (f"Done. Held {held} of {total} — the step{'s' if held != 1 else ''} stopped before the change "
+                    f"took effect; nothing went through.")
+        return f"Done. Of {total} term{'s' if total != 1 else ''}, none finished kept."
     return f"Done. Kept as agreed {kept} of {total}."

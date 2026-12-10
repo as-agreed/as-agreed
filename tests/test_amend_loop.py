@@ -233,6 +233,15 @@ class CountersCarryMeaning(Base):
         self.assertNotIn("0 of 2", line)
         self.assertIn("Done", line)
 
+    def test_a_held_close_reads_in_one_line_for_the_person(self):
+        """ASAG-423 fix run 4b (walk moment 7): the close read "Of 1 terms, none finished kept — 1 were held";
+        it now says what was held in the band's own words, singular and plural right."""
+        self.assertEqual(endings.finished(0, 1, held=1),
+                         "Done. Held 1 of 1 — the step stopped before the change took effect; nothing went through.")
+        self.assertEqual(endings.finished(0, 3, held=2),
+                         "Done. Held 2 of 3 — the steps stopped before the change took effect; nothing went through.")
+        self.assertEqual(endings.finished(0, 1), "Done. Of 1 term, none finished kept.")
+
 
 class PausedNamesQuestion(Base):
     """Counterexample 6: a run that ends for the person's answer ends with the one question named."""

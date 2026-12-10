@@ -81,7 +81,9 @@ class HeldAtTheStep(Base):
         self.call("stop")
         rows = self.receipts()
         line = outcome.close_line(self.classify())
-        self.assertIn("2 were held", line)
+        # ASAG-423 fix run 4b: the held close reads in the band's own words, never the garbled "none finished kept"
+        self.assertIn("Held 2 of 4", line)
+        self.assertIn("stopped before the change took effect", line)
 
 
 if __name__ == "__main__":

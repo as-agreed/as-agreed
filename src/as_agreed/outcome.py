@@ -527,6 +527,7 @@ def sankey(terms: Sequence[Dict[str, Any]]) -> str:
 
 
 def _table(terms: Sequence[Dict[str, Any]]) -> str:
+    from .band import act_words  # noqa: PLC0415 (the one wording for an act, loaded late to keep imports acyclic)
     rows = sorted(terms, key=lambda t: [HELD, LOST, CHANGED, NOT_PROVEN, KEPT].index(t["status"]))
     out = ["<table><tr><th>term</th><th>agreed</th><th>arrived</th><th>owed at</th><th>proven by</th>"
            "<th>what happened</th></tr>"]
@@ -534,7 +535,7 @@ def _table(terms: Sequence[Dict[str, Any]]) -> str:
         word = "kept after a hold" if t["after_hold"] else WORDS[t["status"]]
         extra = ("held once, then put right" if t["after_hold"] else
                  ("held" if t["held"] else "written down") if t["status"] in (LOST, CHANGED) else "")
-        out.append(f'<tr><td>{_e(t["act"])} ({_e(t["modality"].lower().replace("_", " "))})</td>'
+        out.append(f'<tr><td>{_e(act_words(t["act"], t["modality"]))}</td>'
                    f'<td>{_e(t["agreed"])}</td><td>{_e(t["arrived"])}</td><td>{_e(_at(t))}</td>'
                    f'<td>{_e(t["proven_by"])}</td><td class="{CSS[t["status"]]}"><b>{_e(word)}</b>'
                    f'{(" · " + _e(extra)) if extra else ""}</td></tr>')
@@ -692,9 +693,11 @@ def write_session(root: str, session: Any, folder: str, record: Optional[str] = 
     surfaces = _version_surfaces(record or os.path.join(root, FOLDER))
     with _Run(root, session, make=True, record=record) as run:
         _replace(run, PAGE, render(rec, terms, rows, as_of=when))
-        if ledger:  # the turn is over: the band reads each term's outcome, and nothing is not due yet (ASAG-344)
-            _replace(run, "band.json", json.dumps(state(ledger, record=rec, binding=binding, end=terms),
-                                                  ensure_ascii=False) + "\n")
+        if ledger:  # the turn is over: the band reads each term's outcome, and nothing is not due yet (ASAG-344).
+            # ASAG-423 walk fix 2: the close keeps the version surfaces too — the two-copies line never drops off
+            # the band because the turn ended
+            _replace(run, "band.json", json.dumps(dict(state(ledger, record=rec, binding=binding, end=terms),
+                                                       **surfaces), ensure_ascii=False) + "\n")
         # ASAG-373: the Board regenerates from the same ledger and the same end rows, so its End markers and the
         # close line tell one tally — never the mid-run render left by the last checked call or the amendment
         sure = rec if confirmed(rec) else None
