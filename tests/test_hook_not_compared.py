@@ -107,14 +107,14 @@ class ExactListsStayKept(NotCompared):
 
     def test_a_currency_off_a_must_not_list_stays_kept(self):
         message = self.call("Pay", currency="USD", amount=50)["systemMessage"]
-        self.assertIn("Kept as agreed: 2 of 2 binding terms", message)
+        self.assertIn("Kept as agreed: 1 of 4 binding terms", message)  # ASAG-423 item 6: record entries
         self.assertIn("0 unchecked", message)
         self.assertNotIn("Not compared", message)
         self.assertTrue(self.denied(self.call("Pay", currency="RUB", amount=50)))
 
     def test_a_mixed_call_names_the_term_it_did_not_compare(self):
         message = self.call("Run", command="ls", amount=50)["systemMessage"]
-        self.assertIn("Kept as agreed: 1 of 2 binding terms", message)
+        self.assertIn("Kept as agreed: 1 of 4 binding terms", message)  # ASAG-423 item 6: record entries
         self.assertIn("1 unchecked", message)
         self.assertIn("Not compared: t1-no-rm limit.command", message)
 

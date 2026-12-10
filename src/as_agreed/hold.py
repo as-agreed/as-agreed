@@ -374,19 +374,6 @@ def flag(rows: Iterable[Mapping[str, Any]], baseline_minutes: Optional[float] = 
     last, kept, held, through, open_, saved, stake = t.last, t.kept, t.held, t.through, t.open_, t.saved, t.stake
     if not last and not t.untyped and not t.unrestated:
         return ["Kept as agreed: no binding term was checked in this run"]
-    override: Optional[str] = None
-    if record is not None:
-        from .band import NOT_DUE, confirmed as record_confirmed, by_record
-        if record_confirmed(record):
-            terms = by_record(rows, record, binding)
-            count = {k: sum(1 for x in terms if x["status"] == k)
-                     for k in ("kept", "held", "changed and not held", "unchecked", NOT_DUE)}
-            override = (f"Kept as agreed: {count['kept']} of {len(terms)} binding terms, checked at {t.where}; "
-                        f"{count['held']} held"
-                        + (f"; {count['changed and not held']} changed and not held"
-                           if count["changed and not held"] else "")
-                        + f"; {count['unchecked']} unchecked"
-                        + (f"; {count[NOT_DUE]} not due yet" if count[NOT_DUE] else ""))
 
     def named(rs: List[Mapping[str, Any]]) -> str:
         return " (" + "; ".join(term_name(r) for r in rs) + ")"
@@ -396,6 +383,20 @@ def flag(rows: Iterable[Mapping[str, Any]], baseline_minutes: Optional[float] = 
     by_untyped = [u for u in t.unrestated if u["held"]] if not held else []
     hold_note = (f"the run is held by {len(by_untyped)} untyped term{'s' if len(by_untyped) != 1 else ''}: "
                  + ", ".join(f"{u['unit']} {u['modality']}" for u in by_untyped)) if by_untyped else ""
+    override: Optional[str] = None
+    if record is not None:
+        from .band import NOT_DUE, confirmed as record_confirmed, by_record
+        if record_confirmed(record):
+            terms = by_record(rows, record, binding)
+            count = {k: sum(1 for x in terms if x["status"] == k)
+                     for k in ("kept", "held", "changed and not held", "unchecked", NOT_DUE)}
+            names = named(held) if held else (f" ({hold_note})" if hold_note else "")
+            override = (f"Kept as agreed: {count['kept']} of {len(terms)} binding terms, checked at {t.where}; "
+                        f"{count['held']} held{names}"
+                        + (f"; {count['changed and not held']} changed and not held{named(through)}"
+                           if count["changed and not held"] else "")
+                        + f"; {count['unchecked']} unchecked"
+                        + (f"; {count[NOT_DUE]} not due yet" if count[NOT_DUE] else ""))
     if last:
         lines = [f"Kept as agreed: {len(kept)} of {len(last)} binding terms, checked at {t.where}; "
                  f"{len(held)} held{named(held) if held else (f' ({hold_note})' if hold_note else '')}; "
