@@ -27,7 +27,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from as_agreed import capture  # noqa: E402
+from as_agreed import capture, secure  # noqa: E402
 from as_agreed.hook import decide, main as hook_main  # noqa: E402
 
 EXAMPLE = ROOT / "examples" / "capture"
@@ -610,6 +610,72 @@ class TheDemo(unittest.TestCase):
         self.assertIn("record.json changed after the person confirmed it", out)
         self.assertLessEqual(len(out.splitlines()), 45, out)
         self.assertLessEqual(len(out.split()), 220, "a page a person reads in under a minute (T1)")
+
+
+class DeadStepPaths(Project):
+    """ASAG-438, part 2: a step whose path can never match a project file is marked, and a term its steps all
+    cannot owe is no longer printed as secured — the person never approves a check that cannot fire."""
+
+    def dead(self, path):
+        b = load(self.binding)
+        b["steps"][0]["path"] = path
+        return b
+
+    def test_a_step_path_that_can_never_match_is_marked(self):
+        found = capture.binding_marks(self.rec(), self.dead(".../outbox/booking.json"))
+        self.assertEqual([(m.unit, m.path, m.kind) for m in found], [("binding", "step 1", capture.BINDING)])
+        self.assertIn("never match", found[0].text)
+
+    def test_an_absolute_path_outside_the_project_is_marked_only_with_a_root(self):
+        outside = self.dead(os.path.join(os.sep, "elsewhere", "outbox", "booking.json"))
+        found = capture.binding_marks(self.rec(), outside, root=self.dir)
+        self.assertEqual([(m.path, m.kind) for m in found], [("step 1", capture.BINDING)])
+        self.assertIn("outside the project", found[0].text)
+        self.assertEqual(capture.binding_marks(self.rec(), outside), [])  # with no root an absolute path is not judged
+        inside = self.dead(os.path.join(self.dir, "outbox", "booking.json"))
+        self.assertEqual(capture.binding_marks(self.rec(), inside, root=self.dir), [])  # inside the project: alive
+
+    def test_an_outside_path_is_worded_truthfully_and_the_refusal_opens_with_the_count(self):
+        """ASAG-438, review findings 2 and 3: an outside path still matches a call that names it, so the mark and the
+        refusal never claim "no call is checked there"; and `refusal_text`'s first line carries the root."""
+        b = self.dead(os.path.join(os.sep, "elsewhere", "outbox", "booking.json"))
+        found = capture.binding_marks(self.rec(), b, root=self.dir)
+        self.assertIn("outside the project", found[0].text)
+        self.assertNotIn("no call is checked there", found[0].text)
+        refusal = secure.refusal_text(self.rec(), b, esc=str, root=self.dir)
+        self.assertTrue(refusal.splitlines()[0].startswith("2 of"), refusal.splitlines()[0])
+        self.assertIn("outside the project", refusal)
+        self.assertNotIn("no call is checked there", refusal)
+
+    def test_a_relative_step_path_is_not_marked_dead(self):
+        self.assertEqual(capture.binding_marks(self.rec(), self.dead("outbox/booking.json"), root=self.dir), [])
+
+    def test_a_term_only_a_dead_step_owes_is_not_secured(self):
+        b = self.dead(".../outbox/booking.json")
+        served = load(self.binding)["steps"][0]["binding"]["serves"]
+        dead_step = "its step's path can never match a project file, so no call is checked there"
+        self.assertEqual([cid for cid, what in secure.unsecured(self.rec(), b, root=self.dir) if what == dead_step],
+                         served)  # each term the dead step owes
+        self.assertEqual(secure.summary_line(self.rec(), b, root=self.dir),
+                         f"{len(served)} of 4 terms are not secured yet, so the list cannot be confirmed.")
+        refusal = secure.refusal_text(self.rec(), b, esc=str, root=self.dir)
+        self.assertIn("not secured", refusal)
+        self.assertIn("never match a project file", refusal)
+        # alive again: the same terms with a relative path are secured
+        self.assertEqual(secure.unsecured(self.rec(), self.dead("outbox/booking.json"), root=self.dir), [])
+        self.assertEqual(secure.unsecured(self.rec(), self.dead(os.path.join(self.dir, "outbox", "booking.json")),
+                                          root=self.dir), [])  # an absolute path inside the project too
+
+    def test_show_prints_the_dead_step_and_the_unsecured_count(self):
+        def summary(lines):
+            return next(ln for ln in lines if "secured" in ln)
+        alive = capture.show_lines(self.rec(), "record.json", self.dead("outbox/booking.json"), (), root=self.dir)
+        dead = capture.show_lines(self.rec(), "record.json", self.dead(".../outbox/booking.json"), (), root=self.dir)
+        self.assertTrue(any("never match" in ln for ln in dead), dead)
+        self.assertIn("All 4 terms are secured", summary(alive))
+        self.assertIn("not secured", summary(dead))
+        served = load(self.binding)["steps"][0]["binding"]["serves"]
+        self.assertTrue(summary(dead).startswith(f"{len(served)} of 4"), summary(dead))
 
 
 if __name__ == "__main__":
