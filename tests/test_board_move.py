@@ -150,7 +150,7 @@ class HeldNamesTheWords(_Invoice):
     def test_the_held_term_is_named_in_business_words(self):
         self.assertIn("amount", self.block)
         self.assertIn("4,800 EUR", self.block)  # the agreed value, from the record
-        self.assertIn("5,000", self.block)  # what the step brought
+        self.assertIn("5000 (call 1)", self.block)  # what the step brought, at its call (ASAG-427 move lines)
         self.assertNotIn("november-invoice", self.block)  # no record id
         self.assertNotIn("limit.amount", self.block)  # no field path
 
@@ -161,7 +161,8 @@ class HeldNamesTheWords(_Invoice):
     def test_the_words_to_type_are_exact_and_an_agent_act(self):
         # one step in this task, so it is "the step", as the Board's own words number it (ASAG-350)
         self.assertIn('say: "run the step again with the agreed value (4,800 EUR)"', self.block)
-        self.assertIn('say: "amount: the new value (5,000) is right — agree it and update the record"', self.block)
+        self.assertIn('say: "amount: the new value (5000 (call 1)) is right — agree it and update the record"',
+                      self.block)
 
     def test_no_hand_edit_of_a_machine_file(self):
         for word in ("record.json", "binding.json", "ledger.json", "edit the file"):
@@ -173,11 +174,13 @@ class NothingWaitingSaysSo(unittest.TestCase):
     and on a board with no checked step at all."""
 
     def test_a_kept_task_says_nothing_waits(self):
+        # ASAG-427: a value keeps only when code or a meter measured it — this row is a code check's result
         rows = [{"kind": "commitment", "commitment_id": "pay-1", "act": "pay the first invoice", "modality": "MUST",
                  "limit": {"amount": {"max": 100, "unit": "EUR"}}},
                 {"kind": "verdict", "link": "Write#1@1", "unit": "pay-1", "unit_kind": "commitment", "must": True,
                  "field": "limit.amount", "tier": 1, "status": "PRESERVED", "drift_class": "PRESERVED",
-                 "arrived": "90", "reason": "inside the bound: at most 100 EUR", "state": "as_delivered"}]
+                 "arrived": "90", "reason": "inside the bound: at most 100 EUR", "state": "as_delivered",
+                 "evidence_grade": "tool result"}]
         block = move_text(band.board_html(rows))
         self.assertIn("Your move", block)
         self.assertIn("Nothing waits on you", block)

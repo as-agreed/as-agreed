@@ -2,4 +2,7 @@ include NOTICE CITATION.cff CHANGELOG.md SEND-A-MAP.md ledger.py draw_flow.py
 graft examples
 graft readings
 graft tests
+# ASAG-427 (0.4.1, Mika 2026-12-10): the board-fix fixtures stay out of the sdist
+# unless the Security reviewer clears them; the tests read them from the checkout
+prune tests/fixtures/board-fix
 global-exclude __pycache__ *.py[cod] ledger.jsonl .DS_Store

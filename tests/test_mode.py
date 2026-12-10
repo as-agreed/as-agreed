@@ -93,7 +93,9 @@ class EachMode(Example):
                          [("watch", "record"), ("watch", "record"), ("watch", "pass")])
         b = self.band()
         self.assertEqual(b["changed_not_held"], 1)
-        self.assertIn("changed and not held 1, first at call 1", b["labels"])
+        # 0.4.0 (ASAG-427): call 1's missing key is not proven, never "changed and not held", so the break is
+        # first seen at call 2, the widened amount
+        self.assertIn("changed and not held 1, first at call 2", b["labels"])
         self.assertEqual(b["held"], 0)
 
     def test_ask_gives_one_ask_per_planted_break(self):

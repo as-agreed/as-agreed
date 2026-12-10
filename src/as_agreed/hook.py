@@ -408,8 +408,9 @@ def _undotted(value: Any) -> Any:
 
 
 def _with_arrived(rows: List[Dict[str, Any]], outputs: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """The rows, each commitment verdict with the value its carried key held in the step's output (for the Board
-    page); a key the output does not hold gets nothing."""
+    """The rows, each commitment verdict with the value its carried key held in this call's output (for the Board
+    page; one source per row, 0.4.0 ASAG-427); a key the output does not hold reads as not carried, never as a
+    value from another call."""
     from .drift import MISSING, get_path
     keys = {(r.get("commitment_id"), c.get("field")): c.get("key") for r in rows if r.get("kind") == "commitment"
             for c in r.get("carried_by") or [] if isinstance(c, dict)}
@@ -417,7 +418,7 @@ def _with_arrived(rows: List[Dict[str, Any]], outputs: Dict[str, Any]) -> List[D
     for r in rows:
         key = keys.get((r.get("unit"), r.get("field"))) if r.get("kind") == "verdict" else None
         value = get_path(outputs, key) if key else MISSING
-        out.append(dict(r, arrived=value) if value is not MISSING else r)
+        out.append(dict(r, arrived=value) if value is not MISSING else dict(r, arrived=None))
     return out
 
 
@@ -634,6 +635,8 @@ def _checked(event: Dict[str, Any], root: str, call: int, rows_out: Optional[Lis
     verdicts = _uncheck_check_criteria(verdicts, orig.get("commitments") or [])
     if marks:
         verdicts = _marked(verdicts, marks)
+    verdicts = _not_proven(verdicts, prior)  # a missing value is not proven (0.4.0, ASAG-427)
+    verdicts = _agreed_grades(verdicts, grades)
     # a change or a loss decided by code holds; what code cannot decide is recorded, not held (context.md)
     h = ab.hold(verdicts, agreed, policy=Policy("commit", "hold", on_undecided="record"), link=link)
     rows = agreed.adapter.records(agreed.adapter.run_id) + [v.record() for v in verdicts] + [h.record()]
@@ -780,6 +783,8 @@ def _words(v: Any, rows: List[Dict[str, Any]]) -> Tuple[str, str, str]:
     arrived = "nothing"
     for r in rows:
         if r.get("kind") == "verdict" and r.get("unit") == v.unit and r.get("field") == v.field and "arrived" in r:
+            if r["arrived"] is None:  # the call's output did not carry the key (0.4.0, ASAG-427): never "null"
+                continue
             arrived = r["arrived"] if isinstance(r["arrived"], str) else json.dumps(r["arrived"], ensure_ascii=False)
     return f"{v.unit} {v.field}", agreed_, arrived
 
@@ -1383,7 +1388,7 @@ def _marked(verdicts: List[Any], marks: Mapping[Tuple[str, str], Tuple[Any, ...]
     """Each verdict on a line a record check decided (`_measured`) reads what code measured: lost is a loss, decided
     as any other break (the term's setting, otherwise the mode); kept is kept; unchecked is neither (ASAG-341). A
     break code found in the call's own values stays: a check may add a loss, never remove one (security round 1,
-    finding 1)."""
+    finding 1). A measured verdict carries the tool-result evidence grade (0.4.0, ASAG-427)."""
     import dataclasses
     from .drift import DROPPED, PRESERVED, UNDECLARED
     from .hold import holds
@@ -1396,12 +1401,50 @@ def _marked(verdicts: List[Any], marks: Mapping[Tuple[str, str], Tuple[Any, ...]
             out.append(v)
         elif mark[0] == MEASURED_LOST:
             out.append(dataclasses.replace(v, drift_class=DROPPED, trajectory=None, undecided=None, reason=mark[1],
-                                           missing_key=None))
+                                           missing_key=None, evidence_grade="tool result"))
         elif mark[0] == MEASURED_KEPT:
             out.append(dataclasses.replace(v, drift_class=PRESERVED, trajectory=None, undecided=None, reason=mark[1],
-                                           missing_key=None))
+                                           missing_key=None, evidence_grade="tool result"))
         else:
-            out.append(dataclasses.replace(v, drift_class=None, trajectory=None, undecided=UNDECLARED, reason=mark[1]))
+            out.append(dataclasses.replace(v, drift_class=None, trajectory=None, undecided=UNDECLARED, reason=mark[1],
+                                           evidence_grade=None))
+    return out
+
+
+def _not_proven(verdicts: List[Any], prior: Sequence[Mapping[str, Any]]) -> List[Any]:
+    """A missing value is NOT PROVEN (0.4.0, ASAG-427, Yuri's brief): a key this call's output does not hold never
+    reads as a loss when nothing showed the value there before; the row carries the undecided NOT_PROVEN marker for
+    the count, and keeps DROPPED for the hold, so a due term with no value still stops a step that takes effect. A
+    value an earlier row of this run delivered and this call left out stays a loss: owed and gone. A verdict code
+    measured keeps its class and grade: a check may add a loss, never remove one."""
+    import dataclasses
+    from .drift import DROPPED, FAITHFUL, NOT_PROVEN
+    seen = {(r.get("unit"), r.get("field")) for r in prior or () if isinstance(r, dict)
+            and (r.get("arrived") is not None or r.get("drift_class") in FAITHFUL)}
+    out = []
+    for v in verdicts:
+        if v.drift_class == DROPPED and v.missing_key and (v.unit, v.field) not in seen \
+                and v.undecided != NOT_PROVEN and v.evidence_grade != "tool result":
+            v = dataclasses.replace(v, undecided=NOT_PROVEN, evidence_grade=None,
+                                    reason=v.reason + "; not proven: nothing arrived, and nothing showed it "
+                                                      "there before")
+        out.append(v)
+    return out
+
+
+def _agreed_grades(verdicts: List[Any], grades: Optional[Sequence[Any]]) -> List[Any]:
+    """Each verdict whose field the receipt graded carries the grade the record agrees (0.4.0, ASAG-427): the
+    criterion's `agreed grade`, so the count can tell a self-report the record accepted from one it did not."""
+    import dataclasses
+    agreed = {}
+    for g in grades or ():
+        agreed[(str(getattr(g, "commitment_id", "")), str(getattr(g, "field", "")))] = getattr(g, "agreed", None)
+    out = []
+    for v in verdicts:
+        want = agreed.get((str(v.unit), str(v.field)))
+        if want is not None and getattr(v, "agreed_grade", None) != want:
+            v = dataclasses.replace(v, agreed_grade=want)
+        out.append(v)
     return out
 
 
