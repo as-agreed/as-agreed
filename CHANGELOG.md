@@ -2,7 +2,7 @@
 
 ## 0.3.10 (batch, not released)
 
-- The map says what its counts are. The page on sending a map and the text gate in `docs/reference.md` now say that the map reads each claim's status by a word list, that no second reader has checked that list, and that its counts show where to look and are not a measurement (ASAG-429). The page's sentences are shorter, to pass the public word check.
+- The map says what its counts are. The page on sending a map and the text gate in `docs/reference.md` carry a label. A word list reads each claim's status, and no second reader has checked that list. So the counts show where to look; they are not a measurement (ASAG-429). The page's sentences are shorter, to pass the public word check.
 - A term the record forbids is named as a prohibition everywhere it is named: the band's lines, the Board's head sentence, drawing, table and the line it offers to type all read "Pay the refund (must not)" for a MUST_NOT act — the walk had a must-not shown as its opposite, telling the person to type the opposite (ASAG-423). The Statement's own wording is now the one wording, through one function.
 - The close keeps the version, update and two-copies lines in band.json, and the band redraws when the turn ends: the close's own line ("Nothing waits on you", the cleared holds) draws without the person typing first.
 - The two-copies line wraps instead of being cut, so the update commands can be read and acted on at 130 columns.
