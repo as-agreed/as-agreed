@@ -101,27 +101,44 @@ def hint(have: str, cache: Optional[Mapping[str, Any]]) -> str:
 
 
 def terminal_version() -> Optional[str]:
-    """The version of the as-agreed copy first on PATH, as its own `--version` prints it (ASAG-360 must 2: two
-    copies on one Mac are never silent). None when the command is absent, fails, is killed by the 5 s cap, or
-    prints no version. A local read of the person's own PATH — one exec of the command they themselves run; it
-    opens no network connection."""
+    """The version of the as-agreed copy first on PATH, read from its own files (ASAG-360 must 2: two copies on
+    one Mac are never silent). The console script names its interpreter on the shebang line; the interpreter's
+    prefix (and the script's own prefix) hold the package's `__init__.py`, which names the version. None when the
+    command is not on PATH, its shebang names no direct interpreter, or no readable file names a version. No
+    process starts and no network opens: the person's own files are read, nothing runs."""
+    import glob as _glob
     import shutil
-    import subprocess
     exe = shutil.which("as-agreed")
     if not exe:
         return None
     try:
-        out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=5).stdout or ""
-    except (OSError, subprocess.TimeoutExpired):  # noqa: BLE001 (a copy that cannot answer is named no version)
+        with open(exe, encoding="utf-8", errors="replace") as f:
+            shebang = f.readline().strip()
+    except OSError:
         return None
-    found = re.search(r"[0-9][0-9A-Za-z.+-]{0,30}", out)
-    return found.group(0) if found else None
+    if not shebang.startswith("#!") or "env" in shebang.split()[1:2]:
+        return None  # "/usr/bin/env python3" names no interpreter to read
+    interpreter = shebang[2:].strip().split()[0] if len(shebang.split()) > 1 else ""
+    candidates = [os.path.dirname(os.path.dirname(exe)), os.path.dirname(os.path.dirname(interpreter))]
+    mark = re.compile(r"^__version__\s*=\s*['\"]([^'\"]+)['\"]", re.M)
+    for prefix in candidates:
+        if not prefix:
+            continue
+        for shape in ("lib", "lib/python3.*", "lib/python"):
+            for init in _glob.glob(os.path.join(prefix, shape, "site-packages", "as_agreed", "__init__.py")):
+                try:
+                    m = mark.search(open(init, encoding="utf-8", errors="replace").read())
+                except OSError:
+                    continue
+                if m and _VERSION.fullmatch(m.group(1).strip()):
+                    return m.group(1).strip()
+    return None
 
 
 def align_line(have: str, other: Optional[str], other_label: str = "the terminal's as-agreed") -> str:
     """The one line that names two copies at different versions and how to align them, with the check that reads
-    both (Mika's test 3: `as-agreed --version` and the band's version agree). "" when the copies agree, when the
-    other copy is absent, or when this one is a local build — a developer tree aligns on its own terms, and the
+    both (Mika's test 3: `as-agreed --version` and the band's version agree). "" when the copies agree, when no
+    other copy is found, or when this one is a local build — a developer tree aligns on its own terms, and the
     update hint already stays silent for it."""
     if not other or other == have or have == LOCAL:
         return ""

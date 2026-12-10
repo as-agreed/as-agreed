@@ -30,13 +30,19 @@ EXAMPLE_RECORD = ROOT / "examples" / "capture" / ".as-agreed"
 NO_TERMINAL = {"PATH": "/nonexistent-asag360-bin"}  # no as-agreed findable on PATH: the silence case
 
 
-def stub_terminal(out):
-    """A PATH whose first `as-agreed` prints `out` (what its --version says): the terminal copy of the case."""
-    d = tempfile.mkdtemp(prefix="asagreed-stub-bin-")
-    exe = Path(d) / "as-agreed"
-    exe.write_text("#!/bin/sh\n" + f"printf '%s\\n' '{out}'\n", encoding="utf-8")
+def stub_terminal(v):
+    """A PATH whose first `as-agreed` is a console script of the real shape: its shebang names a direct
+    interpreter, and its prefix's site-packages hold the package's `__init__.py` with the version — the file
+    layout `terminal_version` reads, and the layout pip's console scripts really have."""
+    d = Path(tempfile.mkdtemp(prefix="asagreed-stub-bin-"))
+    exe = d / "bin" / "as-agreed"
+    exe.parent.mkdir(parents=True)
+    exe.write_text(f"#!{sys.executable}\nimport sys; sys.exit(0)\n", encoding="utf-8")
     exe.chmod(0o755)
-    return unittest.mock.patch.dict(os.environ, {"PATH": f"{d}:{os.environ.get('PATH', '')}"})
+    pkg = d / "lib" / "python3.9" / "site-packages" / "as_agreed"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text(f'__version__ = "{v}"\nNAME = "as-agreed"\n', encoding="utf-8")
+    return unittest.mock.patch.dict(os.environ, {"PATH": f"{d / 'bin'}:{os.environ.get('PATH', '')}"})
 
 
 class TwoCopies(unittest.TestCase):
@@ -55,7 +61,7 @@ class TwoCopies(unittest.TestCase):
     # --- test 1: the confirm names both copies and gives the one align line
 
     def test_confirm_names_both_versions_and_gives_the_align_line(self):
-        with stub_terminal("as-agreed 0.3.7"):
+        with stub_terminal("0.3.7"):
             code, shown = capture.confirm_text(str(self.folder))
         self.assertEqual(code, 0)
         first = shown.splitlines()[0]
@@ -85,13 +91,13 @@ class TwoCopies(unittest.TestCase):
     # --- test 3: the align line names the check; silence when there is nothing to align
 
     def test_the_align_line_names_the_check_that_reads_both(self):
-        with stub_terminal("as-agreed 0.3.7"):
+        with stub_terminal("0.3.7"):
             code, shown = capture.confirm_text(str(self.folder))
         self.assertIn("as-agreed --version", shown)
         self.assertIn("the band's version", shown)
 
     def test_equal_copies_stay_silent(self):
-        with stub_terminal(f"as-agreed {version.installed()}"):
+        with stub_terminal(version.installed()):
             code, shown = capture.confirm_text(str(self.folder))
         self.assertNotIn("Two copies", shown)
         self.assertNotIn("0.3.7", shown.splitlines()[0])
