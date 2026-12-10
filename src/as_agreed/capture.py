@@ -384,9 +384,10 @@ NOT_COMPARED_TEXT = "not compared: its words are in a language the code does not
 HIDDEN_TEXT = "a control, format or private character, printed as its escape"
 
 
-def binding_marks(rec: Dict[str, Any], binding: Any) -> List[Mark]:
-    """The binding decides which calls the hook checks: a binding with no step, or a step that serves an id the record
-    does not hold, checks less than it seems to; `None` stands for a binding that cannot be read."""
+def binding_marks(rec: Dict[str, Any], binding: Any, root: Optional[str] = None) -> List[Mark]:
+    """The binding decides which calls the hook checks: a binding with no step, a step that serves an id the record
+    does not hold, or a step whose path can never match a project file (`root`, ASAG-438) checks less than it seems
+    to; `None` stands for a binding that cannot be read."""
     if binding is None:
         return [Mark("binding", "binding.json", BINDING, "binding.json cannot be read: the hook checks no call")]
     steps = binding.get("steps") if isinstance(binding, dict) else None
@@ -398,6 +399,9 @@ def binding_marks(rec: Dict[str, Any], binding: Any) -> List[Mark]:
         if not isinstance(s, dict):
             out.append(Mark("binding", f"step {i}", BINDING, "this step is not a mapping"))
             continue
+        if secure._dead_path(s.get("path"), root):
+            out.append(Mark("binding", f"step {i}", BINDING, f"this step's path {_safe(str(s.get('path')))} can "
+                                                           f"never match a project file: no call is checked there"))
         if any(_hidden(x) for x in _strings(s)):
             out.append(Mark("binding", f"step {i}", HIDDEN, HIDDEN_TEXT))
         serves = (s.get("binding") or {}).get("serves") if isinstance(s.get("binding"), dict) else None
@@ -410,7 +414,8 @@ def binding_marks(rec: Dict[str, Any], binding: Any) -> List[Mark]:
     return out
 
 
-def marks(rec: Dict[str, Any], binding: Any = _UNSET, approved: Sequence[str] = ()) -> List[Mark]:
+def marks(rec: Dict[str, Any], binding: Any = _UNSET, approved: Sequence[str] = (), root: Optional[str] = None
+          ) -> List[Mark]:
     """Every mark of a record, commitment by commitment, term by term; with `binding`, the binding's marks too.
     `approved` holds what the person approved besides the order (approved.texts: prompts and answers, ASAG-316): words
     found there are not marked "not in the order"."""
@@ -435,7 +440,7 @@ def marks(rec: Dict[str, Any], binding: Any = _UNSET, approved: Sequence[str] = 
                 out.append(Mark(unit, path, NOT_IN_ORDER, "these words are not in the order"))
             out += _term_marks(unit, path, value, words)
     if binding is not _UNSET:
-        out += binding_marks(rec, binding)
+        out += binding_marks(rec, binding, root=root)
     return out
 
 
@@ -480,10 +485,10 @@ def _binding_lines(rec: Dict[str, Any], binding: Any, by_term: Dict[Tuple[str, s
 
 
 def show_lines(rec: Dict[str, Any], where: str = "record.json", binding: Any = _UNSET,
-               approved: Sequence[str] = ()) -> List[str]:
+               approved: Sequence[str] = (), root: Optional[str] = None) -> List[str]:
     """What `as-agreed show` prints: each commitment, each term with its value and its words, each mark under its term;
     with `binding`, each step and the commitments no step serves. Record text goes through `_safe`."""
-    all_marks = marks(rec, binding, approved)
+    all_marks = marks(rec, binding, approved, root=root)
     by_term: Dict[Tuple[str, str], List[Mark]] = {}
     for m in all_marks:
         by_term.setdefault((m.unit, m.path), []).append(m)
@@ -521,7 +526,7 @@ def show_lines(rec: Dict[str, Any], where: str = "record.json", binding: Any = _
                       f"language the code does not read; read {'them' if len(skipped) != 1 else 'it'} yourself"]
     if binding is not _UNSET:
         lines += _binding_lines(rec, binding, by_term)
-    lines += ["", secure.summary_line(rec, None if binding is _UNSET else binding)]
+    lines += ["", secure.summary_line(rec, None if binding is _UNSET else binding, root=root)]
     lines.append("")
     if str(rec.get("confirmed_by") or "").strip():
         lines.append(f"Confirmed by {_safe(rec['confirmed_by'])} at {_safe(rec.get('confirmed_at') or 'an unstated time')}.")
@@ -612,7 +617,7 @@ def confirm_text(folder: str) -> Tuple[int, str]:
     name = os.path.basename(f) if os.path.basename(f) != ".as-agreed" else os.path.basename(os.path.dirname(f))
     cs = [c for c in rec.get("commitments") or [] if isinstance(c, dict)]
     from .approved import texts, project_dir
-    found = marks(rec, binding, texts(project_dir()))
+    found = marks(rec, binding, texts(project_dir()), root=project_dir())
     skipped = not_compared(rec)
     plural = lambda n, w: f"{n} {w}{'s' if n != 1 else ''}"  # noqa: E731
     from .version import align_line, hint as update_hint, installed, terminal_version
@@ -724,7 +729,7 @@ def show(folder: Optional[str] = None) -> Tuple[int, str]:
         return 2, refused_copies
     where = os.path.relpath(os.path.join(f, "record.json"))
     from .approved import texts, project_dir
-    lines = show_lines(rec, where, _read_binding(f), texts(project_dir()))
+    lines = show_lines(rec, where, _read_binding(f), texts(project_dir()), root=project_dir())
     from .approved import lines as approved_lines, project_dir
     top, quoted = approved_lines(rec, _safe, project_dir())
     if top or quoted:
@@ -769,12 +774,12 @@ def _write(folder: str, rec: Dict[str, Any], name: str = "record.json") -> None:
         raise
 
 
-def _refusal(rec: Dict[str, Any], binding: Any) -> Optional[str]:
+def _refusal(rec: Dict[str, Any], binding: Any, root: Optional[str] = None) -> Optional[str]:
     """Why this record cannot be confirmed now, or None. The one check `confirm` and `write_confirm` both pass:
     each must or must-not term secured (D-395), and a record confirmed once whose fingerprints still match is never
     confirmed over (spec 1.3); a record changed since its confirm may be confirmed again."""
-    if secure.unsecured(rec, binding):
-        return secure.refusal_text(rec, binding, esc=_safe)
+    if secure.unsecured(rec, binding, root=root):
+        return secure.refusal_text(rec, binding, esc=_safe, root=root)
     if rec.get("confirmed_sha256") and rec.get("binding_sha256") \
             and rec["confirmed_sha256"] == record_sha256(rec) and rec["binding_sha256"] == binding_sha256(binding):
         return (f"confirm: already confirmed by {_safe(rec.get('confirmed_by'))} at {_safe(rec.get('confirmed_at'))}, and "
@@ -848,7 +853,8 @@ def confirm(folder: Optional[str] = None, tty: str = TTY) -> Tuple[int, str]:
         return 2, f"{refused_copies} Nothing was written."
     binding_now = json.loads(raw[1].decode("utf-8"))
     rec, filled = secure.complete(rec, binding_now)  # shown below, and written as shown (ASAG-317)
-    refused = _refusal(rec, binding_now)  # before the terminal opens: unsecured (D-395) or confirmed once (ASAG-284)
+    from .approved import project_dir as _proj
+    refused = _refusal(rec, binding_now, root=_proj())  # before the terminal opens: unsecured (D-395, ASAG-438) or confirmed once (ASAG-284)
     if refused:
         return 2, refused
     try:
@@ -860,8 +866,8 @@ def confirm(folder: Optional[str] = None, tty: str = TTY) -> Tuple[int, str]:
         binding = json.loads(raw[1].decode("utf-8"))
         from .approved import texts, project_dir
         kept = texts(project_dir())
-        lines = show_lines(rec, os.path.relpath(os.path.join(f, "record.json")), binding, kept)
-        found = marks(rec, binding, kept)
+        lines = show_lines(rec, os.path.relpath(os.path.join(f, "record.json")), binding, kept, root=project_dir())
+        found = marks(rec, binding, kept, root=project_dir())
         # the last lines before the prompt are counted and written by this code, never record text
         summary = [""] + secure.filled_lines(filled, esc=_safe) + ["", f"as-agreed counted {len(found)} mark{'s' if len(found) != 1 else ''} in this record and its "
                        f"binding{':' if found else '.'}"] + [f"  {mark_line(m, named=True)}" for m in found]
