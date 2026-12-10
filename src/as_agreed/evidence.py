@@ -428,8 +428,10 @@ def run_check(check: Any, *, root: Optional[str], run_command: Optional[Runner] 
                            f"name is not there")
                 return Measure(kind, True, False, why)
             cur = os.path.join(cur, part)
-        return Measure(kind, True, True,
-                       f"{c['path']} exists (each name checked against its folder's listing, exact letter case)")
+        there = os.path.exists(cur)  # a right-named link to nowhere is not the file there (security r2, finding 3)
+        return Measure(kind, True, there,
+                       f"{c['path']} {'exists' if there else 'is not there'} "
+                       f"(each name checked against its folder's listing, exact letter case)")
     if kind == "no_call_on_path":
         return _no_call(real, c["path"], c.get("modules"), os.path.realpath(root or ""))
     data = _read(real)

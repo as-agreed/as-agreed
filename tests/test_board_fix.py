@@ -133,6 +133,14 @@ class TestExactCase(unittest.TestCase):
         self.assertTrue(m.ran)
         self.assertFalse(m.value)
 
+    def test_a_broken_symlink_is_not_there(self):
+        """Security r2 finding 3: a symlink whose name is in the listing but whose target is gone
+        does not measure as the file existing."""
+        os.symlink(os.path.join(self.tmp, "missing-target"), os.path.join(self.tmp, "report.md"))
+        m = run_check({"kind": "path_exists", "path": "report.md"}, root=self.tmp)
+        self.assertTrue(m.ran)
+        self.assertFalse(m.value)
+
 
 class TestMissingNotProven(unittest.TestCase):
     """Fix 2: a missing value is NOT PROVEN — never dropped, never kept (acceptance 2)."""
