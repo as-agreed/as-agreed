@@ -1,9 +1,11 @@
 # Changes
 
-## 0.3.10 (batch, not released)
+## 0.4.0 (batch, not released)
 
+- Updating works the same way every time. Every release changes the plugin's version, so Claude Code hands you the new copy; a test in the release refuses a kit whose plugin version differs from the package version. `docs/UPDATING.md` gives the steps by hand, the one switch that lets Claude Code update the plugin for you (auto-update is off by default for a marketplace outside Anthropic's), and the settings a team admin applies to everyone. After an update, `/reload-plugins` loads it without a restart.
+- Two copies of As-Agreed on one Mac at different versions are never silent (ASAG-360). The confirm names the terminal copy and gives the line that aligns them. `show` and `confirm` refuse, with that line, while the plugin ran a newer copy in this folder than the terminal copy you are running. The terminal copy's version is read from its own files; nothing is run and nothing goes over the network.
+- The promise screen: `as-agreed screen <text-file> --record <record.json>` lists each line of an outgoing text that states a duty or a value (a date, a price) the record does not carry, and exits non-zero when it finds one (ASAG-413). The craft gate's promise layer calls it; a hit marks the text for the person, it never blocks silently.
 - The person can see As-Agreed is on, what it is doing now, and what it did, at every step of a session (ASAG-423). The band names a second copy of As-Agreed at another version from the first screen: the idle band reads the align line from the same `mode --stage` call it already makes (now `--json`, returning the stage and the line), and the band and the Board draw the line the library writes into `band.json`. When the person sends a prompt, the band redraws at once, so "task received" shows before the agent's first call. The confirm's first line says what a mark is: "3 terms; 2 values have no words of yours (marked)". The drafted line names the act: "terms drafted · nothing runs until you confirm · tell the agent "confirm", then Allow". Right after the Allow, the band counts the confirmed record — "3 checks are waiting · held 0 · unchecked 0 · not due yet 3" — instead of the mode alone. A turn that ends with everything kept reads "Nothing waits on you · Board shows the proof" under the band.
-
 - A step that runs a script on a file is checked on that file. A call such as `python3 pay.py work/instruction.json` is read from the JSON file it names. This holds even when the binding says the values are in the command. A file name glued to `;` or `&&` is still found. A value the file lacks reads lost at that step when the file holds the other owed values. It no longer reads unchecked.
 - A proof that states another currency than the agreed term is not kept. The currency rides on the limit's `unit`, and the grade now reads it beside the figure.
 - A criterion that a check on a file proves no longer reads lost because its key is not in the step's delivery: it reads unchecked until its check runs.
@@ -12,9 +14,6 @@
 - A criterion that a check on a file proves is written unchecked at every step where its key is not delivered, and no mode stops the step: the check runs at the end.
 
 ## 0.3.9, 2026-12-10
-
-
-- The promise screen: `as-agreed screen <text-file> --record <record.json>` lists each line of an outgoing text that states a duty or a value (a date, a price) the record does not carry, and exits non-zero when it finds one (ASAG-413). The craft gate's promise layer calls it; a hit marks the text for the person, it never blocks silently.
 
 - Headless sessions stop waiting for a confirm. A session that cannot ask a person sets `AS_AGREED_HEADLESS=1`. The local runner, CI and schedulers set it; so does Claude Code's `dontAsk` mode. The hook does not open the person's dialog on an unconfirmed record. The order runs as Watch. A sure loss of a must term is still shown; the ledger, the band and the receipt keep it. The receipt reads `unconfirmed` with what could not be proven. The prompt hook tells a headless session to leave the record a draft. Every question goes to a session that can ask. A term's own `hold` still stops the step; an `ask` setting records.
 

@@ -40,8 +40,10 @@ If the shell does not find `as-agreed`, use `python3 -m as_agreed` in place of `
 
 - In a terminal: python3 -m pip install -U as-agreed
 - In a terminal: claude plugin update as-agreed
-- Close Claude Code and open a new session.
+- In Claude Code: /reload-plugins, or close Claude Code and open a new session.
 - Check: the first line of your next confirm reads "as-agreed" with the new version.
+
+Claude Code updates the plugin by itself only after you turn on auto-update for the `as-agreed` marketplace (`/plugin`, Marketplaces tab); it is off by default for marketplaces outside Anthropic's. The settings line, and the snippet a team admin applies to everyone, are in [docs/UPDATING.md](docs/UPDATING.md).
 
 ## What you see
 
