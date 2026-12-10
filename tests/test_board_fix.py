@@ -95,6 +95,44 @@ class TestExactCase(unittest.TestCase):
         m = run_check({"kind": "path_exists", "path": "consistency.md"}, root=self.tmp)
         self.assertIn("case", m.reason)
 
+    def test_an_unlistable_folder_is_not_measured(self):
+        """Security r1 finding 2: a folder code cannot list grades unchecked, never exists."""
+        sub = os.path.join(self.tmp, "sub")
+        os.makedirs(sub)
+        with open(os.path.join(sub, "report.md"), "w") as f:
+            f.write("")
+        os.chmod(sub, 0)
+        try:
+            m = run_check({"kind": "path_exists", "path": "sub/report.md"}, root=self.tmp)
+            self.assertFalse(m.ran)
+            self.assertIsNone(m.value)
+        finally:
+            os.chmod(sub, 0o755)
+
+    def test_a_wrong_case_symlink_does_not_pass(self):
+        """Security r1 finding 2: a symlink whose own name differs in letter case does not exist. The check
+        compares every component against its folder's listing before any symlink resolves, so the wrong-case
+        name cannot pass; on a disk that cannot hold both spellings the construction is impossible and skips."""
+        with open(os.path.join(self.tmp, "NOTE.md"), "w") as f:
+            f.write("")
+        try:
+            os.symlink(os.path.join(self.tmp, "NOTE.md"), os.path.join(self.tmp, "note.md"))
+        except FileExistsError:
+            self.skipTest("this filesystem cannot hold both letter cases of one name")
+        m = run_check({"kind": "path_exists", "path": "note.md"}, root=self.tmp)
+        self.assertTrue(m.ran)
+        self.assertFalse(m.value)
+
+    def test_a_middle_component_case_is_checked(self):
+        """Security r1 finding 2: every name below the root is checked, not only the last."""
+        sub = os.path.join(self.tmp, "out")
+        os.makedirs(sub)
+        with open(os.path.join(sub, "report.md"), "w") as f:
+            f.write("")
+        m = run_check({"kind": "path_exists", "path": "Out/report.md"}, root=self.tmp)
+        self.assertTrue(m.ran)
+        self.assertFalse(m.value)
+
 
 class TestMissingNotProven(unittest.TestCase):
     """Fix 2: a missing value is NOT PROVEN — never dropped, never kept (acceptance 2)."""
