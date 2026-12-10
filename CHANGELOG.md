@@ -2,6 +2,9 @@
 
 ## 0.4.0 (batch, not released)
 
+- To update, run two lines in a terminal, in this order: `claude plugin marketplace update as-agreed`, then `claude plugin update as-agreed`. The second line alone answers "already at the latest version" and updates nothing. Earlier entries name only the second line.
+- The receipt page people forward (ASAG-428). `as-agreed board <ledger>` writes it from a run's close. Its headline is the summary counts. It shows a bar for the verdicts and a bar for the grades of proof. Each term has one row, with its call and its grade. Values stay hidden until you choose them.
+- `as-agreed board <ledger> --share <file>` writes the copy a person forwards. A value its sender did not choose is left out of the file. `--show` names the terms whose values the copy holds.
 - Updating works the same way every time. Every release changes the plugin's version, so Claude Code hands you the new copy. A test in the release refuses a kit whose plugin version differs from the package version.
 - `docs/UPDATING.md` gives the steps by hand. It names the one switch that lets Claude Code update the plugin for you. That switch is off by default for a marketplace outside Anthropic's. It also gives the settings a team admin applies to everyone. After an update, `/reload-plugins` loads it without a restart.
 - Two copies of As-Agreed on one Mac at different versions are named (ASAG-360). The confirm names the terminal copy and gives the line that aligns them. `show` and `confirm` stop with that line when the plugin ran a newer copy here. The terminal copy's version is read from its own files. Nothing is run, and nothing goes over the network.

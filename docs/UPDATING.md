@@ -5,9 +5,12 @@ As-Agreed comes in two copies: the Claude Code plugin and the terminal command (
 ## Update by hand
 
 1. In a terminal: `python3 -m pip install -U as-agreed`
-2. In a terminal: `claude plugin update as-agreed`
-3. In Claude Code: `/reload-plugins`, or close Claude Code and open a new session.
-4. Check: `as-agreed --version` and the version on the band read the same.
+2. In a terminal: `claude plugin marketplace update as-agreed`
+3. In a terminal: `claude plugin update as-agreed`
+4. In Claude Code: `/reload-plugins`, or close Claude Code and open a new session.
+5. Check: `as-agreed --version` and the version on the band read the same.
+
+Step 2 comes first. Without it, step 3 reads the old listing and answers "already at the latest version"; nothing is updated.
 
 ## Let Claude Code update the plugin for you
 
