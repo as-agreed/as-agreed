@@ -179,7 +179,9 @@ async function buildBoard($: EngineInterface, run?: string, recordFolder?: strin
   // the last run's ledger sits in the record folder `last_run` names, wherever the record lives
   // (review round 3, finding 3); this session's ledger stays where this session's folder is
   const ledger = run && recordFolder
-    ? `${recordFolder.replace(/[^A-Za-z0-9_./-]/g, '_')}/runs/${run.replace(/[^A-Za-z0-9_-]/g, '_')}/ledger.jsonl`
+    // the record folder goes as it is: it travels as a separate argv, and no shell reads it
+    // (review round 4, finding 1: a space or a non-Latin letter in the folder is not damage)
+    ? `${recordFolder}/runs/${run.replace(/[^A-Za-z0-9_-]/g, '_')}/ledger.jsonl`
     : `${await folder($)}/ledger.jsonl`
   const built = await $.process.run(['python3', '-m', 'as_agreed', 'band', ledger, '--board-temp'], {
     cwd: `${plugin}/src`,

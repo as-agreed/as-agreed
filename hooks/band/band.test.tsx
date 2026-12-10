@@ -381,6 +381,20 @@ test('a new session after a close draws the last run tally, and Board opens that
   expect(ran.some(r => r.argv.includes(`${ROOT}/.as-agreed/runs/old/ledger.jsonl`))).toBe(true)
 })
 
+// ASAG-423 review round 4, finding 1: the record folder travels as it is - a space or a non-Latin letter
+// in it is not damage, because the ledger path travels as a separate argv and no shell reads it.
+test("the last run's Board opens its ledger in a folder with a space in its name", async ($, on) => {
+  const root = '/Users/мой/My Project'
+  const { ran } = engine(on,
+    { ...BINDING, [`${root}/.as-agreed/runs/old/band.json`]: JSON.stringify(KEPT) },
+    { root, stage: 'recorded', stageLast: { run: 'old', labels: KEPT.labels, why: KEPT.why, folder: `${root}/.as-agreed` } })
+  await $.session.start({ cwd: root, surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await ui.press({ key: 'board' })
+  await ui.unmount()
+  expect(ran.some(r => r.argv.includes(`${root}/.as-agreed/runs/old/ledger.jsonl`))).toBe(true)
+})
+
 // ASAG-423 fix run 3 (walk moment 1): the line wraps at the column count instead of being cut, so the update
 // commands can be read and acted on — at 130 columns it ended at "claude plu…".
 test('the align line wraps, it is not cut at the column count', async ($, on) => {
