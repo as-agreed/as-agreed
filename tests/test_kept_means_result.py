@@ -88,7 +88,7 @@ class ABriefIsPassedOnNotKept(_Project):
         self.brief()
         s = band.state(self.rows())
         self.assertEqual((s["terms"], s["kept"], s["passed_on"], s["no_result"]), (3, 0, 3, 3))
-        self.assertEqual(s["labels"][0], "3 checks are waiting")  # ASAG-371: never a naked 0 of N
+        self.assertEqual(s["labels"][0], "Watching 3 agreed terms")  # ASAG-371: never a naked 0 of N; D2 (S4), ASAG-435
         self.assertEqual(s["labels_passed"], ["passed on 3", "no result yet 3"])
         self.assertIn("no result", s["why"])
 

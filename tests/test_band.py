@@ -129,6 +129,26 @@ class TheBand(unittest.TestCase):
             self.assertEqual(json.loads(found.group(1)),
                              band.state(rows(name), end=END_KEPT if name == "kept" else None), name)
 
+    def test_a_confirmed_record_with_no_checked_step_reads_watching_n_agreed_terms(self):
+        """ASAG-435 item D2 (band-words S4): the counter names what is being watched — never a bare wait count."""
+        rec = {"order": "Book a hotel in Lisbon.", "commitments": [
+            {"commitment_id": "price", "act": "at most 300 EUR a night", "obligor": "agent", "obligee": "lab",
+             "modality": "MUST", "said": "at most 300", "limit": {"price": {"max": 300, "unit": "EUR"}}},
+            {"commitment_id": "distance", "act": "within 2 km", "obligor": "agent", "obligee": "lab",
+             "modality": "MUST", "said": "within 2 km", "limit": {"distance": {"max": 2}}},
+            {"commitment_id": "nights", "act": "the nights of 14 to 16 May", "obligor": "agent", "obligee": "lab",
+             "modality": "MUST", "said": "14 to 16 May",
+             "limit": {"nights": {"from": "2027-05-14", "until": "2027-05-16"}}}]}
+        s = band.state([], record=rec, binding={"steps": []})
+        self.assertEqual(s["labels"][0], "Watching 3 agreed terms", s["labels"])
+
+    def test_one_agreed_term_watched_reads_in_the_singular(self):
+        rec = {"order": "Send one reply.", "commitments": [
+            {"commitment_id": "count", "act": "at most 1 reply", "obligor": "agent", "obligee": "lab",
+             "modality": "MUST", "said": "1", "limit": {"count": {"max": 1}}}]}
+        s = band.state([], record=rec, binding={"steps": []})
+        self.assertEqual(s["labels"][0], "Watching 1 agreed term", s["labels"])
+
 
 class TheMustNotReadsAsOne(unittest.TestCase):
     """ASAG-423 fix run, finding 1 (blocks the release): a MUST_NOT term is named as a prohibition on every

@@ -923,8 +923,8 @@ def _confirm_post(event: Dict[str, Any], root: str, folder: str, record: Optiona
         out = write_confirm(folder, _confirmer())
         from .approved import clear
         clear(root)  # the dialog showed what was approved (ASAG-316); words kept after it show at the next confirm
-        try:  # ASAG-423 item 5 (N4): right after the Allow, the band counts the record — "3 checks are waiting ·
-            from .band import write_run  # held 0 · unchecked 0 · not due yet 3" — never the mode alone
+        try:  # ASAG-423 item 5 (N4): right after the Allow, the band counts the record — "Watching 3 agreed terms ·
+            from .band import write_run  # held 0 · unchecked 0 · not due yet 3" — never the mode alone (D2, ASAG-435)
             write_run(root, event.get("session_id"), [], record=record)
         except Exception:  # noqa: BLE001 (the confirm is written; a band that fails waits for the next call)
             pass
