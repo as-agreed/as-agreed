@@ -239,14 +239,28 @@ class StopRecordsTheAnswer(unittest.TestCase):
         # review round 1, finding 2: the person allowed it, and the tool failed with "rejected" in its error
         asked, x, _ = self.run_refused("Error: HTTP 422: the payment was rejected by the bank")
         self.assertEqual([r.get(outcome.ANSWER) for r in asked], [None])
-        self.assertEqual(x["status"], "not proven")
+        self.went_out(asked, x)
+
+    def went_out(self, asked, x):
+        """Review round 2, cases (a) and (d): an allowed call that ran reads changed on every surface, even when
+        it failed after acting: a sure loss of a must term is always shown."""
+        self.assertEqual([r.get("ran") for r in asked], [True])
+        self.assertEqual(x["status"], "changed")
         self.assertNotIn("you answered No", self.board)
-        self.assertEqual([r for r in self.ledger if r.get("kind") == "answer"], [])
+        self.assertEqual([r.get("answer") for r in self.ledger if r.get("kind") == "answer"], ["pending", "yes"])
+        self.assertIn("19,800 USD went out", self.board)
+        self.assertNotIn("Stopped before it took effect", self.board)
+        self.assertIn("held 0", self.band["labels"])
+        self.assertTrue(any(x.startswith("changed and not held 2") for x in self.band["labels"]))
+
+    def test_an_allowed_call_that_acted_then_failed_reads_changed(self):
+        asked, x, _ = self.run_refused("Exit code 1\nsent 19800 USD\nmail: not found")  # case (d)
+        self.went_out(asked, x)
 
     def test_another_error_is_not_an_answer(self):
         asked, x, _ = self.run_refused("Error writing file: permission denied")
         self.assertEqual([r.get(outcome.ANSWER) for r in asked], [None])
-        self.assertEqual(x["status"], "not proven")
+        self.assertEqual(x["status"], "changed")  # the call ran, and the change took effect
 
 
 class HookLineAtAPendingAsk(unittest.TestCase):
@@ -256,9 +270,13 @@ class HookLineAtAPendingAsk(unittest.TestCase):
     def rows(self):
         return band.read_rows(str(FIX.joinpath("refused-95", "ledger.jsonl")))
 
+    def pending(self, rows):
+        link = next(r["link"] for r in rows if r.get("kind") == "mode" and r.get("action") == "ask")
+        return rows + [{"kind": "answer", "link": link, "answer": "pending"}]  # what the hook writes at the ask
+
     def test_the_hook_line_at_the_ask_reads_held(self):
         from as_agreed.hold import flag
-        rows = self.rows()
+        rows = self.pending(self.rows())
         for line in (flag(rows)[0], flag(rows, record=load("refused-95", "record"),
                                          binding=load("refused-95", "binding"))[0]):
             self.assertNotIn("changed and not held", line)
@@ -268,8 +286,13 @@ class HookLineAtAPendingAsk(unittest.TestCase):
         from as_agreed.hold import flag
         rows = self.rows()
         link = next(r["link"] for r in rows if r.get("kind") == "mode" and r.get("action") == "ask")
-        line = flag(rows + [{"kind": "answer", "link": link, "answer": "yes"}])[0]
+        line = flag(self.pending(rows) + [{"kind": "answer", "link": link, "answer": "yes"}])[0]
         self.assertIn("1 changed and not held", line)
+
+    def test_a_ledger_with_no_answer_row_reads_as_before(self):
+        # review round 2, case (e): a ledger written before 0.4.0 holds no answer row; nothing reads it held
+        from as_agreed.hold import flag
+        self.assertIn("1 changed and not held", flag(self.rows())[0])
 
 
 if __name__ == "__main__":

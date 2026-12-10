@@ -144,14 +144,15 @@ ANSWER_KIND = "answer"  # a ledger row holding the person's answer at an ask: {"
 
 
 def asked_not_allowed(rows: Iterable[Mapping[str, Any]]) -> set:
-    """ASAG-441: the links where the person was asked and did not allow the call: they answered No, or the
-    answer has not come. Such a call did not take effect, so a change it carried is held there, never a change
-    that went through. A link the person allowed (an `answer` row "yes", written when the call ran) goes on as
-    before."""
-    rows = list(rows)
-    answers = {r.get("link"): r.get("answer") for r in rows if r.get("kind") == ANSWER_KIND}
-    return {r.get("link") for r in rows if r.get("kind") == "mode" and r.get("action") == "ask"
-            and answers.get(r.get("link")) != "yes"}
+    """ASAG-441: the links where the person was asked and the call has not run, on positive evidence only: an
+    `answer` row "pending" (written at the ask) or "no" (Claude Code's own refusal, read at Stop). Such a call did
+    not take effect, so a change it carried is held there. A "yes" (the call ran), and a ledger with no answer row
+    (written before 0.4.0), read as before: a change that went through is always shown."""
+    answers: Dict[Any, Any] = {}
+    for r in rows:  # the latest answer row of a link stands: pending at the ask, then yes or no
+        if r.get("kind") == ANSWER_KIND:
+            answers[r.get("link")] = r.get("answer")
+    return {ln for ln, a in answers.items() if a in ("pending", "no")}
 
 
 def unstopped_losses(rows: Iterable[Mapping[str, Any]]) -> List[Mapping[str, Any]]:

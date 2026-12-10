@@ -966,7 +966,7 @@ def _ledger_answers(root: str, session: Any, record: Optional[str], calls: set, 
     if not calls:
         return
     prior = band.run_rows(root, session, record=record)
-    done = {r.get("link") for r in prior if r.get("kind") == ANSWER_KIND}
+    done = {r.get("link") for r in prior if r.get("kind") == ANSWER_KIND and r.get("answer") in ("yes", "no")}
     links = [r.get("link") for r in prior if r.get("kind") == "mode" and r.get("action") == "ask"
              and _call_of(r.get("link")) in calls and r.get("link") not in done]
     if links:
@@ -977,11 +977,11 @@ def _ledger_answers(root: str, session: Any, record: Optional[str], calls: set, 
 REFUSED = "The user doesn't want to proceed with this tool use"  # how Claude Code's result for a No begins
 
 
-def _refused_ids(transcript: Any, wanted: set) -> set:
+def _results(transcript: Any, wanted: set) -> Dict[str, str]:
     """The tool_use_ids among `wanted` whose tool result in the session's transcript is Claude Code's refusal (an
     error result that begins with its own words, REFUSED): the person answered No at the ask. Structured fields only, read
     by code; a transcript that cannot be read gives nothing, and the call stays not proven."""
-    out: set = set()
+    out: Dict[str, str] = {}
     if not wanted or not isinstance(transcript, str) or not transcript or not os.path.isfile(transcript):
         return out
     try:
@@ -994,16 +994,16 @@ def _refused_ids(transcript: Any, wanted: set) -> set:
                 except (ValueError, AttributeError):
                     continue
                 for blk in msg if isinstance(msg, list) else []:
-                    if not isinstance(blk, dict) or blk.get("type") != "tool_result" or not blk.get("is_error") \
+                    if not isinstance(blk, dict) or blk.get("type") != "tool_result" \
                             or blk.get("tool_use_id") not in wanted:
                         continue
                     body = blk.get("content")
                     text = body if isinstance(body, str) else " ".join(
                         str(x.get("text") or "") for x in body or [] if isinstance(x, dict))
-                    if text.lstrip().startswith(REFUSED):
-                        out.add(blk["tool_use_id"])
+                    refused = bool(blk.get("is_error")) and text.lstrip().startswith(REFUSED)
+                    out[blk["tool_use_id"]] = "no" if refused else "yes"
     except OSError:
-        return set()
+        return {}
     return out
 
 
@@ -1030,7 +1030,9 @@ def _mark_refused(root: str, session: Any, record: Optional[str], transcript: An
             if isinstance(row, dict) and row.get("decision") == "ask" and row.get("tool_use_id") \
                     and not row.get("ran") and ANSWER not in row:
                 asked.add(str(row["tool_use_id"]))
-        refused = _refused_ids(transcript, asked)
+        answers = _results(transcript, asked)  # no: Claude Code's refusal; yes: any other result, the call ran
+        refused = {t for t, a in answers.items() if a == "no"}
+        ran = {t for t, a in answers.items() if a == "yes"}
         out, hit = [], 0
         for x in lines:
             try:
@@ -1038,15 +1040,19 @@ def _mark_refused(root: str, session: Any, record: Optional[str], transcript: An
             except ValueError:
                 out.append(x)
                 continue
-            if isinstance(row, dict) and str(row.get("tool_use_id") or "") in refused \
-                    and row.get("decision") == "ask" and not row.get("ran") and ANSWER not in row:
-                row[ANSWER], hit = "no", hit + 1
+            tid = str(row.get("tool_use_id") or "") if isinstance(row, dict) else ""
+            if tid and row.get("decision") == "ask" and not row.get("ran") and ANSWER not in row:
+                if tid in refused:
+                    row[ANSWER], hit = "no", hit + 1
+                elif tid in ran:  # allowed, and it ran (it may have failed after acting): a change took effect
+                    row["ran"], hit = True, hit + 1
                 x = json.dumps(row, ensure_ascii=False, default=str)
             out.append(x)
         if hit:
             _replace(run, "receipts.jsonl", "".join(x + "\n" for x in out))
     if hit:
         _ledger_answers(root, session, record, {_call_no(r) for r in _asked_rows(out, refused)}, "no")
+        _ledger_answers(root, session, record, {_call_no(r) for r in _asked_rows(out, ran)}, "yes")
     return hit
 
 
@@ -1365,6 +1371,10 @@ def main(stdin: str) -> int:
                                 "decision": decision, "held": held, "verdict_ms": verdict_ms}) + "\n")
     except OSError:
         pass  # the decision is already given; a log that cannot be written changes nothing
+    if rows and decision == "ask":  # ASAG-441: the call waits on the person's answer; the value only
+        from .hold import ANSWER_KIND
+        rows = list(rows) + [{"kind": ANSWER_KIND, "link": ln, "answer": "pending"} for ln in dict.fromkeys(
+            r.get("link") for r in rows if r.get("kind") == "mode" and r.get("action") == "ask" and r.get("link"))]
     if rows:
         try:
             band.write_run(root, event.get("session_id"), rows, record=record)
