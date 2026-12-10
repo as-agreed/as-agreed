@@ -35,6 +35,9 @@ MOCK = {"kept": ["Kept as agreed 2 of 2", "held 0", "unchecked 0"],
 # ASAG-350: the term in words, never its record id; the one term that waits, named
 WHY = {"kept": "", "held": "Held — I'm fixing it; nothing needed from you: amount: 19800 where at most 18400 USD was agreed",
        "unchecked": "1 term waits for your read: amount"}
+# ASAG-423 item 7 (N7): a turn that ends with everything kept says so — "done" and "waiting" never look alike
+NOTHING_WAITS = "Nothing waits on you · Board shows the proof"
+END_KEPT = [{"commitment_id": "pay", "status": "kept", "reason": "kept at delivery"}]
 LOADS = re.compile(r"src=|url\((?!#)|http")  # url(#id) names a pattern in the page itself: it loads nothing
 
 
@@ -117,12 +120,36 @@ class TheBand(unittest.TestCase):
         self.assertEqual(band.labels([]), ["No binding term checked yet"])
 
     def test_the_module_test_feeds_the_states_python_writes(self):
-        """hooks/band/band.test.tsx feeds the band module the three states; they must stay the ones written here."""
+        """hooks/band/band.test.tsx feeds the band module the three states; they must stay the ones written here.
+        KEPT is the close's state (the end rows are in): its why is the nothing-waits line (ASAG-423 item 7)."""
         text = (ROOT / "hooks" / "band" / "band.test.tsx").read_text(encoding="utf-8")
         for name in MOCK:
             found = re.search(rf"^const {name.upper()} = (\{{.*\}})$", text, re.M)
             self.assertIsNotNone(found, name)
-            self.assertEqual(json.loads(found.group(1)), band.state(rows(name)), name)
+            self.assertEqual(json.loads(found.group(1)),
+                             band.state(rows(name), end=END_KEPT if name == "kept" else None), name)
+
+
+class TheEndOfTheTurn(unittest.TestCase):
+    """ASAG-423 item 7 (N7): with the close's end rows, all kept means the person reads that nothing waits."""
+
+    def test_state_with_end_rows_all_kept_says_nothing_waits(self):
+        self.assertEqual(band.state(rows("kept"), end=END_KEPT)["why"], NOTHING_WAITS)
+        with Project() as p:
+            rec, binding = band.record_of(p.dir)
+            got = band.state(rows("kept"), record=rec, binding=binding, end=END_KEPT)
+            self.assertEqual(got["why"], NOTHING_WAITS)
+            self.assertIn("Kept as agreed", got["labels"][0])
+
+    def test_an_end_that_leaves_something_unchecked_keeps_its_own_line(self):
+        end = [{"commitment_id": "pay", "status": "unchecked", "reason": "not run"}]
+        self.assertNotEqual(band.state(rows("kept"), end=end)["why"], NOTHING_WAITS)
+        with Project() as p:
+            rec, binding = band.record_of(p.dir)
+            self.assertNotEqual(band.state(rows("kept"), record=rec, binding=binding, end=end)["why"], NOTHING_WAITS)
+
+    def test_mid_run_kept_stays_quiet(self):  # the line is the close's: mid-run the band still ends its why at ""
+        self.assertEqual(band.state(rows("kept"))["why"], "")
 
 
 class TheHookWritesTheRun(unittest.TestCase):

@@ -122,6 +122,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     md.add_argument("--next", action="store_true", help="the band's click: the next mode, proactive, ask, watch")
     md.add_argument("--stage", action="store_true", help="for the band's idle line: none, received, drafted or "
                                                          "recorded (as_agreed/mode.py `stage`)")
+    md.add_argument("--json", action="store_true", help="with --stage: {\"stage\", \"update\"} as JSON — the stage "
+                                                        "and the align line that names a second copy at another "
+                                                        "version (as_agreed/mode.py `stage_state`)")
     md.add_argument("--project", default=None, help="the folder to find the record from; default: here")
     cf = sub.add_parser("conformance", help="run the suite of SPEC §10 against an adapter registered by name (default: plain)")
     cf.add_argument("adapter", nargs="?", default="plain", help="plain, or langgraph where langgraph is installed; the Temporal adapter ships too, and its suite runs from tests/test_adapter_temporal.py on a Temporal test server")
@@ -205,9 +208,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         from .promise_screen import main as screen_main
         return screen_main([a.text, "--record", a.record] + (["--json"] if a.json else []))
     if a.cmd == "mode":
-        from .mode import cli as mode_cli, stage
+        from .mode import cli as mode_cli, stage, stage_state
         if a.stage:
-            print(stage(a.project or os.getcwd()))
+            print(json.dumps(stage_state(a.project or os.getcwd()), ensure_ascii=False) if a.json
+                  else stage(a.project or os.getcwd()))
             return 0
         code, text = mode_cli(a.word, a.next, a.project)
         print(text if code == 0 else f"{NAME}: {text}", file=sys.stdout if code == 0 else sys.stderr)

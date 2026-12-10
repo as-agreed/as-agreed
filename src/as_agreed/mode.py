@@ -25,7 +25,8 @@ import os
 import re
 from typing import Any, Dict, Optional, Tuple
 
-__all__ = ["MODES", "DEFAULT", "CAP", "FILE", "LABELS", "NAMES", "HELP", "help_text", "read", "write", "next_of", "agent_switches", "cli"]
+__all__ = ["MODES", "DEFAULT", "CAP", "FILE", "LABELS", "NAMES", "HELP", "help_text", "read", "write", "next_of",
+           "agent_switches", "cli", "stage", "stage_state"]
 
 MODES = ("proactive", "ask", "watch")  # the band's click cycles in this order
 DEFAULT = "watch"
@@ -193,3 +194,11 @@ def labels(mode: str, redone: int) -> Dict[str, Any]:
     if redone > 0:
         out.append(f"redone {redone}" if redone <= CAP else f"sent back {redone} times")
     return {"mode": mode if mode in MODES else DEFAULT, "labels_mode": out, "redone": redone}
+
+
+def stage_state(project: str) -> Dict[str, Any]:
+    """`mode --stage --json` (ASAG-423 item 1): the stage, and the align line that names a second copy of
+    As-Agreed at another version ("" when the copies agree, or none is found). File reads only, no process, no
+    network — the idle band answers "on, and which version" from the one library call it already makes."""
+    from . import version
+    return {"stage": stage(project), "update": version.align_line(version.installed(), version.terminal_version())}

@@ -923,6 +923,11 @@ def _confirm_post(event: Dict[str, Any], root: str, folder: str, record: Optiona
         out = write_confirm(folder, _confirmer())
         from .approved import clear
         clear(root)  # the dialog showed what was approved (ASAG-316); words kept after it show at the next confirm
+        try:  # ASAG-423 item 5 (N4): right after the Allow, the band counts the record — "3 checks are waiting ·
+            from .band import write_run  # held 0 · unchecked 0 · not due yet 3" — never the mode alone
+            write_run(root, event.get("session_id"), [], record=record)
+        except Exception:  # noqa: BLE001 (the confirm is written; a band that fails waits for the next call)
+            pass
         if changed:  # ASAG-371: the person confirmed a changed version — the amendment landed. The ledger notes it,
             try:     # and the band and the Board rebuild from it now: holds the change resolved clear at once
                 from .band import write_run

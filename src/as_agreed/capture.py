@@ -619,8 +619,12 @@ def confirm_text(folder: str) -> Tuple[int, str]:
     from .approved import clean, lines as approved_lines, project_dir
     have = installed()
     align = align_line(have, terminal_version())
-    head = (f'as-agreed {have}: confirm what was agreed in the folder "{_safe(name)}": {plural(len(cs), "term")}, '
-            f'{plural(len(found), "mark")}')
+    # ASAG-423 item 3 (S3): the first line says what a mark is; the bare word "marks" is gone. Nothing marked, no
+    # clause: the person is not taught a word for a thing that did not happen.
+    head = (f'as-agreed {have}: confirm what was agreed in the folder "{_safe(name)}": {plural(len(cs), "term")}')
+    if found:
+        head += (f'; {len(found)} value{"s" if len(found) != 1 else ""} '
+                 f'{"have" if len(found) != 1 else "has"} no words of yours (marked)')
     if align:
         head += f" (the terminal's as-agreed is {terminal_version()})"
     newer = update_hint(have, _update_cache(f))

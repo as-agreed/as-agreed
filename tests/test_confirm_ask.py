@@ -125,6 +125,18 @@ class ConfirmInClaudeCode(unittest.TestCase):
         self.post(dict(event("faithful"), tool_name="Read"))  # no id at all
         self.assertNotIn("confirmed_by", self.rec())
 
+    def test_after_the_allow_the_band_counts_the_record(self):
+        """ASAG-423 item 5 (N4): right after the Allow the session's band.json holds the record's own state —
+        the not-due-yet count and the line under it — never the mode alone."""
+        ev = event("faithful", tool_use_id="toolu_B1")
+        self.assertEqual(self.decision(self.call(ev))[0], "ask")
+        self.post(ev)
+        with open(os.path.join(self.folder, "runs", ev["session_id"], "band.json"), encoding="utf-8") as f:
+            shown = json.load(f)
+        self.assertTrue(shown["labels"])  # a count, never the mode alone
+        self.assertIn(f"not due yet {sum(1 for c in self.rec()['commitments'])}", " ".join(shown["labels"]))
+        self.assertIn("not due yet", shown["why"])
+
     def test_a_record_changed_after_the_ask_is_not_confirmed(self):
         ev = event("faithful", tool_use_id="toolu_C1")
         self.assertEqual(self.decision(self.call(ev))[0], "ask")

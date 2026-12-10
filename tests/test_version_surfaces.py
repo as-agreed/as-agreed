@@ -22,6 +22,7 @@ import types
 import unittest
 import unittest.mock
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
@@ -147,6 +148,28 @@ class Band(Temp):
         out.update(version.surfaces(str(self.folder)))
         self.assertIn("9.9.9 is out", out["update"])
         self.assertIn("You have", out["update"])
+
+
+class TheAlignLine(Temp):
+    """ASAG-423 item 1 (V3): the surfaces carry the align line — two copies on one Mac are never silent — beside
+    the update hint, which keeps its own rule (a newer released version, known from the cache only)."""
+
+    def test_surfaces_carry_the_align_line_when_the_terminal_copy_differs(self):
+        with mock.patch.object(version, "terminal_version", return_value="0.3.7"):
+            got = version.surfaces(str(self.folder))
+        self.assertIn("Two copies of As-Agreed disagree", got["align"])
+        self.assertIn("the terminal's as-agreed is 0.3.7", got["align"])
+        self.assertEqual(got["update"], "")  # the update hint keeps its own rule: no cache, no line
+
+    def test_no_align_line_when_the_copies_agree_or_none_is_found(self):
+        for other in (version.installed(), None):
+            with mock.patch.object(version, "terminal_version", return_value=other):
+                self.assertEqual(version.surfaces(str(self.folder))["align"], "", other)
+
+    def test_the_board_names_both_copies_under_the_header(self):
+        with mock.patch.object(version, "terminal_version", return_value="0.3.7"):
+            page = band.board_html(Board.ROWS, version="0.3.9", align=version.align_line("0.3.9", "0.3.7"))
+        self.assertIn("Two copies of As-Agreed disagree", page)
 
 
 class Board(Temp):

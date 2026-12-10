@@ -124,7 +124,7 @@ class ReadableConfirm(_Drafted):
         Path(self.record).write_text(json.dumps(rec, indent=1))
         _, why = self.decision(self.call(event("faithful", tool_use_id="toolu_R2")))
         self.assertNotIn("MARK", why)
-        self.assertIn("2 marks", why)  # the words differ, and they are not in the order
+        self.assertIn("2 values have no words of yours (marked)", why)  # the words differ, and they are not in the order
         self.assertIn("18,400 is not in its words", why)
         self.assertIn("as-agreed show", why)  # where the whole order is read
         self.assertLess(len(why.split("Allow confirms")[0]), 1600)
