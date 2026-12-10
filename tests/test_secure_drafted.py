@@ -63,6 +63,15 @@ def binding():
                      "author": "main-agent"}}]}
 
 
+def setUpModule():
+    # ASAG-443: the suite runs wherever the host runs it, including an unattended session, and the
+    # library reads the ambient environment like any process — it never branches on a test runner.
+    # The host session's marks leave here; a test that needs one passes its own env (the Detection
+    # tests in test_headless own the mark semantics).
+    for _mark in ("CLAUDE_CODE_SESSION_ATTENDED", "AS_AGREED_HEADLESS"):
+        os.environ.pop(_mark, None)
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
@@ -253,7 +262,6 @@ class C_ConfirmWritesWhatItShowed(Base):
         self.assertTrue(rec.get("confirmed_by"))
         self.assertEqual(self.term(rec, "sorted")["acceptance_criteria"][0]["text"], "you judge at the end")
         self.assertEqual(self.term(rec, "min-rows")["acceptance_criteria"], [ROWS_CHECK])
-
 
 
 class D_ConfirmedMeansCheckable(Base):
