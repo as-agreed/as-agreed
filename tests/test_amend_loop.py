@@ -88,6 +88,15 @@ def hold_rows(unit="window", field="limit.window"):
     return rows
 
 
+def setUpModule():
+    # ASAG-443: the suite runs wherever the host runs it, including an unattended session, and the
+    # library reads the ambient environment like any process — it never branches on a test runner.
+    # The host session's marks leave here; a test that needs one passes its own env (the Detection
+    # tests in test_headless own the mark semantics).
+    for _mark in ("CLAUDE_CODE_SESSION_ATTENDED", "AS_AGREED_HEADLESS"):
+        os.environ.pop(_mark, None)
+
+
 class Driver(Base):
     """A live-like project: the hook runs as Claude Code runs it."""
 

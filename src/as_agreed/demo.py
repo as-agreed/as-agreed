@@ -379,7 +379,6 @@ def run_outcome_demo(out_dir: Optional[str] = None, quiet: bool = False) -> int:
     import contextlib
     import io
     import shutil
-    from unittest import mock
     from . import capture, secure
     from .hook import main as hook
     from .outcome import classify
@@ -429,8 +428,14 @@ def run_outcome_demo(out_dir: Optional[str] = None, quiet: bool = False) -> int:
         with open(os.path.join(src, "events", f"{name}.json"), encoding="utf-8") as f:
             ev = f.read()
         buf = io.StringIO()
-        with mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": work}), contextlib.redirect_stdout(buf):
-            hook(ev)
+        ambient = os.environ.copy()
+        os.environ["CLAUDE_PROJECT_DIR"] = work
+        try:
+            with contextlib.redirect_stdout(buf):
+                hook(ev)
+        finally:
+            os.environ.clear()
+            os.environ.update(ambient)
         answers.append(json.loads(buf.getvalue()) if buf.getvalue().strip() else {})
         if name == "draft-faithful":
             with open(os.path.join(work, "report.md"), "w", encoding="utf-8") as f:

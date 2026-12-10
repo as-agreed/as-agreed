@@ -44,6 +44,15 @@ def ru_record():
              {"limit.sources": "Минимум 5 источников на каждую конференцию"}, {"sources": {"min": 5}})]}
 
 
+def setUpModule():
+    # ASAG-443: the suite runs wherever the host runs it, including an unattended session, and the
+    # library reads the ambient environment like any process — it never branches on a test runner.
+    # The host session's marks leave here; a test that needs one passes its own env (the Detection
+    # tests in test_headless own the mark semantics).
+    for _mark in ("CLAUDE_CODE_SESSION_ATTENDED", "AS_AGREED_HEADLESS"):
+        os.environ.pop(_mark, None)
+
+
 class Scaffolding(unittest.TestCase):
     def test_paste_markers_are_not_items_and_the_pasted_text_stays(self):
         got = [it.text for it in approved.items([{"kind": "prompt", "text": RU_FIRST}])]
