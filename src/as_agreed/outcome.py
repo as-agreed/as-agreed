@@ -212,10 +212,12 @@ def classify(record: Dict[str, Any], receipts: Sequence[Dict[str, Any]], *, root
         for i, r in enumerate(rows):
             for x in (r.get("receipt") or {}).get("lines") or []:
                 if x.get("commitment_id") == cid:
-                    per_step.setdefault(r.get("step"), []).append((x, r.get("decision")))
+                    d = r.get("decision")
+                    d = "allowed" if d == "ask" and r.get("ran") else d  # asked, and the call ran (ASAG-439)
+                    per_step.setdefault(r.get("step"), []).append((x, d))
                     if last_call.get(r.get("step"), (-1,))[0] != i:
                         last_call[r.get("step")] = (i, [])
-                    last_call[r.get("step")][1].append((x, r.get("decision")))
+                    last_call[r.get("step")][1].append((x, d))
                     if r.get("kind") == "sets_terms" or x.get("reason") == PASSED_ON:
                         briefs.add(r.get("step"))
         row: Dict[str, Any] = {"commitment_id": cid, "act": str(c.get("act") or cid),
@@ -237,9 +239,11 @@ def classify(record: Dict[str, Any], receipts: Sequence[Dict[str, Any]], *, root
                                                                                          x.get("value")))
         elif bad is not None:
             x, decision = finals[bad]
-            stop = decision == "hold"  # the step was stopped: the term reads Held, whatever did not match
-            row.update(status=HELD if stop else x["status"], where=bad, held=stop,
-                       reason="did not match what was agreed" if stop else x.get("reason", ""),
+            stop = decision in ("hold", "deny")  # the step was stopped: the term reads Held, whatever did not match
+            asked = decision == "ask" and x.get("status") == CHANGED  # unanswered: no PostToolUse marked it ran; the person was asked and their answer is not in the ledger (moment 7)
+            row.update(status=HELD if stop else NOT_PROVEN if asked else x["status"], where=bad, held=stop,
+                       reason="did not match what was agreed" if stop else
+                       "the person was asked; their answer is not in the ledger" if asked else x.get("reason", ""),
                        agreed=_value(x.get("field", ""), x.get("owed")), arrived=_value(x.get("field", ""),
                                                                                         x.get("value")))
         elif steps and all(s in briefs for s in steps) and all(finals[s][0].get("status") not in (CHANGED, LOST)
@@ -269,9 +273,23 @@ def classify(record: Dict[str, Any], receipts: Sequence[Dict[str, Any]], *, root
         else:
             row.update(status=NOT_PROVEN, where=None, reason=f"not reached: the step {c.get(secure.DUE_KEY)} never "
                                                              f"ran", not_reached=str(c.get(secure.DUE_KEY)))
+        if row.get("status") == KEPT and _self_graded(c, row):  # the one rule (ASAG-439): an ungraded
+            row.update(status=NOT_PROVEN, after_hold=False,  # self-report never keeps, on any surface
+                       reason=SELF_ONLY)
         row["k"] = order.index(row["where"]) + 1 if row.get("where") in order else None
         out.append(row)
     return out
+
+
+SELF_ONLY = "only the agent's own words say it arrived, and nothing has measured it yet"
+
+
+def _self_graded(c: Mapping[str, Any], row: Mapping[str, Any]) -> bool:
+    """True when the only proof behind a kept row is the agent's own words: the grade the row carries, or else
+    the grade of the proof route the record names (a record check on a file is measured on disk). The same
+    test the receipt page applied on its own (`band.receipt_rows`, engine fix 3), now made once, here."""
+    from .band import _END_GRADES, _route_grade  # noqa: PLC0415 (band imports outcome; loaded late)
+    return (_END_GRADES.get(str(row.get("grade") or "").strip()) or _route_grade(c)) == "self"
 
 
 # --- the page

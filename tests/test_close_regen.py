@@ -70,6 +70,12 @@ class CloseBase(unittest.TestCase):
         return [json.loads(x) for x in (self.run_dir() / "receipts.jsonl").read_text(encoding="utf-8").splitlines()
                 if x.strip()]
 
+    def assertTally(self, line, kept, total):
+        """The close line's tally: "Kept as agreed k of n", or its zero form (ASAG-423 review round 2)."""
+        want = f"Kept as agreed {kept} of {total}" if kept else \
+            f"Of {total} term{'s' if total != 1 else ''}, none finished kept"
+        self.assertIn(want, line, line)
+
     @staticmethod
     def counts(html):
         """The tally the Statement page itself carries (the data- attributes of its counts line)."""
@@ -91,7 +97,7 @@ class OneTally(CloseBase):
         answer = self.call("stop")
         line = (answer or {}).get("systemMessage", "")
         c = self.counts(self.page("statement.html"))
-        self.assertIn(f"Kept as agreed {c['kept']} of {c['total']}", line, line)
+        self.assertTally(line, c["kept"], c["total"])
         self.assertIn("Done.", line, line)
         self.assertIn("Statement of this task", line, line)  # the page path still travels with the line
 
@@ -102,7 +108,7 @@ class OneTally(CloseBase):
         answer = self.call("stop")
         line = (answer or {}).get("systemMessage", "")
         c = self.counts(self.page("statement.html"))
-        self.assertIn(f"Kept as agreed {c['kept']} of {c['total']}", line, line)
+        self.assertTally(line, c["kept"], c["total"])
         self.assertEqual(self.band()["kept"], c["kept"])  # band.json was rebuilt at the same close
 
     def test_the_close_keeps_the_version_surfaces_in_band_json(self):
@@ -223,7 +229,7 @@ class CloseTracesReceipts(CloseBase):
         c = self.counts(self.page("statement.html"))
         kept = sum(1 for t in terms if t["status"] == outcome.KEPT)
         self.assertEqual((kept, len(terms)), (c["kept"], c["total"]))
-        self.assertIn(f"Kept as agreed {kept} of {len(terms)}", line, line)
+        self.assertTally(line, kept, len(terms))
 
     def test_no_receipts_no_tally(self):
         self.confirm()
