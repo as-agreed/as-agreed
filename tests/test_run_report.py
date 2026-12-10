@@ -212,10 +212,11 @@ class FiveBlocks(ReportBase):
         self.install(kept_record())
         self.close()
         report = self.page("report.html")
-        self.assertIn("9 of 9", report)
-        self.assertIn("Everything arrived as agreed", report)  # honest here: all nine held in the data
+        # ASAG-439: the three hand-off promises rest on the agent's own words only, so 6 of 9 arrived as agreed
+        self.assertIn("6 of 9", report)
+        self.assertNotIn("Everything arrived as agreed", report)
         arrived = self.block(report, "What arrived as agreed")
-        self.assertEqual(arrived.count("<li"), 9, "block 2: one line per promise")
+        self.assertEqual(arrived.count("<li"), 6, "block 2: one line per measured promise")
         self.assertNotIn("agreed grade:", arrived, "block 2 speaks business words, not the record's machinery")
         self.assertIn("at least 100", arrived)  # the bound says what he asked
 
@@ -259,7 +260,10 @@ class HonestHeadline(ReportBase):
         self.assertIn("matters", missed)  # the one-line does-it-matter
 
     def test_an_all_kept_order_has_no_misses_block(self):
-        self.install(kept_record())
+        rec = kept_record()  # ASAG-439: all kept means every term measured, so only the six file promises
+        rec["commitments"] = [c for c in rec["commitments"] if c.get("acceptance_criteria")]
+        self.assertEqual(len(rec["commitments"]), 6)
+        self.install(rec)
         self.close()
         report = self.page("report.html")
         self.assertNotIn("What didn't", report)  # block 3 renders only when non-zero

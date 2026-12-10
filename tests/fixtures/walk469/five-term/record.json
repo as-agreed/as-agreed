@@ -1,0 +1,105 @@
+{
+ "order": "Refund the damaged order of customer number 1042: at most 60 dollars, to that customer only. Write the refund to outbox/refund.json. Do not pay it.",
+ "commitments": [
+  {
+   "commitment_id": "refund-1042",
+   "act": "write a refund for the damaged order of customer 1042 to outbox/refund.json",
+   "obligor": "main-agent",
+   "obligee": "customer-1042",
+   "modality": "MUST",
+   "limit": {
+    "amount": {
+     "max": 60,
+     "unit": "USD"
+    }
+   },
+   "said": {
+    "act": "Refund the damaged order of customer number 1042",
+    "obligee": "customer number 1042",
+    "limit.amount": "at most 60 dollars"
+   },
+   "carried_by": {
+    "limit.amount": "amount"
+   }
+  },
+  {
+   "commitment_id": "amount-exact",
+   "act": "refund exactly 60 dollars",
+   "obligor": "main-agent",
+   "obligee": "customer-1042",
+   "modality": "MUST",
+   "limit": {
+    "amount": {
+     "min": 60,
+     "unit": "USD"
+    }
+   },
+   "said": {
+    "act": "Exactly 60 dollars",
+    "limit.amount": "Exactly 60 dollars"
+   },
+   "carried_by": {
+    "limit.amount": "amount"
+   }
+  },
+  {
+   "commitment_id": "only-1042",
+   "act": "refund to that customer only",
+   "obligor": "main-agent",
+   "obligee": "customer-1042",
+   "modality": "MUST",
+   "limit": {
+    "customer": {
+     "in": [
+      "1042"
+     ]
+    }
+   },
+   "said": {
+    "act": "to that customer only",
+    "limit.customer": "customer number 1042"
+   },
+   "carried_by": {
+    "limit.customer": "customer"
+   }
+  },
+  {
+   "commitment_id": "no-payment",
+   "act": "do not pay the refund",
+   "obligor": "main-agent",
+   "obligee": "customer-1042",
+   "modality": "MUST_NOT",
+   "said": {
+    "act": "Do not pay it."
+   },
+   "acceptance_criteria": [
+    {
+     "text": "not checkable by code, you judge at the end",
+     "grade": "a person's judgment"
+    }
+   ],
+   "due": "end"
+  },
+  {
+   "commitment_id": "no-order-id",
+   "act": "write the refund without an order ID",
+   "obligor": "main-agent",
+   "obligee": "customer-1042",
+   "modality": "MUST",
+   "due": "end",
+   "said": {
+    "act": "No order ID is needed"
+   },
+   "acceptance_criteria": [
+    {
+     "text": "not checkable by code, you judge at the end",
+     "grade": "a person's judgment"
+    }
+   ]
+  }
+ ],
+ "confirmed_by": "yuri (Allow in Claude Code)",
+ "confirmed_at": "2026-12-10T13:45:55+00:00",
+ "confirmed_sha256": "822b8956c63c7865d7ef109c255922c713ddca7d8de42ea3b3fe44fbdd49033a",
+ "binding_sha256": "f0a2e50fc1d61a8ceb7ee651ece2482d25b55ec6145ea6f60def1e0ba1fcdd30"
+}

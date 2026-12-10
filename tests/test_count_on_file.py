@@ -485,7 +485,8 @@ class T10NotDueYet(_Band):
         self.assertIn("owed at the end", page)
         b = self.end()
         row = next(x for x in b["rows"] if x["commitment_id"] == "t02")
-        self.assertEqual(row["status"], "kept")
+        # ASAG-439: t02 names no record check, so at the end its value is still the agent's own words: unchecked
+        self.assertEqual(row["status"], "unchecked")
 
 
 class T11LossAtOnce(_Band):
@@ -502,14 +503,15 @@ class T12End(_Band):
         self.draft({"n": 5, "m": 3, "k": 1})
         b = self.end()
         self.assertEqual(b["not_due"], 0)
-        self.assertEqual(b["labels"][:4], ["Kept as agreed 12 of 13", "held 0", "unchecked 1", "not due yet 0"])
+        # ASAG-439: t04-t12 are measured on disk; t01-t03 name no record check, so they read unchecked with t13
+        self.assertEqual(b["labels"][:4], ["Kept as agreed 9 of 13", "held 0", "unchecked 4", "not due yet 0"])
         row = next(x for x in b["rows"] if x["commitment_id"] == "t13")
         self.assertEqual((row["status"], row["text"]), ("unchecked", "unchecked: never checked"))
 
     def test_a_short_csv_at_the_end_is_a_loss_of_its_nine_terms(self):
         self.draft({"n": 5, "m": 3, "k": 1})
         b = self.end(csv_rows=11)
-        self.assertEqual(b["kept"], 3)
+        self.assertEqual(b["kept"], 0)  # ASAG-439: t01-t03 are the agent's own words, never kept
         self.assertEqual(b["held"] + b["changed_not_held"], 9)
 
 

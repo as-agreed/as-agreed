@@ -45,7 +45,10 @@ class KeptOnlyWithACheckedResult(_Project):
         self.brief()
         self.result("found.json", GOOD)
         rows = self.statement()
-        self.assertEqual([r["status"] for r in rows], [outcome.KEPT])
+        # ASAG-439: the result's value is the agent's own words (the record names no check), so it reads not
+        # proven; what this test guards still holds: the brief is no longer the reason, the result was read
+        self.assertEqual([r["status"] for r in rows], [outcome.NOT_PROVEN])
+        self.assertEqual(rows[0]["reason"], outcome.SELF_ONLY)
         self.assertNotIn("brief", rows[0]["reason"])
 
     def test_a_break_in_a_brief_is_still_a_break(self):

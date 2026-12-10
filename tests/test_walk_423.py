@@ -55,7 +55,6 @@ class OneCountOnTheWalkedLedger(unittest.TestCase):
         self.band_state = band.state(self.rows, record=self.rec, binding=self.binding, end=self.terms)
         self.page = band.board_html(self.rows, record=self.rec, binding=self.binding, end=self.terms)
 
-    @unittest.skip("red: classify must demote an ungraded self-kept as receipt_rows does - ASAG-427's engine, not a drawing file")
     def test_band_close_headline_drawing_and_lower_count_read_one_count(self):
         kept, terms = self.band_state["kept"], self.band_state["terms"]
         # one count: the close line's zero-kept wording (review round 2) says none kept of the same total
@@ -85,7 +84,6 @@ class RefusedChangeReadsHeld(unittest.TestCase):
         self.band_state = band.state(self.rows, record=self.rec, binding=self.binding, end=self.terms)
         self.page = band.board_html(self.rows, record=self.rec, binding=self.binding, end=self.terms)
 
-    @unittest.skip("red: a close whose last decision is ask must read not proven - the person's answer is not in the ledger; ASAG-427's engine")
     def test_the_refused_change_never_reads_changed_not_held(self):
         # the person was asked and their answer is not recorded: the one claim code can stand behind is
         # "not proven" — never "Changed, not held", which says a change took effect nothing proves

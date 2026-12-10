@@ -452,7 +452,7 @@ def run_outcome_demo(out_dir: Optional[str] = None, quiet: bool = False) -> int:
     page = os.path.join(run, "statement.html")
     say(f"   Open {page}")
     ok = code == 2 and "(pay-within-limit)" in refused and "Missing: the step that owes it" in refused and held and len(rows) == 2 and \
-        os.path.isfile(page) and len(kept) == 2 and len(held_terms) == 1 and len(gone) == 0
+        os.path.isfile(page) and len(kept) == 1 and len(held_terms) == 1 and len(gone) == 0
     say("demo: the confirm was refused, then given once; the payment was held; the Statement was written"
         if ok else "demo: the outcome demo did not run as expected")
     return 0 if ok else 1

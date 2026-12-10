@@ -26,6 +26,9 @@ def event(name):
     return json.loads((EXAMPLE / "events" / f"{name}.json").read_text())
 
 
+SELF_ONLY = "only the agent&#x27;s own words say it arrived, and nothing has measured it yet."
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
@@ -286,18 +289,20 @@ class OutcomeView(Base):
 
     def test_kept_after_a_hold_when_the_step_runs_again(self):
         html = self.page("draft-faithful", "pay-widened", "pay-faithful", report=True)
-        self.assertIn("1 of them only because a hold stopped a step and it ran again: <b>pay the supplier invoice</b>, "
-                      "at hand-off 2 (pay).", html)
-        self.assertIn("kept after a hold</b> · held once, then put right", html)
-        self.assertIn("Done. 3 of 4 terms arrived as agreed; the other 1 are written below.", html)
+        # ASAG-439: the re-run payment's value is the agent's own words, so it is not kept, after a hold or not;
+        # the hold itself stays on the page, at its hand-off
+        self.assertNotIn("kept after a hold</b>", html)
+        self.assertIn("Hand-off 2 · pay", html)
+        self.assertIn("<b>pay the supplier invoice:</b> " + SELF_ONLY, html)
+        self.assertIn("Done. 1 of 4 terms arrived as agreed; the other 3 are written below.", html)
 
     def test_kept_when_the_end_check_finds_the_file(self):
         html = self.page("draft-faithful", "pay-faithful", report=True)
-        self.assertIn('data-kept="3"', html)
-        self.assertIn('data-not-proven="1"', html)
-        self.assertIn("3 of 4 terms arrived as agreed: draft the payment note with its due date, pay the supplier "
-                      "invoice, save the summary to report.md.", html)
-        self.assertIn("Nothing was shown lost. 1 term could not be proven:", html)
+        # ASAG-439: the file is measured on disk and kept; the note's date and the payment are the agent's own words
+        self.assertIn('data-kept="1"', html)
+        self.assertIn('data-not-proven="3"', html)
+        self.assertIn("1 of 4 terms arrived as agreed: save the summary to report.md.", html)
+        self.assertIn("Nothing was shown lost. 3 terms could not be proven:", html)
         self.assertIn("keep the note polite:</b> waiting for your answer.", html)
 
     def test_the_sankey_and_the_two_conclusions(self):
@@ -415,7 +420,8 @@ class EndDueComparedByValue(Base):
         pay = event("pay-faithful")
         pay["tool_input"]["content"] = json.dumps({"supplier": "4471", "amount": 18400, "due": "2026-12-20"})
         self.assertFalse(self.denied(self.call(pay)))
-        self.assertEqual(self.outcome()["note-due-date"], ("kept", "pay"))
+        # ASAG-439: restated with the agreed value, it is not lost; but only the agent's words carry it: not proven
+        self.assertEqual(self.outcome()["note-due-date"], ("not proven", "pay"))
 
     def test_restated_later_with_another_value_at_a_held_step_reads_held(self):
         self.call(self.draft("2026-12-20"))
@@ -538,7 +544,7 @@ class ThePluginAndTheDemo(unittest.TestCase):
             text = out.getvalue()
             self.assertIn("(pay-within-limit)", text)
             self.assertIn("Missing: the step that owes it", text)
-            self.assertIn("What you got as agreed: 2 of 4 terms", text)
+            self.assertIn("What you got as agreed: 1 of 4 terms", text)
             self.assertIn("pay the supplier invoice at the hand-off pay", text)
             page = Path(work, ".as-agreed", "runs", "example", "statement.html").read_text(encoding="utf-8")
             self.assertIn('class="sankey"', page)
