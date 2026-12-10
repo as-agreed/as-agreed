@@ -882,6 +882,10 @@ def _post(stdin: str, root: str, folder: str, record: Optional[str], found: Opti
     if not isinstance(event, dict):
         return 0
     said = [m for m in (_confirm_post(event, root, folder, record),) if m]
+    try:
+        _mark_ran(event, root, record)
+    except Exception:  # noqa: BLE001 (the call has run; a mark that cannot be written changes nothing)
+        pass
     block: List[str] = []
     try:
         said_w, block = _written(event, root, folder, record, found)
@@ -894,6 +898,29 @@ def _post(stdin: str, root: str, folder: str, record: Optional[str], found: Opti
             out.update(decision="block", reason="\n".join(block))
         print(json.dumps(out))
     return 0
+
+
+def _mark_ran(event: Dict[str, Any], root: str, record: Optional[str]) -> None:
+    """ASAG-439: the person was asked at this call (its tool_use_id) and the call ran, so they allowed it: its
+    receipt row gets `ran`, and a changed value it carried reads changed, never "not proven" (a sure loss is shown).
+    A call the person refused never reaches PostToolUse, so its row stays unmarked."""
+    from .band import _Run, _own_file, _replace
+    tid = str(event.get("tool_use_id") or "")
+    if not tid:
+        return
+    with _Run(root, event.get("session_id"), make=False, record=record) as run:
+        with os.fdopen(_own_file(run, "receipts.jsonl", os.O_RDONLY), encoding="utf-8") as f:
+            lines = [x for x in f.read().splitlines() if x.strip()]
+        out, hit = [], False
+        for x in lines:
+            row = json.loads(x)
+            if isinstance(row, dict) and row.get("tool_use_id") == tid and row.get("decision") == "ask" \
+                    and not row.get("ran"):
+                row["ran"], hit = True, True
+                x = json.dumps(row, ensure_ascii=False, default=str)
+            out.append(x)
+        if hit:
+            _replace(run, "receipts.jsonl", "".join(x + "\n" for x in out))
 
 
 def _receipt_count(root: str, session: Any, record: Optional[str]) -> int:
@@ -1072,7 +1099,7 @@ def _written(event: Dict[str, Any], root: str, folder: str, record: Optional[str
         if info.get("step") is not None and decision in ("pass", "hold", "ask", "watch"):
             try:
                 _write_receipt(root, session, record, info, call, decision, verdict_ms, folder,
-                               extra={"noticed_after": tool, "checked": "after the call"})
+                               extra={"noticed_after": tool, "checked": "after the call", "ran": True})
             except Exception:  # noqa: BLE001
                 pass
     if changed:
@@ -1222,6 +1249,8 @@ def main(stdin: str) -> int:
             if headless.is_headless(event) and isinstance(rec_info, dict) and \
                     not str(rec_info.get("confirmed_by") or "").strip():  # ASAG-397: the receipt reads unconfirmed
                 extra = {"unconfirmed": True, "unconfirmed_why": headless.WHY}
+            if decision == "ask" and event.get("tool_use_id"):  # its PostToolUse marks it ran (ASAG-439)
+                extra = dict(extra or {}, tool_use_id=str(event.get("tool_use_id")))
             _write_receipt(root, event.get("session_id"), record, info, call, decision, verdict_ms, folder, extra)
         except Exception:  # noqa: BLE001 (the decision is given; a receipt that cannot be written changes nothing)
             pass
