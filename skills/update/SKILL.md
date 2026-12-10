@@ -13,7 +13,7 @@ To update As-Agreed:
 4. Check: as-agreed --version in a terminal and the version on the band read the same.
 
 Auto-update is off by default for plugins from a marketplace other than Anthropic's, so new versions wait for you.
-To turn it on: type /plugin, open Marketplaces, pick as-agreed, and choose Enable auto-update.
+To turn it on: type /plugin, open Marketplaces, pick as-agreed, and choose Turn on auto-update.
 
 As-Agreed makes no network call of its own. The update goes through pip and Claude Code.
 ```
