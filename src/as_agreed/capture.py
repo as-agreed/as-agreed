@@ -384,17 +384,28 @@ NOT_COMPARED_TEXT = "not compared: its words are in a language the code does not
 HIDDEN_TEXT = "a control, format or private character, printed as its escape"
 
 
+def _keys_text(keys: List[Any]) -> str:
+    return ", ".join(f"'{_safe(str(k))}'" for k in keys)
+
+
 def binding_marks(rec: Dict[str, Any], binding: Any, root: Optional[str] = None) -> List[Mark]:
     """The binding decides which calls the hook checks: a binding with no step, a step that serves an id the record
     does not hold, or a step whose path can never match a project file (`root`, ASAG-438) checks less than it seems
-    to; `None` stands for a binding that cannot be read."""
+    to; `None` stands for a binding that cannot be read. ASAG-443: a key the engine never reads is marked by name
+    (the library gives it no effect), and a step an earlier step of the same tool shadows is marked (its check never
+    runs), proved only where the match is sure (`secure.shadows`)."""
     if binding is None:
         return [Mark("binding", "binding.json", BINDING, "binding.json cannot be read: the hook checks no call")]
     steps = binding.get("steps") if isinstance(binding, dict) else None
     if not isinstance(steps, list) or not steps:
         return [Mark("binding", "steps", BINDING, "the binding has no step: the hook checks no call")]
     ids = {str(c.get("commitment_id")) for c in rec.get("commitments") or [] if isinstance(c, dict)}
+    shadowed = {later + 1: earlier + 1 for earlier, later in secure.shadows(steps, root)}
     out: List[Mark] = []
+    unknown_top = [k for k in (binding if isinstance(binding, dict) else {}) if str(k) not in secure.BINDING_KEYS]
+    if unknown_top:
+        out.append(Mark("binding", "binding.json", BINDING, f"the binding carries {_keys_text(unknown_top)}, "
+                                                           f"which the library gives no effect"))
     for i, s in enumerate(steps, 1):
         if not isinstance(s, dict):
             out.append(Mark("binding", f"step {i}", BINDING, "this step is not a mapping"))
@@ -409,7 +420,19 @@ def binding_marks(rec: Dict[str, Any], binding: Any, root: Optional[str] = None)
                                                            f"never match a project file: no call is checked there"))
         if any(_hidden(x) for x in _strings(s)):
             out.append(Mark("binding", f"step {i}", HIDDEN, HIDDEN_TEXT))
-        serves = (s.get("binding") or {}).get("serves") if isinstance(s.get("binding"), dict) else None
+        unknown = [k for k in s if str(k) not in secure.STEP_KEYS]
+        if unknown:
+            out.append(Mark("binding", f"step {i}", BINDING, f"this step carries {_keys_text(unknown)}, which the "
+                                                             f"library gives no effect"))
+        inner = s.get("binding") if isinstance(s.get("binding"), dict) else {}
+        unknown_inner = [k for k in inner if str(k) not in secure.STEP_BINDING_KEYS]
+        if unknown_inner:
+            out.append(Mark("binding", f"step {i}", BINDING, f"this step's binding carries {_keys_text(unknown_inner)},"
+                                                             f" which the library gives no effect"))
+        if i in shadowed:  # the finder reads the steps in order and the first match takes the call (ASAG-443)
+            out.append(Mark("binding", f"step {i}", BINDING, f"step {shadowed[i]} takes every call this step would "
+                                                             f"take, so this step's check never runs"))
+        serves = inner.get("serves") or None
         if not isinstance(serves, list) or not serves:
             out.append(Mark("binding", f"step {i}", BINDING, "this step serves no commitment"))
             continue

@@ -71,16 +71,6 @@ def _path(tool_input: Dict[str, Any], root: str) -> str:
     return os.path.normpath(raw if os.path.isabs(raw) else os.path.join(root, raw)) if raw else ""
 
 
-def _anchored(pattern: str, root: str) -> str:
-    """A binding path as the hook compares it (ASAG-438): an absolute or */-led pattern as written, any other
-    relative pattern read from the project folder, the way `_path` reads a call's file path. The root joins in
-    escaped (ASAG-438, review 1): a folder named on fnmatch's own account (`app [v2]`) matches literally."""
-    if os.path.isabs(pattern) or pattern.startswith(("*/", "**/")):
-        return pattern
-    import glob
-    return os.path.normpath(os.path.join(glob.escape(root), pattern))
-
-
 def _fold(name: str) -> str:
     """A name as a case-insensitive, normalisation-insensitive disk (APFS) compares it: one Unicode form, no case."""
     return unicodedata.normalize("NFC", name).casefold()
@@ -228,20 +218,14 @@ def _load(folder: str, name: str) -> Any:
 
 
 # Claude Code's tool that hands work to a subagent: named Task before, Agent now; a step names either (ASAG-301)
-HANDOFF_TOOLS = ("Task", "Agent")
-
-
-def _tool_matches(tool: str, pattern: str) -> bool:
-    if tool in HANDOFF_TOOLS and pattern in HANDOFF_TOOLS:
-        return True
-    return fnmatch.fnmatchcase(tool, pattern)
+HANDOFF_TOOLS = secure.HANDOFF_TOOLS
 
 
 def _step(steps: List[Dict[str, Any]], tool: str, path: str, root: str = "") -> Tuple[int, Optional[Dict[str, Any]]]:
     for i, s in enumerate(steps):
         pat = s.get("path")
-        if _tool_matches(tool, str(s.get("tool", ""))) \
-                and (not pat or fnmatch.fnmatchcase(path, _anchored(str(pat), root))):
+        if secure.tool_matches(tool, str(s.get("tool", ""))) \
+                and (not pat or fnmatch.fnmatchcase(path, secure.anchored(str(pat), root))):
             return i, s
     return -1, None
 
@@ -1007,7 +991,7 @@ def _bound_files(steps: List[Any], root: str) -> List[Tuple[str, int, Dict[str, 
     home = os.path.join(os.path.realpath(root), "")
     out: List[Tuple[str, int, Dict[str, Any]]] = []
     for i, s in enumerate(steps):
-        if not isinstance(s, dict) or not s.get("path") or not _tool_matches("Write", str(s.get("tool", ""))):
+        if not isinstance(s, dict) or not s.get("path") or not secure.tool_matches("Write", str(s.get("tool", ""))):
             continue
         pat = str(s["path"])
         rel = pat
@@ -1017,7 +1001,7 @@ def _bound_files(steps: List[Any], root: str) -> List[Tuple[str, int, Dict[str, 
             p = os.path.normpath(os.path.abspath(p))
             if not os.path.realpath(p).startswith(home):
                 continue  # outside the project, or reached through a link out of it
-            if os.path.isfile(p) and fnmatch.fnmatchcase(p, _anchored(pat, root)) \
+            if os.path.isfile(p) and fnmatch.fnmatchcase(p, secure.anchored(pat, root)) \
                     and _step(steps, "Write", p, root)[0] == i \
                     and all(p != x[0] for x in out):
                 out.append((p, i, s))
