@@ -319,7 +319,9 @@ export const register: Register = on => {
       </Box>
     ) : (
       <Box flexDirection="column" width={width}>
-        <Box flexDirection="row" alignItems="center" gap={2}>
+        {/* ASAG-443 (walk-469 finding 3): the labels wrap whole onto the next line when the width runs out —
+            without `flexWrap` the engine shrinks each label into a narrow column of broken words instead. */}
+        <Box flexDirection="row" alignItems="center" gap={2} flexWrap="wrap">
           {/* ASAG-368: the version, where the person already looks; "local build" when the hook wrote none */}
           <Text dimColor>{`As-Agreed ${b.version ?? 'local build'} ·`}</Text>
           <Button key="mode" plain label={modeLabel} onPress={cycle} />
