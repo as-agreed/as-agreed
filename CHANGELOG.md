@@ -1,6 +1,6 @@
 # Changes
 
-## 0.3.9 (batch, not released)
+## 0.3.9, 2026-12-10
 
 
 - Headless sessions stop waiting for a confirm. A session that cannot ask a person sets `AS_AGREED_HEADLESS=1`. The local runner, CI and schedulers set it; so does Claude Code's `dontAsk` mode. The hook does not open the person's dialog on an unconfirmed record. The order runs as Watch. A sure loss of a must term is still shown; the ledger, the band and the receipt keep it. The receipt reads `unconfirmed` with what could not be proven. The prompt hook tells a headless session to leave the record a draft. Every question goes to a session that can ask. A term's own `hold` still stops the step; an `ask` setting records.
