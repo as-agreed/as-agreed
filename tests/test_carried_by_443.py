@@ -42,7 +42,9 @@ class TheCarriedKeyIsLookedUp(unittest.TestCase):
 
     def test_the_close_counts_one_of_one(self):
         terms = outcome.classify(self.rec, self.rc, binding=self.bnd, root=str(FIX / "proj"))
-        self.assertEqual(outcome.close_line(terms), "Done. Kept as agreed 1 of 1.")
+        # The run's earlier call was held, a later one passed: kept after a hold, as the Board already said;
+        # item 8 makes the close name it too (integration of items 7 and 8, ASAG-443).
+        self.assertEqual(outcome.close_line(terms), "Done. Kept as agreed 1 of 1, 1 after a hold.")
 
     def test_the_file_kept_under_the_carried_key_only(self):
         """The guard, the bug itself: the file names `customer_id`, the term's own name is `customer` — the
