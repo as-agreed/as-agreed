@@ -1307,18 +1307,23 @@ def outcome_part(rows: Iterable[Mapping[str, Any]], grades: Iterable[Mapping[str
                     f"{_number(b['min'])} {unit} was agreed.")
         return None
 
-    n = len(terms)
     kept = [k for k, why in terms.items() if why == "kept"]
     saved = [k for k in kept if k in t.saved]
     misses = [k for k, why in terms.items() if why != "kept"]
+    # ASAG-439: the line counts agreed terms, as the Board's headline does, never their fields; the reasons below
+    # stay one line per field
+    units = list(dict.fromkeys(str(k[0]) for k in terms))
+    n = len(units)
+    n_kept = sum(1 for u in units if all(why == "kept" for k, why in terms.items() if str(k[0]) == u))
     out = ['<h2 class="mean">What this means for you</h2>',
            '<section class="card part" aria-labelledby="arr-h"><h3 id="arr-h">What arrived</h3>']
     if not misses:
         out.append(f'<p class="big"><span class="ok">All {n}</span> agreed term{"s" if n != 1 else ""} arrived as '
                    'agreed.</p></section>')
     else:
-        out.append(f'<p class="big"><span class="ok">{len(kept)} of {n}</span> agreed terms arrived as agreed.</p>')
-        out.append(f"<p>The other {len(misses)}, each with its reason, read by code from what each step handed on:</p>")
+        out.append(f'<p class="big"><span class="ok">{n_kept} of {n}</span> agreed term{"s" if n != 1 else ""} '
+                   'arrived as agreed.</p>')
+        out.append(f"<p>The other {n - n_kept}, each with its reason, read by code from what each step handed on:</p>")
         groups = []
         if saved:
             first_stop = {}

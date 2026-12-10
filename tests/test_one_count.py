@@ -94,6 +94,8 @@ class BoardAgainstBand(unittest.TestCase):
         self.assertEqual((s["kept"], s["terms"]), (kept, n))
         self.assertIn(f"<h1>{kept} of {n} agreed terms arrived as agreed.</h1>", page)
         self.assertEqual(page.count('<span class="word kept">'), kept)  # each term's proof label
+        big = re.search(r'<p class="big"><span class="ok">(?:All )?(\d+)(?: of (\d+))?</span>', page)
+        self.assertEqual(big.group(2) or big.group(1), str(n), "What this means for you counts terms, not fields")
         ends = re.findall(r'class="nl ok"[^>]*>Kept as agreed (\d+)</text>', page)  # the drawing's end column
         self.assertEqual(sum(int(x) for x in ends), kept, ends)
         self.assertIn(f"Kept as agreed: {kept} of {n} binding terms", flag(r, record=rec, binding=bnd)[0])

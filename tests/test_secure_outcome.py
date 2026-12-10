@@ -563,3 +563,44 @@ class TheHoldStaysCode(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AskedThenRan(Base):
+    """ASAG-439 review finding 1: the person was asked at a changed value. When the call ran (PostToolUse), they
+    allowed it and the change took effect: the term reads changed on every surface (a sure loss is always shown).
+    When nothing shows that it ran, the person's answer is not in the ledger: not proven."""
+
+    def run_asked(self, allow):
+        from as_agreed import outcome
+        rec = self.rec()
+        rec["commitments"][1]["setting"] = "ask"
+        self.put(rec)
+        self.confirm()
+        self.call("draft-faithful")
+        ev = event("pay-widened")
+        ev["tool_use_id"] = "tu1"
+        a = self.call(ev)
+        self.assertEqual((a or {}).get("hookSpecificOutput", {}).get("permissionDecision"), "ask")
+        if allow:
+            self.call(dict(ev, hook_event_name="PostToolUse", tool_response={"success": True}))
+        stop = {k: ev[k] for k in ("session_id", "cwd") if k in ev}
+        stop["hook_event_name"] = "Stop"
+        self.call(stop)
+        rows = self.jsonl(os.path.join(self.run_dir(), "receipts.jsonl"))
+        terms = outcome.classify(self.rec(), rows, root=self.dir, binding=self.binding())
+        with open(os.path.join(self.run_dir(), "band.json"), encoding="utf-8") as f:
+            labels = json.load(f).get("labels")
+        page = Path(self.run_dir(), "statement.html").read_text(encoding="utf-8")
+        return terms[1], labels, page
+
+    def test_allowed_the_change_reads_changed(self):
+        x, labels, page = self.run_asked(allow=True)
+        self.assertEqual(x["status"], "changed")
+        self.assertIn("changed and not held 2, first at call 2", labels)
+        self.assertIn('data-changed="1"', page)
+
+    def test_not_answered_the_change_reads_not_proven(self):
+        x, labels, page = self.run_asked(allow=False)
+        self.assertEqual(x["status"], "not proven")
+        self.assertEqual(x["reason"], "the person was asked; their answer is not in the ledger")
+        self.assertIn('data-changed="0"', page)

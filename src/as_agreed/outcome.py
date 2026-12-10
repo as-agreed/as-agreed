@@ -212,10 +212,12 @@ def classify(record: Dict[str, Any], receipts: Sequence[Dict[str, Any]], *, root
         for i, r in enumerate(rows):
             for x in (r.get("receipt") or {}).get("lines") or []:
                 if x.get("commitment_id") == cid:
-                    per_step.setdefault(r.get("step"), []).append((x, r.get("decision")))
+                    d = r.get("decision")
+                    d = "allowed" if d == "ask" and r.get("ran") else d  # asked, and the call ran (ASAG-439)
+                    per_step.setdefault(r.get("step"), []).append((x, d))
                     if last_call.get(r.get("step"), (-1,))[0] != i:
                         last_call[r.get("step")] = (i, [])
-                    last_call[r.get("step")][1].append((x, r.get("decision")))
+                    last_call[r.get("step")][1].append((x, d))
                     if r.get("kind") == "sets_terms" or x.get("reason") == PASSED_ON:
                         briefs.add(r.get("step"))
         row: Dict[str, Any] = {"commitment_id": cid, "act": str(c.get("act") or cid),
@@ -238,7 +240,7 @@ def classify(record: Dict[str, Any], receipts: Sequence[Dict[str, Any]], *, root
         elif bad is not None:
             x, decision = finals[bad]
             stop = decision in ("hold", "deny")  # the step was stopped: the term reads Held, whatever did not match
-            asked = decision == "ask" and x.get("status") == CHANGED  # the person was asked and their answer is not in the ledger (moment 7)
+            asked = decision == "ask" and x.get("status") == CHANGED  # unanswered: no PostToolUse marked it ran; the person was asked and their answer is not in the ledger (moment 7)
             row.update(status=HELD if stop else NOT_PROVEN if asked else x["status"], where=bad, held=stop,
                        reason="did not match what was agreed" if stop else
                        "the person was asked; their answer is not in the ledger" if asked else x.get("reason", ""),
