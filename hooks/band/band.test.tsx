@@ -415,6 +415,48 @@ test('the active band wraps its align line too', async ($, on) => {
   await ui.unmount()
 })
 
+// ASAG-443 (walk-469 finding 3): at 130 columns the band row squeezed every label into a narrow column of
+// broken words ("As-Agree / d 0.4.0", "he / ld 0", "unche / cked 0"). The row must wrap whole labels onto the
+// next line instead: the kit reads the description the surface is handed, not painted cells, so "readable"
+// here is the row Box that wraps (`flexWrap`), each label whole in one Text, and no label cut or capped.
+const BAND_130 = { ...BAND, props: { ...BAND.props, bodyColumns: 130 } } as const
+const HELD_PROACTIVE = { ...HELD, version: '0.4.0' }
+const HELD_ASK = { ...HELD, mode: 'ask', labels_mode: ['Ask me · you decide each break'], version: '0.4.0' }
+
+async function theRow(ui: Awaited<ReturnType<Engine['ui']['mount']>>) {
+  const rows = (await ui.findAll({ type: 'Box' })).filter(box => box.props.flexDirection === 'row')
+  expect(rows.length).toBe(1) // the band's label row: the band's only Box laid out across
+  return rows[0]!
+}
+
+for (const [mode, state] of [['Proactive', HELD_PROACTIVE], ['Ask me', HELD_ASK]] as const) {
+  test(`at 130 columns the ${mode} row wraps whole labels, never squeezes one into a column`, async ($, on) => {
+    engine(on, { [`${FOLDER}/band.json`]: JSON.stringify(state) })
+    await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+    const ui = await $.ui.mount({ ...BAND_130, surface: 'terminal' })
+
+    // the row lays its labels across, and moves whole ones to the next line when the width runs out
+    const row = await theRow(ui)
+    expect(row.props.flexDirection).toBe('row')
+    expect(row.props.flexWrap).toBe('wrap')
+
+    // every label is one whole Text, uncapped and uncut
+    for (const label of state.labels) {
+      const hits = await ui.findAll({ type: 'Text', text: label })
+      expect(hits.some(hit => hit.text === label)).toBe(true)
+      for (const hit of hits) {
+        expect(hit.props.maxLines).toBeUndefined()
+        expect(hit.props.wrap === undefined || hit.props.wrap === 'wrap').toBe(true)
+      }
+    }
+    // the version names itself whole, as the walk saw it broken
+    expect((await ui.find({ type: 'Text', text: `As-Agreed ${state.version} ·` }))?.text)
+      .toBe(`As-Agreed ${state.version} ·`)
+    expect((await ui.find({ type: 'Button', key: 'board' }))?.text).toBe('Board ↗')
+    await ui.unmount()
+  })
+}
+
 test('the active band draws the align line band.json carries', async ($, on) => {
   engine(on, { [`${FOLDER}/band.json`]: JSON.stringify({ ...HELD, align: ALIGN }) })
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
