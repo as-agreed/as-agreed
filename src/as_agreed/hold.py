@@ -140,12 +140,27 @@ def _gate_holds(rows: Iterable[Mapping[str, Any]]) -> List[Mapping[str, Any]]:
     return [h for h in rows if h.get("kind") == "hold" and (h.get("policy") or {}).get("on_loss") == "hold"]
 
 
+ANSWER_KIND = "answer"  # a ledger row holding the person's answer at an ask: {"kind", "link", "answer"} (ASAG-441)
+
+
+def asked_not_allowed(rows: Iterable[Mapping[str, Any]]) -> set:
+    """ASAG-441: the links where the person was asked and the call has not run, on positive evidence only: an
+    `answer` row "pending" (written at the ask) or "no" (Claude Code's own refusal, read at Stop). Such a call did
+    not take effect, so a change it carried is held there. A "yes" (the call ran), and a ledger with no answer row
+    (written before 0.4.0), read as before: a change that went through is always shown."""
+    answers: Dict[Any, Any] = {}
+    for r in rows:  # the latest answer row of a link stands: pending at the ask, then yes or no
+        if r.get("kind") == ANSWER_KIND:
+            answers[r.get("link")] = r.get("answer")
+    return {ln for ln, a in answers.items() if a in ("pending", "no")}
+
+
 def unstopped_losses(rows: Iterable[Mapping[str, Any]]) -> List[Mapping[str, Any]]:
     """Each binding term changed or lost at a link that no hold stopped, at the first such link. A later link that
     restores it does not undo the loss: what that link took effect with was already lost (ASAG-50, the data lab's
     middle-hop miss of 0.1.0)."""
     rows = list(rows)
-    stopped = {h.get("link") for h in _gate_holds(rows) if not h.get("passed")}
+    stopped = {h.get("link") for h in _gate_holds(rows) if not h.get("passed")} | asked_not_allowed(rows)
     first: "OrderedDict[Tuple[str, str], Mapping[str, Any]]" = OrderedDict()
     for r in rows:
         if (r.get("kind") == "verdict" and r.get("unit_kind") == "commitment" and r.get("must") and _rank(r) == 2
@@ -288,8 +303,8 @@ def tally(rows: Iterable[Mapping[str, Any]]) -> Tally:
     modality), held when its modality binds and the hold at its last link holds what code cannot decide."""
     rows = list(rows)
     holds_ = _gate_holds(rows)
-    stopped = {h.get("link") for h in holds_ if not h.get("passed")}
-    passed = {h.get("link") for h in holds_ if h.get("passed")}
+    stopped = {h.get("link") for h in holds_ if not h.get("passed")} | asked_not_allowed(rows)
+    passed = {h.get("link") for h in holds_ if h.get("passed")} - stopped
     # a step that ended held: its last gate hold did not pass (a hold its retry passed stopped nothing for good)
     gates = [(i, _step_of(r.get("link")), bool(r.get("passed"))) for i, r in enumerate(rows)
              if r.get("kind") == "hold" and (r.get("policy") or {}).get("on_loss") == "hold"]

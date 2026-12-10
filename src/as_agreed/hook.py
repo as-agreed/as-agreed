@@ -934,6 +934,126 @@ def _mark_ran(event: Dict[str, Any], root: str, record: Optional[str]) -> None:
             out.append(x)
         if hit:
             _replace(run, "receipts.jsonl", "".join(x + "\n" for x in out))
+    if hit:
+        _ledger_answers(root, event.get("session_id"), record, {_call_no(r) for r in _asked_rows(out, {tid})}, "yes")
+
+
+def _asked_rows(lines: List[str], tids: set) -> List[Dict[str, Any]]:
+    rows = []
+    for x in lines:
+        try:
+            row = json.loads(x)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and str(row.get("tool_use_id") or "") in tids and row.get("decision") == "ask":
+            rows.append(row)
+    return rows
+
+
+def _call_no(row: Dict[str, Any]) -> Optional[int]:
+    return row.get("call") if isinstance(row.get("call"), int) else None
+
+
+def _ledger_answers(root: str, session: Any, record: Optional[str], calls: set, answer: str) -> None:
+    """ASAG-441: the person's answer at each asked call, as a ledger row holding the value only
+    ({"kind": "answer", "link", "answer"}), on the ledger link of that call (the mode row that asked it). The
+    ledger's readers (the band, the Board, the hook line) then read a refused or unanswered ask as held, and an
+    allowed one as a change that went on (`hold.asked_not_allowed`)."""
+    from . import band
+    from .band import _call_of
+    from .hold import ANSWER_KIND
+    calls = {c for c in calls if c is not None}
+    if not calls:
+        return
+    prior = band.run_rows(root, session, record=record)
+    done = {r.get("link") for r in prior if r.get("kind") == ANSWER_KIND and r.get("answer") in ("yes", "no")}
+    links = [r.get("link") for r in prior if r.get("kind") == "mode" and r.get("action") == "ask"
+             and _call_of(r.get("link")) in calls and r.get("link") not in done]
+    if links:
+        band.write_run(root, session, [{"kind": ANSWER_KIND, "link": ln, "answer": answer}
+                                       for ln in dict.fromkeys(links)], record=record)
+
+
+REFUSED = "The user doesn't want to proceed with this tool use"  # how Claude Code's result for a No begins
+
+
+def _results(transcript: Any, wanted: set) -> Dict[str, str]:
+    """The tool_use_ids among `wanted` whose tool result in the session's transcript is Claude Code's refusal (an
+    error result that begins with its own words, REFUSED): the person answered No at the ask. Structured fields only, read
+    by code; a transcript that cannot be read gives nothing, and the call stays not proven."""
+    out: Dict[str, str] = {}
+    if not wanted or not isinstance(transcript, str) or not transcript or not os.path.isfile(transcript):
+        return out
+    try:
+        with open(transcript, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if "tool_result" not in line or not any(t in line for t in wanted):
+                    continue
+                try:
+                    msg = (json.loads(line).get("message") or {}).get("content")
+                except (ValueError, AttributeError):
+                    continue
+                for blk in msg if isinstance(msg, list) else []:
+                    if not isinstance(blk, dict) or blk.get("type") != "tool_result" \
+                            or blk.get("tool_use_id") not in wanted:
+                        continue
+                    body = blk.get("content")
+                    text = body if isinstance(body, str) else " ".join(
+                        str(x.get("text") or "") for x in body or [] if isinstance(x, dict))
+                    refused = bool(blk.get("is_error")) and text.lstrip().startswith(REFUSED)
+                    out[blk["tool_use_id"]] = "no" if refused else "yes"
+    except OSError:
+        return {}
+    return out
+
+
+def _mark_refused(root: str, session: Any, record: Optional[str], transcript: Any = None) -> int:
+    """ASAG-441: at the end of a turn, a call the person was asked at that never ran (no PostToolUse marked it,
+    `_mark_ran`) and whose tool result in the transcript is Claude Code's refusal was answered No. Its receipt row
+    gets the answer as a value only, `"answer": "no"`, so the close reads the hold the person made and the step
+    stands on the last call of it that ran. With no such result, nothing is marked: the answer is not in the
+    ledger and the term stays not proven (ASAG-439). Returns the rows marked."""
+    from .band import _Run, _own_file, _replace
+    from .outcome import ANSWER
+    with _Run(root, session, make=False, record=record) as run:
+        try:
+            with os.fdopen(_own_file(run, "receipts.jsonl", os.O_RDONLY), encoding="utf-8") as f:
+                lines = [x for x in f.read().splitlines() if x.strip()]
+        except OSError:
+            return 0
+        asked = set()
+        for x in lines:
+            try:
+                row = json.loads(x)
+            except ValueError:
+                continue
+            if isinstance(row, dict) and row.get("decision") == "ask" and row.get("tool_use_id") \
+                    and not row.get("ran") and ANSWER not in row:
+                asked.add(str(row["tool_use_id"]))
+        answers = _results(transcript, asked)  # no: Claude Code's refusal; yes: any other result, the call ran
+        refused = {t for t, a in answers.items() if a == "no"}
+        ran = {t for t, a in answers.items() if a == "yes"}
+        out, hit = [], 0
+        for x in lines:
+            try:
+                row = json.loads(x)
+            except ValueError:
+                out.append(x)
+                continue
+            tid = str(row.get("tool_use_id") or "") if isinstance(row, dict) else ""
+            if tid and row.get("decision") == "ask" and not row.get("ran") and ANSWER not in row:
+                if tid in refused:
+                    row[ANSWER], hit = "no", hit + 1
+                elif tid in ran:  # allowed, and it ran (it may have failed after acting): a change took effect
+                    row["ran"], hit = True, hit + 1
+                x = json.dumps(row, ensure_ascii=False, default=str)
+            out.append(x)
+        if hit:
+            _replace(run, "receipts.jsonl", "".join(x + "\n" for x in out))
+    if hit:
+        _ledger_answers(root, session, record, {_call_no(r) for r in _asked_rows(out, refused)}, "no")
+        _ledger_answers(root, session, record, {_call_no(r) for r in _asked_rows(out, ran)}, "yes")
+    return hit
 
 
 def _receipt_count(root: str, session: Any, record: Optional[str]) -> int:
@@ -1251,6 +1371,10 @@ def main(stdin: str) -> int:
                                 "decision": decision, "held": held, "verdict_ms": verdict_ms}) + "\n")
     except OSError:
         pass  # the decision is already given; a log that cannot be written changes nothing
+    if rows and decision == "ask":  # ASAG-441: the call waits on the person's answer; the value only
+        from .hold import ANSWER_KIND
+        rows = list(rows) + [{"kind": ANSWER_KIND, "link": ln, "answer": "pending"} for ln in dict.fromkeys(
+            r.get("link") for r in rows if r.get("kind") == "mode" and r.get("action") == "ask" and r.get("link"))]
     if rows:
         try:
             band.write_run(root, event.get("session_id"), rows, record=record)
@@ -1571,6 +1695,10 @@ def _stop(stdin: str, root: str, folder: str, record: Optional[str]) -> int:
         return 0
     try:
         event = json.loads(stdin or "{}")
+        try:  # ASAG-441: the person's No at an ask is in the ledger before the close reads it
+            _mark_refused(root, event.get("session_id"), record, event.get("transcript_path"))
+        except Exception:  # noqa: BLE001 (an answer that cannot be written leaves the term not proven)
+            pass
         from .outcome import write_session
         closed = write_session(root, event.get("session_id"), folder, record=record)
     except Exception as e:  # noqa: BLE001 (the end of a turn is never stopped by the Statement)
