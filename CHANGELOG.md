@@ -12,6 +12,8 @@
 ## 0.3.9, 2026-12-10
 
 
+- The promise screen: `as-agreed screen <text-file> --record <record.json>` lists each line of an outgoing text that states a duty or a value (a date, a price) the record does not carry, and exits non-zero when it finds one (ASAG-413). The craft gate's promise layer calls it; a hit marks the text for the person, it never blocks silently.
+
 - Headless sessions stop waiting for a confirm. A session that cannot ask a person sets `AS_AGREED_HEADLESS=1`. The local runner, CI and schedulers set it; so does Claude Code's `dontAsk` mode. The hook does not open the person's dialog on an unconfirmed record. The order runs as Watch. A sure loss of a must term is still shown; the ledger, the band and the receipt keep it. The receipt reads `unconfirmed` with what could not be proven. The prompt hook tells a headless session to leave the record a draft. Every question goes to a session that can ask. A term's own `hold` still stops the step; an `ask` setting records.
 
 - The confirm question opens in business words: what is to be delivered, what it does not do, then "Approve?". The exact terms stay behind `as-agreed show`. The dialog lists at most 5 terms and 5 one-line approved items, the rest counted (ASAG-367). "Deny — or say change it — sends the plan back to draft, and nothing starts."
