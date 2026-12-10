@@ -100,6 +100,64 @@ def hint(have: str, cache: Optional[Mapping[str, Any]]) -> str:
     return f"{out}. To update: {DEFAULT_COMMAND}, then {PLUGIN_COMMAND}, both in a terminal."
 
 
+def terminal_version() -> Optional[str]:
+    """The version of the as-agreed copy first on PATH, as its own `--version` prints it (ASAG-360 must 2: two
+    copies on one Mac are never silent). None when the command is absent, fails, is killed by the 5 s cap, or
+    prints no version. A local read of the person's own PATH — one exec of the command they themselves run; it
+    opens no network connection."""
+    import shutil
+    import subprocess
+    exe = shutil.which("as-agreed")
+    if not exe:
+        return None
+    try:
+        out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=5).stdout or ""
+    except (OSError, subprocess.TimeoutExpired):  # noqa: BLE001 (a copy that cannot answer is named no version)
+        return None
+    found = re.search(r"[0-9][0-9A-Za-z.+-]{0,30}", out)
+    return found.group(0) if found else None
+
+
+def align_line(have: str, other: Optional[str], other_label: str = "the terminal's as-agreed") -> str:
+    """The one line that names two copies at different versions and how to align them, with the check that reads
+    both (Mika's test 3: `as-agreed --version` and the band's version agree). "" when the copies agree, when the
+    other copy is absent, or when this one is a local build — a developer tree aligns on its own terms, and the
+    update hint already stays silent for it."""
+    if not other or other == have or have == LOCAL:
+        return ""
+    return (f"Two copies of As-Agreed disagree: this one is {have}, {other_label} is {other}. Align both in a "
+            f"terminal: {PLUGIN_COMMAND} and {DEFAULT_COMMAND}; then as-agreed --version and the band's version "
+            f"agree.")
+
+
+def plugin_version(folder: str) -> Optional[str]:
+    """The version the plugin's copy wrote for this folder: the newest band.json under <folder>/runs (the hook
+    rewrites it at every checked call, ASAG-368). None when no band.json is readable or names no version — the
+    plugin has not run here, so there is nothing to compare against. Reads the folder's own regular files, never
+    through a link."""
+    newest: Optional[str] = None
+    at = 0.0
+    try:
+        runs = os.path.join(folder, "runs")
+        names = os.listdir(runs)
+    except OSError:
+        return None
+    from .band import _own_file
+    for name in names:
+        path = os.path.join(runs, name, "band.json")
+        try:
+            if not os.path.isfile(path) or os.path.islink(path) or os.path.getmtime(path) <= at:
+                continue
+            with os.fdopen(_own_file(None, path, os.O_RDONLY), encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            continue
+        v = data.get("version") if isinstance(data, dict) else None
+        if isinstance(v, str) and _VERSION.fullmatch(v.strip()):
+            newest, at = v.strip(), os.path.getmtime(path)
+    return newest
+
+
 def surfaces(folder: str, module: Any = None) -> Mapping[str, str]:
     """What the three surfaces add for one record folder: its version and, when a newer one is cached, the line."""
     have = installed(module)
