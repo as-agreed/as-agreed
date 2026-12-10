@@ -1,4 +1,4 @@
-"""python3 -m as_agreed {reconcile,statement,import,demo,example,conformance,hook,band,show,confirm,mode} and the ledger's own {run,register,check,report,flow}.
+"""python3 -m as_agreed {reconcile,statement,import,demo,example,conformance,hook,band,show,confirm,screen,mode} and the ledger's own {run,register,check,report,flow}.
 
 `run`, `register`, `check`, `report` and `flow` are today's command line, delegated unchanged to
 `as_agreed.ledger`. `reconcile <folder>` is the SDK's folder run: every link checked against the
@@ -109,6 +109,13 @@ def main(argv: Optional[List[str]] = None) -> int:
                                         "from the terminal (never stdin) and write confirmed_by, confirmed_at and the "
                                         "two hashes")
     co.add_argument("folder", nargs="?", default=None, help="as for show")
+    sc = sub.add_parser("screen", help="hold an outgoing text to the record of what was agreed: each line that "
+                                       "states a duty or a value not in the record is listed (ASAG-413; "
+                                       "as_agreed/promise_screen.py). Exit 0 clean, 1 when a line is listed, 2 cannot read")
+    sc.add_argument("text")
+    sc.add_argument("--record", required=True, help="the record of what was agreed: an As-Agreed "
+                                                    "record.json, or the register of permitted promises")
+    sc.add_argument("--json", action="store_true", help="the full report as JSON instead of one line per hit")
     md = sub.add_parser("mode", help="the hook's mode for the record found from here: no word prints it and the three "
                                      "choices; proactive, ask or watch (the default) sets it (see as_agreed/mode.py)")
     md.add_argument("word", nargs="?", default=None, help="proactive, ask or watch")
@@ -194,6 +201,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         code, text = (capture.show if a.cmd == "show" else capture.confirm)(a.folder)
         print(text if code == 0 else f"{NAME} {text}", file=sys.stdout if code == 0 else sys.stderr)
         return code
+    if a.cmd == "screen":
+        from .promise_screen import main as screen_main
+        return screen_main([a.text, "--record", a.record] + (["--json"] if a.json else []))
     if a.cmd == "mode":
         from .mode import cli as mode_cli, stage
         if a.stage:
