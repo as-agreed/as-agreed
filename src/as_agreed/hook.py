@@ -1555,7 +1555,9 @@ def _screened(root: str, engine: Dict[str, Any], info: Dict[str, Any]) -> tuple:
 def _stop(stdin: str, root: str, folder: str, record: Optional[str]) -> int:
     """Claude Code's Stop event: write the session's Statement from its receipts (outcome.py). A turn that ends
     while the record is still a draft — the run is waiting for the person's confirm — ends with the paused line, so
-    a waiting run never reads as finished (ASAG-367). Always exit 0 and never print a decision: a Stop hook that
+    a waiting run never reads as finished (ASAG-367). A turn that ends on a confirmed record with no checked step
+    yet — no close can be tallied — states the confirm it reads from record.json now, so the turn never ends on an
+    earlier turn's stale paused words (ASAG-443). Always exit 0 and never print a decision: a Stop hook that
     exits 2 or answers "block" would keep the agent working."""
     try:
         rec = _load(folder, "record.json")
@@ -1581,5 +1583,15 @@ def _stop(stdin: str, root: str, folder: str, record: Optional[str]) -> int:
         # regenerated; ASAG-374: the run report — the page the person keeps and acts from — travels with it
         print(json.dumps({"systemMessage": f"as-agreed: {line} The Statement of this task is {page}. "
                                           f"Your run report is {report}"},
+                         ensure_ascii=False))
+    elif isinstance(rec, dict) and str(rec.get("confirmed_by") or "").strip():
+        # ASAG-443 (Tester's walk of `469d137`, finding 2): Esc at the confirm dialog, then Allow — the confirm
+        # landed mid-turn, but with no checked step there is no close, and the turn's last As-Agreed word stayed
+        # the earlier turn's paused line; the agent trusted that stale turn state and asked for the confirm again.
+        # The turn end reads the confirm from record.json now, never from the turn: the fresh state is the word.
+        where = f"{FOLDER}/" if record is None else os.path.join(folder, "")
+        print(json.dumps({"systemMessage": f"as-agreed: the record in {where}record.json is confirmed by "
+                                          f"{rec.get('confirmed_by')} at {rec.get('confirmed_at')}; nothing was "
+                                          f"checked yet, so there is no Statement to read"},
                          ensure_ascii=False))
     return 0
