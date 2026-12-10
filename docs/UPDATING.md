@@ -27,13 +27,13 @@ Claude Code updates a plugin by itself only when its marketplace has auto-update
 }
 ```
 
-After you send your first message in a session, Claude Code checks within ten minutes. When it updated the plugin, it says `Plugin updated: as-agreed · Run /reload-plugins to apply`. Run it, or the new version loads at your next start. The terminal copy still needs step 1 above.
+Claude Code checks within ten minutes of your first message in a session (its docs, read 2026-12-10). When it updated the plugin, it says `Plugin updated: as-agreed · Run /reload-plugins to apply`. Run it, or the new version loads at your next start. The terminal copy still needs step 1 above.
 
 Nothing in As-Agreed opens a network connection to check for a new version. Claude Code does the fetch.
 
 ## For a team
 
-An admin puts the same entry in the managed settings, with `enabledPlugins`, so every teammate gets the plugin and its updates:
+An admin puts the same entry in the managed settings, with `enabledPlugins`. Every teammate then gets the plugin and its updates:
 
 ```json
 {
@@ -51,6 +51,6 @@ An admin puts the same entry in the managed settings, with `enabledPlugins`, so 
 
 When the managed settings set `autoUpdate`, a teammate's own toggle cannot turn it off. A repository can carry the same two keys in `.claude/settings.json`; each teammate then runs `claude plugin install as-agreed@as-agreed --scope project` once per clone.
 
-## Why a release always changes the plugin's version
+## Why each release changes the plugin's version
 
-Claude Code gives you a new copy only when the `version` in the plugin's manifest changes. Every As-Agreed release changes it, and a test in the release refuses a kit whose plugin version differs from the package version.
+Claude Code gives you a new copy only when the `version` in the plugin's manifest changes. Every As-Agreed release changes it. A test in the release refuses a kit whose plugin version differs from the package version.
