@@ -286,10 +286,9 @@ def close_line(terms: Sequence[Mapping[str, Any]]) -> str:
     Statement was written from — the rows of the run folder's receipts — so the line never prints a tally the
     record's receipts do not hold, and no count can be passed in from outside."""
     from .endings import finished
-    kept = sum(1 for t in terms if t["status"] == KEPT)
-    held = sum(1 for t in terms if t["status"] == HELD)
-    through = sum(1 for t in terms if t["status"] in (CHANGED, LOST))  # what no hold stopped: the close says it
-    return finished(kept, len(terms), held=held, through=through)
+    counts = {k: sum(1 for t in terms if t["status"] == k) for k in (KEPT, HELD, CHANGED, LOST, NOT_PROVEN)}
+    return finished(counts[KEPT], len(terms), held=counts[HELD], changed=counts[CHANGED], lost=counts[LOST],
+                    not_proven=counts[NOT_PROVEN])
 
 
 def _plural(n: int, word: str = "term") -> str:
@@ -359,8 +358,8 @@ def manager_line(record: Dict[str, Any], terms: Sequence[Dict[str, Any]]) -> Opt
 
 
 def conclusions(terms: Sequence[Dict[str, Any]]) -> str:
-    from .band import act_words  # noqa: PLC0415 (the one wording for an act; loaded late, imports stay acyclic)
     """Spec 2.3: the two blocks, What you got as agreed and What was lost between agents."""
+    from .band import act_words  # noqa: PLC0415 (the one wording for an act; loaded late, imports stay acyclic)
     n = len(terms)
     kept = [t for t in terms if t["status"] == KEPT]
     again = [t for t in kept if t["after_hold"]]
