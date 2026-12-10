@@ -34,7 +34,7 @@ const CYCLE = ['proactive', 'ask', 'watch']
 const BINDING = { [`${ROOT}/.as-agreed/binding.json`]: '{"steps": []}' }
 type Setup = { root?: string; os?: string; page?: string; built?: number; stage?: string; stageJson?: string; env?: Record<string, string>; opened?: number }
 // ASAG-423 item 1 (V3): the align line the library returns with the stage, when a second copy sits at another version
-const ALIGN = "Two copies of As-Agreed disagree: this one is 0.3.9, the terminal's as-agreed is 0.3.7. Align both in a terminal: claude plugin update as-agreed and python3 -m pip install -U as-agreed; then as-agreed --version and the band's version agree."
+const ALIGN = "Two copies of As-Agreed disagree: this one is 0.3.9, the terminal's as-agreed is 0.3.7. Align both in a terminal: claude plugin marketplace update as-agreed, then claude plugin update as-agreed and python3 -m pip install -U as-agreed; then as-agreed --version and the band's version agree."
 
 // Nothing sits beneath the plugin: these hooks stand for the engine, the project's files and the library's command.
 function engine(on: On, files: Record<string, string>, setup: Setup = {}) {

@@ -3,7 +3,7 @@
 The version shows where the person already looks: the band (`band.json`, drawn by `hooks/band/register.tsx`), the
 Board page header (`band.board_html`), and the first line of the confirm question (`capture.confirm_text`). When a
 newer published version is known, one line under it: "You have 0.3.7. 0.3.8 is out; it fixes <what the changelog
-says>. To update: <the two terminal commands>."
+says>. To update: <the update commands, the marketplace refresh first>."
 
 Nothing here opens a network connection: that a newer version exists is known only from the local cache
 `.as-agreed/update.json` in the record folder (beside `mode.json`), holding `latest`, `fixes` (a row of the newer
@@ -23,6 +23,8 @@ from typing import Any, Mapping, Optional
 LOCAL = "local build"
 DEFAULT_COMMAND = "python3 -m pip install -U as-agreed"  # ASAG-360's documented terminal line
 PLUGIN_COMMAND = "claude plugin update as-agreed"  # the plugin updates in a terminal, never in the chat
+MARKETPLACE_COMMAND = "claude plugin marketplace update as-agreed"  # refreshes the marketplace's local copy; run
+# before PLUGIN_COMMAND, which alone answers "already at the latest version" and updates nothing (ASAG-434)
 _VERSION = re.compile(r"^[0-9][0-9A-Za-z.+-]{0,30}$")
 _NUMBERS = re.compile(r"\d+")
 
@@ -97,7 +99,8 @@ def hint(have: str, cache: Optional[Mapping[str, Any]]) -> str:
     out = f"You have {have}. {latest} is out"
     if fixes:
         out += f"; it fixes {fixes}"
-    return f"{out}. To update: {DEFAULT_COMMAND}, then {PLUGIN_COMMAND}, both in a terminal."
+    return f"{out}. To update: {DEFAULT_COMMAND}, then {MARKETPLACE_COMMAND}, then {PLUGIN_COMMAND}, " \
+           f"all in a terminal."
 
 
 def terminal_version() -> Optional[str]:
@@ -149,8 +152,8 @@ def align_line(have: str, other: Optional[str], other_label: str = "the terminal
     if not other or other == have or have == LOCAL:
         return ""
     return (f"Two copies of As-Agreed disagree: this one is {have}, {other_label} is {other}. Align both in a "
-            f"terminal: {PLUGIN_COMMAND} and {DEFAULT_COMMAND}; then as-agreed --version and the band's version "
-            f"agree.")
+            f"terminal: {MARKETPLACE_COMMAND}, then {PLUGIN_COMMAND} and {DEFAULT_COMMAND}; then as-agreed "
+            f"--version and the band's version agree.")
 
 
 def commands_refusal(have: str, band: Optional[str]) -> str:

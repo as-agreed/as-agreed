@@ -114,3 +114,36 @@ class TheHookLinesSayAsAgreedIsWorking(unittest.TestCase):
         self.assertTrue(entries)
         for h in entries:
             self.assertTrue(h.get("statusMessage", "").startswith("As-Agreed"), h["command"])
+
+
+class TheUpdateStepsRefreshTheMarketplaceFirst(unittest.TestCase):
+    """The Tester's walk (ASAG-430): `claude plugin update as-agreed` alone answers "already at the latest
+    version", exits 0 and updates nothing — the marketplace's local copy is never refreshed. Every place that
+    names the plugin update names `claude plugin marketplace update as-agreed` before it (ASAG-434)."""
+
+    def setUp(self):
+        self.shown = _shown(_read("update"))
+        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as f:
+            readme = f.read()
+        self.readme_section = readme.split("## Updating", 1)[1].split("\n## ", 1)[0]
+
+    def test_the_marketplace_command_is_a_constant_of_the_library(self):
+        self.assertEqual(version.MARKETPLACE_COMMAND, "claude plugin marketplace update as-agreed")
+
+    def test_the_readme_refreshes_the_marketplace_before_the_plugin_update(self):
+        self.assertIn(version.MARKETPLACE_COMMAND, self.readme_section)
+        self.assertLess(self.readme_section.index(version.MARKETPLACE_COMMAND),
+                        self.readme_section.index(version.PLUGIN_COMMAND))
+
+    def test_the_update_command_refreshes_the_marketplace_before_the_plugin_update(self):
+        self.assertIn(version.MARKETPLACE_COMMAND, self.shown)
+        self.assertLess(self.shown.index(version.MARKETPLACE_COMMAND),
+                        self.shown.index(version.PLUGIN_COMMAND))
+
+    def test_the_update_hint_names_the_marketplace_before_the_plugin_update(self):
+        line = version.hint("0.3.7", {"latest": "0.3.8", "checked_at": "2026-12-10"})
+        self.assertLess(line.index(version.MARKETPLACE_COMMAND), line.index(version.PLUGIN_COMMAND))
+
+    def test_the_align_line_names_the_marketplace_before_the_plugin_update(self):
+        line = version.align_line("0.3.8", "0.3.7")
+        self.assertLess(line.index(version.MARKETPLACE_COMMAND), line.index(version.PLUGIN_COMMAND))

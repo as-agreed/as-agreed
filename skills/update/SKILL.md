@@ -8,7 +8,7 @@ Reply with the text in the block below, unchanged. Then ask once whether to run 
 ```text
 To update As-Agreed:
 1. In a terminal: python3 -m pip install -U as-agreed
-2. In a terminal: claude plugin update as-agreed
+2. In a terminal: claude plugin marketplace update as-agreed, then claude plugin update as-agreed
 3. Close Claude Code and open a new session. Until you do, the old version keeps checking.
 4. Check: as-agreed --version in a terminal and the version on the band read the same.
 
