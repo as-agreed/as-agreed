@@ -99,10 +99,13 @@ class ABriefIsPassedOnNotKept(_Project):
         self.assertIn("3 passed on in a brief, no result yet", first)
 
     def test_the_result_turns_passed_on_into_kept(self):
+        # ASAG-427: the result file's values are only the agent's own words (no record check measures them), so
+        # none counts as kept; the result still ends "no result yet" and the terms stay passed on, now unchecked
         self.brief()
         self.result("found.json", GOOD)
         s = band.state(self.rows())
-        self.assertEqual((s["kept"], s["passed_on"], s["no_result"]), (3, 3, 0))
+        self.assertEqual((s["kept"], s["passed_on"], s["no_result"]), (0, 3, 0))
+        self.assertEqual(s["labels"], ["Watching 3 agreed terms", "held 0", "unchecked 3"])
         self.assertEqual(s["labels_passed"], ["passed on 3"])
 
     def test_a_brief_that_changes_a_value_still_reads_as_a_break(self):
@@ -133,7 +136,8 @@ class AListIsCheckedRowByRow(_Project):
                   and r.get("field") in ("limit.amount", "limit.close")]
         self.assertEqual({r["drift_class"] for r in others}, {PRESERVED})
         s = band.state(self.rows())
-        self.assertEqual((s["kept"], s["held"] + s["changed_not_held"]), (2, 1))
+        # ASAG-427: the two agreeing rows are the agent's own words, unchecked; only the widened row is a loss
+        self.assertEqual((s["kept"], s["held"] + s["changed_not_held"]), (0, 1))
 
     def test_each_bound_kind_names_its_row(self):
         c = Commitment.from_mapping({k: v for k, v in RECORD["commitments"][0].items()})
@@ -173,7 +177,8 @@ class ATwoStepChainIsCheckedAtBothResults(_Project):
         self.assertEqual([c for _, c in links], [PRESERVED, WIDENED])
         self.assertNotEqual(links[0][0], links[1][0])
         s = band.state(self.rows())
-        self.assertEqual(s["kept"], 2)
+        # ASAG-427: step one's agreeing row is the agent's own words, unchecked; only the widened row is a loss
+        self.assertEqual(s["kept"], 0)
         self.assertEqual(s["held"] + s["changed_not_held"], 1)
 
     def test_step_one_s_bad_row_stands_when_step_two_drops_it(self):

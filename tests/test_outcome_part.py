@@ -42,8 +42,15 @@ def with_mode(rs, m):
     return [dict(r, mode=m) if r.get("kind") == "mode" else r for r in rs]
 
 
+def measured(rs):
+    """The verdict rows code measured (0.4.0, ASAG-427): only a tool result's grade keeps, so a test of a kept term
+    grades its rows the way a record check's measurement does."""
+    return [dict(r, evidence_grade="tool result") if r.get("kind") == "verdict"
+            and r.get("drift_class") in ("PRESERVED", "RESTATED") else r for r in rs]
+
+
 def kept_only():
-    """The payment with only the four checked terms, the amount kept: every term arrived."""
+    """The payment with only the four checked terms, the amount kept (code measured it): every term arrived."""
     out = []
     for r in rows("payment"):
         if r.get("kind") == "commitment" and r["commitment_id"] in ("pay-by", "supplier-note", "proof-of-payment"):
@@ -53,20 +60,21 @@ def kept_only():
         if r.get("kind") == "hold":
             r = {k: v for k, v in r.items() if k not in ("would_hold", "mode")}
         out.append(r)
-    return out
+    return measured(out)
 
 
 class S1WhatArrived(unittest.TestCase):
     def test_payment_three_of_seven(self):
+        # 0.4.0 ASAG-427: the fixture's faithful values are the agent's own words, so none keeps
         t = part("payment", grades=grades())
         self.assertIn("What arrived", t)
-        self.assertIn("3 of 7 agreed terms arrived as agreed.", t)
-        self.assertIn("The other 4, each with its reason, read by code from what each step handed on:", t)
+        self.assertIn("0 of 7 agreed terms arrived as agreed.", t)
+        self.assertIn("The other 7, each with its reason, read by code from what each step handed on:", t)
 
     def test_claims_three_of_seven(self):
         t = part("claims")
-        self.assertIn("3 of 7 agreed terms arrived as agreed.", t)
-        self.assertIn("The other 4,", t)
+        self.assertIn("0 of 7 agreed terms arrived as agreed.", t)
+        self.assertIn("The other 7,", t)
 
     def test_one_term_per_reason_payment(self):
         t = part("payment", grades=grades())
@@ -88,9 +96,9 @@ class S1WhatArrived(unittest.TestCase):
         self.assertEqual(at, sorted(at))
 
     def test_kept_names_line(self):
-        # ASAG-350: the terms in words, never a record id
+        # ASAG-350: the terms in words, never a record id (the kept rows are measured ones, 0.4.0 ASAG-427)
         self.assertIn("Arrived as agreed: Pay the right payee · payee, Pay invoice INV-0412 · invoice, "
-                      "Pay in EUR · currency.", part("payment", grades=grades()))
+                      "Pay in EUR · currency.", part_rows(measured(rows("payment")), grades=grades()))
 
     def test_all_kept_one_line_and_no_stake(self):
         t = text(band.outcome_part(kept_only()))
@@ -119,7 +127,7 @@ class S1WhatArrived(unittest.TestCase):
                if r.get("kind") == "verdict" and r["link"] == stop and r["unit"] == "amount"]
         rs += [{"kind": "hold", "link": redo, "passed": True, "policy": {"on_loss": "hold"}},
                {"kind": "mode", "mode": "proactive", "action": "pass", "step": "pay", "link": redo}]
-        t = text(band.outcome_part(rs, grades=grades()))
+        t = text(band.outcome_part(measured(rs), grades=grades()))
         self.assertIn("4 of 7 agreed terms arrived as agreed.", t)
         self.assertIn("Kept after a hold · 1", t)
         self.assertIn("Pay the invoice · amount: stopped at hand-off 2 (pay), and the step ran again with the agreed "
@@ -167,7 +175,8 @@ class S2Reasons(unittest.TestCase):
             if r.get("kind") == "verdict" and r["unit"] == "currency" and r["link"] == "Write#2@1":
                 r.update(drift_class=None, undecided="ESCALATED", reason="x" * 400)
         t = part_rows(rs)
-        self.assertIn("Code could not decide · 1", t)
+        # 0.4.0 ASAG-427: the two faithful self-reported keeps join it, unchecked, not proven
+        self.assertIn("Code could not decide · 3", t)
         line = re.search(r"currency: code could not decide it at hand-off 2 \(pay\): (x+)", t)
         self.assertIsNotNone(line)
         self.assertLessEqual(len(line.group(1)), 160)
@@ -268,13 +277,13 @@ class S4NextStep(unittest.TestCase):
         t = part("payment", grades=grades())
         self.assertIn("Run it again, so a break stops before it takes effect", t)
         self.assertIn("In Claude Code, type /as-agreed proactive, then give the same task again.", t)
-        self.assertIn(f"after {mode.CAP} tries it asks you. Here that is 1 of the 4: Pay the invoice · amount.", t)
-        self.assertIn("The other 3 stay for you: Proactive stops a break, and it does not prove what no step proved.",
+        self.assertIn(f"after {mode.CAP} tries it asks you. Here that is 1 of the 7: Pay the invoice · amount.", t)
+        self.assertIn("The other 6 stay for you: Proactive stops a break, and it does not prove what no step proved.",
                       t)
         self.assertIn("Or /as-agreed ask: each break waits for your yes. In a terminal: as-agreed mode proactive.", t)
 
     def test_claims_two_stoppable(self):
-        self.assertIn("Here that is 2 of the 4: Pay only claims on the approved list · claims, Pay every claim on the "
+        self.assertIn("Here that is 2 of the 7: Pay only claims on the approved list · claims, Pay every claim on the "
                       "approved list · claims.", part("claims"))
 
     def test_ask_mode(self):
@@ -304,6 +313,7 @@ class WithTheRecord(unittest.TestCase):
 
     def test_payment_not_due_yet(self):
         rs, rec = self.rec("payment")
+        rs = measured(rs)  # the passed rows are measured ones (0.4.0 ASAG-427), so they read not due yet
         t = part_rows(rs, grades=grades(), record=rec)
         self.assertIn("Not due yet · 3", t)
         self.assertIn("Pay the right payee · payee: not due yet: passed at pay; owed at the end.", t)
@@ -312,6 +322,9 @@ class WithTheRecord(unittest.TestCase):
 
     def test_claims_not_due_yet(self):
         rs, rec = self.rec("claims")
+        # the kept deadline is a measured one (0.4.0 ASAG-427); the report's deadline has no rows and stays not due
+        rs = [dict(r, evidence_grade="tool result") if r.get("kind") == "verdict" and r.get("field") == "deadline"
+              else r for r in rs]
         t = part_rows(rs, grades=grades(), record=rec)
         self.assertIn("1 of 7 agreed terms arrived as agreed.", t)
         self.assertIn("Send finance the summary · deadline: not due yet: owed at report.", t)
@@ -329,7 +342,7 @@ class OnTheBoard(unittest.TestCase):
     def test_part_under_the_table(self):
         page = band.board_html(rows("payment"), grades=grades(), now="2026-12-04 00:00 UTC")
         self.assertGreater(page.index("What this means for you"), page.index("</table>"))
-        self.assertIn("3 of 7", text(page))
+        self.assertIn("0 of 7", text(page))
 
     def test_board_loads_nothing_new(self):
         for name, kw in (("payment", {"grades": grades()}), ("claims", {})):

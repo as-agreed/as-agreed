@@ -306,7 +306,10 @@ class GradeWords(unittest.TestCase):
                    "modality": c["modality"], **({"limit": c["limit"]} if "limit" in c else {}),
                    **({"carried_by": c["carried_by"]} if "carried_by" in c else {})},
                   {"kind": "verdict", "unit_kind": "commitment", "must": True, "unit": c["commitment_id"],
-                   "field": "limit.spend", "link": "Bash#1@1", "drift_class": "PRESERVED", "arrived": "40"}]
+                   "field": "limit.spend", "link": "Bash#1@1", "drift_class": "PRESERVED", "arrived": "40",
+                   # ASAG-427 integration: a row the record's check measured carries its grade; only then it keeps
+                   **({"evidence_grade": "tool result"}
+                      if any(isinstance(a.get("check"), dict) for a in c.get("acceptance_criteria") or []) else {})}]
         return band.receipt_rows(ledger, record={"order": "o", "commitments": [c]}, end=end)[0]
 
     def test_delivered_value_is_the_agents_own_words(self):

@@ -27,8 +27,8 @@ counts:
   verdicts 15 of 24 tier 1, 9 of 24 ledger, 0 of 24 tier 2, 0 of 24 tier 3
   retries 1 of 3 link attempts
 gate: pass at commit#1@2    commit hook called 1 time(s) with key <key>
-Kept as agreed: 1 of 1 binding terms, checked at delivery; 0 held; 0 unchecked
-1 of 1 terms kept that would have been lost, 18,400 USD at stake
+Kept as agreed: 0 of 1 binding terms, checked at delivery; 0 held; 1 unchecked
+0 of 1 terms kept that would have been lost
 Not checked by code: 4 untyped fields of binding terms (obligor, obligee, act, modality), declared at no link
 uncheckable: pay-invoice condition, deadline, acceptance_criteria (not declared at registration)
 recall: not measured (no labelled sample given to this report)
