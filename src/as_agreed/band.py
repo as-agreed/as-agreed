@@ -209,6 +209,10 @@ def _state_by_record(rows: List[Dict[str, Any]], mode: Optional[str], record: Ma
         first = next((x for x in base["labels"] if x.startswith("changed and not held")), "")
         at = first.partition(", first at call ")[2]
         labels.append(f"changed and not held {through}" + (f", first at call {at}" if at else ""))
+    # ASAG-443 item 8: a hold the person's No left behind is named, as the Board names it ("Kept after a hold · 1")
+    after = sum(1 for x in end or () if isinstance(x, Mapping) and x.get("status") == "kept" and x.get("after_hold"))
+    if after:
+        labels.append(f"kept after a hold {after}")
     why = base["why"]
     if count["held"] == 0 and through == 0 and (base["held"] or base["changed_not_held"]):
         # ASAG-371: holds the person's approved amendment superseded no longer speak; the state is said anew

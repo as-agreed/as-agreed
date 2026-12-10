@@ -24,6 +24,7 @@
 - The currency at a figure is read only from known ISO codes and symbols, on either side of the figure, in its decimal and thousands forms. A word that is not a code never hides the figure.
 - A criterion that a check on a file proves is written unchecked at every step where its key is not delivered, and no mode stops the step: the check runs at the end.
 - A binding step whose path written relative to the project folder lands outside it (`../elsewhere/…`) no longer reads as secured: `show` and `confirm` mark it the way they mark an absolute path outside the project (the hook still matches a call naming that path), and a term only such steps owe is refused at the confirm until the path is fixed. `show` also names a key in the binding that the library does not read (it gives the key no effect), and a step that an earlier step of the same tool shadows, where that is sure: the earlier step takes every call the later one would take, so the later step's check never runs (ASAG-443).
+- After a person refuses a step, every page names the hold with the same count. The band, the close line and the run report say how many kept terms read kept only after a hold, as the Board and the Statement already did. The run report's "Your move" also lists every term code could not prove, so it no longer reads "Nothing waits on you" while the band reads that one term waits for your read (ASAG-443).
 
 ## 0.3.9, 2026-12-10
 

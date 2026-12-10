@@ -74,16 +74,19 @@ def _term_files(record: Mapping[str, Any], cid: Any) -> List[str]:
 
 def _headline(terms: Sequence[Mapping[str, Any]]) -> str:
     """The one-line answer to "what happened" — honest first (counterexample 2): it says everything arrived only
-    when every classified row reads kept."""
+    when every classified row reads kept. Kept-after-a-hold promises carry the count, as the Board does
+    (ASAG-443 item 8: after a refusal, every surface names the hold)."""
     n = len(terms)
     kept = sum(1 for t in terms if t["status"] == KEPT)
+    after = sum(1 for t in terms if t["status"] == KEPT and t.get("after_hold"))
+    hold = f" ({after} after a hold)" if after else ""
     if n and kept == n:
-        return f"✅ Everything arrived as agreed — {kept} of {n} promises, checked by code."
+        return f"✅ Everything arrived as agreed — {kept} of {n} promises, checked by code{hold}."
     if not n:
         return "No promises were confirmed for this order, so nothing could be checked."
     missed = [t for t in terms if t["status"] in (HELD, LOST, CHANGED, NOT_PROVEN)]
     kinds = " and ".join(sorted({outcome.WORDS[t["status"]] for t in missed}))
-    return (f"Done. {kept} of {_plural(n, 'promise')} arrived as agreed; the other {len(missed)} "
+    return (f"Done. {kept} of {_plural(n, 'promise')} arrived as agreed{hold}; the other {len(missed)} "
             f"are {kinds}, each below.")
 
 
@@ -180,7 +183,9 @@ def _move(record: Mapping[str, Any], terms: Sequence[Mapping[str, Any]],
         out.append(f"<li>Start from your files: {_file_line(front)[4:-5]}</li>")
     waits: List[str] = []
     for t in terms:
-        if t["status"] == NOT_PROVEN and str(t.get("reason") or "").startswith("waiting for your answer"):
+        # ASAG-443 item 8: the waiting list is the band's — every term code could not prove waits for the
+        # person's read at the close, never only the ones an ask left open
+        if t["status"] == NOT_PROVEN:
             waits.append(f"<li>Read and answer: <b>{_e(_short(act_words(t['act'], t.get('modality'))))}</b> — say whether it is as it should "
                          "be.</li>")
     for t in terms:

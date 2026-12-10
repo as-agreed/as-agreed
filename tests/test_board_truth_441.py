@@ -74,7 +74,8 @@ class RefusedChangeReadsKeptAfterAHold(Surfaces, unittest.TestCase):
         (x,) = self.terms
         self.assertEqual((x["status"], x["after_hold"], x.get("grade")), ("kept", True, "measured on disk"))
         self.assertIn("outbox/refund.json holds", x["reason"])
-        self.assertEqual(outcome.close_line(self.terms), "Done. Kept as agreed 1 of 1.")
+        # ASAG-443 item 8: the close names the hold too, as every surface now does
+        self.assertEqual(outcome.close_line(self.terms), "Done. Kept as agreed 1 of 1, 1 after a hold.")
 
     def test_the_board_states_no_loss(self):
         for false in ("over your limit", "went out", "A value changed", "Changed, not held"):
