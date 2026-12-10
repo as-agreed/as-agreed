@@ -630,10 +630,22 @@ class DeadStepPaths(Project):
         outside = self.dead(os.path.join(os.sep, "elsewhere", "outbox", "booking.json"))
         found = capture.binding_marks(self.rec(), outside, root=self.dir)
         self.assertEqual([(m.path, m.kind) for m in found], [("step 1", capture.BINDING)])
-        self.assertIn("never match", found[0].text)
+        self.assertIn("outside the project", found[0].text)
         self.assertEqual(capture.binding_marks(self.rec(), outside), [])  # with no root an absolute path is not judged
         inside = self.dead(os.path.join(self.dir, "outbox", "booking.json"))
         self.assertEqual(capture.binding_marks(self.rec(), inside, root=self.dir), [])  # inside the project: alive
+
+    def test_an_outside_path_is_worded_truthfully_and_the_refusal_opens_with_the_count(self):
+        """ASAG-438, review findings 2 and 3: an outside path still matches a call that names it, so the mark and the
+        refusal never claim "no call is checked there"; and `refusal_text`'s first line carries the root."""
+        b = self.dead(os.path.join(os.sep, "elsewhere", "outbox", "booking.json"))
+        found = capture.binding_marks(self.rec(), b, root=self.dir)
+        self.assertIn("outside the project", found[0].text)
+        self.assertNotIn("no call is checked there", found[0].text)
+        refusal = secure.refusal_text(self.rec(), b, esc=str, root=self.dir)
+        self.assertTrue(refusal.splitlines()[0].startswith("2 of"), refusal.splitlines()[0])
+        self.assertIn("outside the project", refusal)
+        self.assertNotIn("no call is checked there", refusal)
 
     def test_a_relative_step_path_is_not_marked_dead(self):
         self.assertEqual(capture.binding_marks(self.rec(), self.dead("outbox/booking.json"), root=self.dir), [])

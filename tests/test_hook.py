@@ -200,6 +200,22 @@ class RelativeBindingPaths(TheHook):
         steps = json.loads(Path(os.path.join(self.folder, "binding.json")).read_text())["steps"]
         self.assertEqual([x[0] for x in _bound_files(steps, self.dir)], [os.path.normpath(p)])
 
+    def test_a_bracketed_project_folder_matches_in_both_matchers(self):
+        """ASAG-438, review finding 1: the root joins into the pattern escaped, so a folder holding fnmatch's own
+        special characters (`app [v2]`) still matches, in the PreToolUse matcher and in the end-of-turn finder."""
+        from as_agreed.hook import _bound_files, _step
+        root = os.path.join(self.dir, "app [v2]")
+        os.makedirs(os.path.join(root, "outbox"), exist_ok=True)
+        p = os.path.join(root, "outbox", "payment.json")
+        Path(p).write_text('{"reference": "R-0417"}')
+        steps = [{"tool": "Write", "path": "outbox/payment.json"}]
+        self.assertEqual(_step(steps, "Write", p, root)[0], 0)
+        self.assertEqual([x[0] for x in _bound_files(steps, root)], [os.path.normpath(p)])
+        sub = os.path.join(root, "sub", "outbox", "payment.json")
+        os.makedirs(os.path.dirname(sub), exist_ok=True)
+        Path(sub).write_text("{}")
+        self.assertEqual(_step(steps, "Write", sub, root), (-1, None))  # still anchored
+
 
 if __name__ == "__main__":
     unittest.main()

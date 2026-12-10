@@ -73,10 +73,12 @@ def _path(tool_input: Dict[str, Any], root: str) -> str:
 
 def _anchored(pattern: str, root: str) -> str:
     """A binding path as the hook compares it (ASAG-438): an absolute or */-led pattern as written, any other
-    relative pattern read from the project folder, the way `_path` reads a call's file path."""
+    relative pattern read from the project folder, the way `_path` reads a call's file path. The root joins in
+    escaped (ASAG-438, review 1): a folder named on fnmatch's own account (`app [v2]`) matches literally."""
     if os.path.isabs(pattern) or pattern.startswith(("*/", "**/")):
         return pattern
-    return os.path.normpath(os.path.join(root, pattern))
+    import glob
+    return os.path.normpath(os.path.join(glob.escape(root), pattern))
 
 
 def _fold(name: str) -> str:
@@ -984,7 +986,7 @@ def _bound_files(steps: List[Any], root: str) -> List[Tuple[str, int, Dict[str, 
         rel = pat
         while rel.startswith(("*/", "**/")):
             rel = rel.split("/", 1)[1]
-        for p in glob.glob(rel if os.path.isabs(rel) else os.path.join(root, rel)):
+        for p in glob.glob(rel if os.path.isabs(rel) else os.path.join(glob.escape(root), rel)):
             p = os.path.normpath(os.path.abspath(p))
             if not os.path.realpath(p).startswith(home):
                 continue  # outside the project, or reached through a link out of it

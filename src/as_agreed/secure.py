@@ -286,25 +286,30 @@ def unreadable(c: Dict[str, Any]) -> Optional[str]:
 
 
 DEAD_STEP = "its step's path can never match a project file, so no call is checked there"  # ASAG-438
+DEAD_STEP_OUTSIDE = "its step's path lies outside the project, so no file written in the project can match it"
 
 
-def _dead_path(pattern: Any, root: Optional[str] = None) -> bool:
-    """True for a binding step's path that can never match a project file (ASAG-438): it holds `...` (fnmatch reads
-    it as a literal name no project file carries), or, with the project root known, it is absolute and lies outside
-    the root. A relative pattern is read from the root by the hook (ASAG-438), so it can match; with no root an
-    absolute path is not judged."""
+def dead_path_why(pattern: Any, root: Optional[str] = None) -> Optional[str]:
+    """Why a binding step's path can never match a project file (ASAG-438), or None: `"..."` — the pattern holds
+    `...`, which fnmatch reads as a literal name no project file carries, and no call ever matches; `"outside"` —
+    with the project root known, the pattern is absolute and lies outside the root. There the hook still matches a
+    call that names that exact path, but no file written inside the project can ever prove the term (review 3). A
+    relative pattern is read from the root by the hook (ASAG-438), so it can match; with no root an absolute path is
+    not judged."""
     p = str(pattern or "").strip()
     if not p:
-        return False
+        return None
     if "..." in p:
-        return True
+        return "..."
     if root and os.path.isabs(p):
         base = os.path.normpath(os.path.abspath(root))
         try:
-            return os.path.commonpath([base, os.path.normpath(p)]) != base
+            outside = os.path.commonpath([base, os.path.normpath(p)]) != base
         except ValueError:  # different drives: never the same tree
-            return True
-    return False
+            outside = True
+        if outside:
+            return "outside"
+    return None
 
 
 def _owing_steps(c: Dict[str, Any], binding: Any) -> List[Dict[str, Any]]:
@@ -342,8 +347,9 @@ def unsecured(record: Dict[str, Any], binding: Any, root: Optional[str] = None) 
             out.append((cid, why or "no due step"))
         elif step != END:
             owing = _owing_steps(c, binding)
-            if owing and all(_dead_path(s.get("path"), root) for s in owing):
-                out.append((cid, DEAD_STEP))
+            whys = [dead_path_why(s.get("path"), root) for s in owing]
+            if owing and all(whys):
+                out.append((cid, DEAD_STEP_OUTSIDE if "outside" in whys else DEAD_STEP))
     return out
 
 
@@ -395,7 +401,7 @@ def refusal_text(record: Dict[str, Any], binding: Any, esc: Any = str, root: Opt
     for cid, what in unsecured(record, binding, root=root):
         missing.setdefault(cid, []).append(what)
     cs = [c for c in record.get("commitments") or [] if isinstance(c, dict)]
-    out = [summary_line(record, binding), ""]
+    out = [summary_line(record, binding, root=root), ""]  # root: a dead step reads not secured here too (ASAG-438, review 2)
     for i, c in enumerate(cs, 1):
         cid = str(c.get("commitment_id") or "?")
         if cid not in missing:
@@ -412,7 +418,7 @@ def refusal_text(record: Dict[str, Any], binding: Any, esc: Any = str, root: Opt
                 out += ["        Missing: how it is proven.",
                         "        Add one: a check code can run (for example, \"every row has a date\"),",
                         "        or who judges it (\"I decide at the end\", or \"the agent's own words\")."]
-            elif what == DEAD_STEP:
+            elif what in (DEAD_STEP, DEAD_STEP_OUTSIDE):
                 out += [f"        Missing: a step whose path can match the file ({esc(what)}).",
                         '        Write the path relative to the project folder ("results/feeds.csv"),',
                         '        or with "*/" before it, which matches at any depth.']

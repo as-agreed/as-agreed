@@ -399,7 +399,12 @@ def binding_marks(rec: Dict[str, Any], binding: Any, root: Optional[str] = None)
         if not isinstance(s, dict):
             out.append(Mark("binding", f"step {i}", BINDING, "this step is not a mapping"))
             continue
-        if secure._dead_path(s.get("path"), root):
+        dead = secure.dead_path_why(s.get("path"), root)
+        if dead == "outside":  # the hook still matches a call naming this exact path (review 3): word it truthfully
+            out.append(Mark("binding", f"step {i}", BINDING, f"this step's path {_safe(str(s.get('path')))} lies "
+                                                           f"outside the project: no file written in the project "
+                                                           f"can match it"))
+        elif dead:
             out.append(Mark("binding", f"step {i}", BINDING, f"this step's path {_safe(str(s.get('path')))} can "
                                                            f"never match a project file: no call is checked there"))
         if any(_hidden(x) for x in _strings(s)):
