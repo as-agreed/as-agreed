@@ -100,6 +100,99 @@ def hint(have: str, cache: Optional[Mapping[str, Any]]) -> str:
     return f"{out}. To update: {DEFAULT_COMMAND}, then {PLUGIN_COMMAND}, both in a terminal."
 
 
+def terminal_version() -> Optional[str]:
+    """The version of the as-agreed copy first on PATH, read from its own files (ASAG-360 must 2: two copies on
+    one Mac are never silent). The console script names its interpreter on the shebang line; the interpreter's
+    prefix (and the script's own prefix) hold the package's `__init__.py`, which names the version. None when the
+    command is not on PATH, its shebang names no direct interpreter, or no readable file names a version. No
+    process starts and no network opens: the person's own files are read, nothing runs."""
+    import glob as _glob
+    import shutil
+    exe = shutil.which("as-agreed")
+    if not exe:
+        return None
+    try:
+        with open(exe, encoding="utf-8", errors="replace") as f:
+            shebang = f.readline().strip()
+    except OSError:
+        return None
+    if not shebang.startswith("#!"):
+        return None
+    tokens = shebang[2:].strip().split()  # the first token names the interpreter whatever else follows (flags)
+    if not tokens:
+        return None
+    # ASAG-360 review, finding 2: the interpreter is the first token after "#!" even alone (a plain pip shebang
+    # is one token; a pipx-style script outside its venv is found only through it). An `env` line names no
+    # readable interpreter — nothing is guessed from its own prefix.
+    interpreter = "" if os.path.basename(tokens[0]) == "env" else tokens[0]
+    candidates = [os.path.dirname(os.path.dirname(exe)), os.path.dirname(os.path.dirname(interpreter))]
+    mark = re.compile(r"^__version__\s*=\s*['\"]([^'\"]+)['\"]", re.M)
+    for prefix in candidates:
+        if not prefix:
+            continue
+        for shape in ("lib", "lib/python3.*", "lib/python"):
+            for init in _glob.glob(os.path.join(prefix, shape, "site-packages", "as_agreed", "__init__.py")):
+                try:
+                    m = mark.search(open(init, encoding="utf-8", errors="replace").read())
+                except OSError:
+                    continue
+                if m and _VERSION.fullmatch(m.group(1).strip()):
+                    return m.group(1).strip()
+    return None
+
+
+def align_line(have: str, other: Optional[str], other_label: str = "the terminal's as-agreed") -> str:
+    """The one line that names two copies at different versions and how to align them, with the check that reads
+    both (Mika's test 3: `as-agreed --version` and the band's version agree). "" when the copies agree, when no
+    other copy is found, or when this one is a local build — a developer tree aligns on its own terms, and the
+    update hint already stays silent for it."""
+    if not other or other == have or have == LOCAL:
+        return ""
+    return (f"Two copies of As-Agreed disagree: this one is {have}, {other_label} is {other}. Align both in a "
+            f"terminal: {PLUGIN_COMMAND} and {DEFAULT_COMMAND}; then as-agreed --version and the band's version "
+            f"agree.")
+
+
+def commands_refusal(have: str, band: Optional[str]) -> str:
+    """The align line the shell commands (`show`, `confirm`) refuse with, or "": they refuse only while the
+    folder's band was written by a plugin copy newer than this one — a terminal copy older than what the plugin
+    ran here would serve older rules under the folder's newest band. A band older than this copy says only that
+    the folder has not run under the plugin since the plugin updated (ASAG-360 review, finding 1): refusing
+    there would block the first-run confirm in every folder used before an update, on a line following which
+    changes nothing — only the plugin's own next run rewrites the band."""
+    if not band or have == LOCAL or _key(band) <= _key(have):
+        return ""
+    return align_line(have, band, "the plugin's copy")
+
+
+def plugin_version(folder: str) -> Optional[str]:
+    """The version the plugin's copy wrote for this folder: the newest band.json under <folder>/runs (the hook
+    rewrites it at every checked call, ASAG-368). None when no band.json is readable or names no version — the
+    plugin has not run here, so there is nothing to compare against. Reads the folder's own regular files, never
+    through a link."""
+    newest: Optional[str] = None
+    at = 0.0
+    try:
+        runs = os.path.join(folder, "runs")
+        names = os.listdir(runs)
+    except OSError:
+        return None
+    from .band import _own_file
+    for name in names:
+        path = os.path.join(runs, name, "band.json")
+        try:
+            if not os.path.isfile(path) or os.path.islink(path) or os.path.getmtime(path) <= at:
+                continue
+            with os.fdopen(_own_file(None, path, os.O_RDONLY), encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            continue
+        v = data.get("version") if isinstance(data, dict) else None
+        if isinstance(v, str) and _VERSION.fullmatch(v.strip()):
+            newest, at = v.strip(), os.path.getmtime(path)
+    return newest
+
+
 def surfaces(folder: str, module: Any = None) -> Mapping[str, str]:
     """What the three surfaces add for one record folder: its version and, when a newer one is cached, the line."""
     have = installed(module)

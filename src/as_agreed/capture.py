@@ -613,11 +613,16 @@ def confirm_text(folder: str) -> Tuple[int, str]:
     found = marks(rec, binding, texts(project_dir()))
     skipped = not_compared(rec)
     plural = lambda n, w: f"{n} {w}{'s' if n != 1 else ''}"  # noqa: E731
-    from .version import hint as update_hint, installed  # ASAG-368: the version on the first line, the hint under it
+    from .version import align_line, hint as update_hint, installed, terminal_version
+    # ASAG-368: the version on the first line, the hint under it; ASAG-360 must 2: a terminal copy at another
+    # version is named on the first line too, with the one align line — never silent
     from .approved import clean, lines as approved_lines, project_dir
     have = installed()
+    align = align_line(have, terminal_version())
     head = (f'as-agreed {have}: confirm what was agreed in the folder "{_safe(name)}": {plural(len(cs), "term")}, '
             f'{plural(len(found), "mark")}')
+    if align:
+        head += f" (the terminal's as-agreed is {terminal_version()})"
     newer = update_hint(have, _update_cache(f))
     # The question in business words next (ASAG-367, the Experience designer's verdict): what is delivered, what
     # it will not do, one choice. The exact promises stay behind `as-agreed show`. The version and the update hint
@@ -625,7 +630,7 @@ def confirm_text(folder: str) -> Tuple[int, str]:
     # so the lists the person must read keep their places.
     order_head = _norm(clean(rec.get("order") or ""))  # the person's words without tool scaffolding (ASAG-327)
     cut_order = len(order_head) > ORDER_SHOWN
-    lines = [head] + ([newer] if newer else [])
+    lines = [head] + ([newer] if newer else []) + ([align] if align else [])
     lines += [f'You will get: "{_safe(order_head[:ORDER_SHOWN])}{"..." if cut_order else ""}"'
               if order_head else f"You will get what the {plural(len(cs), 'term')} of this record promise.",
               "It stops for nothing else, sends nothing anywhere, and stays within a fixed budget.",
@@ -704,6 +709,13 @@ def show(folder: Optional[str] = None) -> Tuple[int, str]:
         return 2, f"show: {_safe(' '.join(str(e).split()))}"
     if not isinstance(rec, dict):
         return 2, "show: record.json is not a JSON object"
+    from .version import commands_refusal, installed, plugin_version
+    # ASAG-360 must 2: this shell command never serves a record with whichever copy is first on PATH while the
+    # folder's band was written by a newer plugin copy — it refuses with the align line instead (only that
+    # direction: a band older than this copy is a folder not yet run since the plugin updated, review finding 1)
+    refused_copies = commands_refusal(installed(), plugin_version(f))
+    if refused_copies:
+        return 2, refused_copies
     where = os.path.relpath(os.path.join(f, "record.json"))
     from .approved import texts, project_dir
     lines = show_lines(rec, where, _read_binding(f), texts(project_dir()))
@@ -821,6 +833,13 @@ def confirm(folder: Optional[str] = None, tty: str = TTY) -> Tuple[int, str]:
         return 2, f"confirm: {_safe(' '.join(str(e).split()))}; nothing was written"
     if not isinstance(rec, dict):
         return 2, "confirm: record.json is not a JSON object; nothing was written"
+    from .version import commands_refusal, installed, plugin_version
+    # ASAG-360 must 2: the person's terminal confirm never writes a confirmation with whichever copy is first on
+    # PATH while the folder's band was written by a newer plugin copy — it refuses, nothing was written (a band
+    # older than this copy is a folder not yet run since the plugin updated: it serves, review finding 1)
+    refused_copies = commands_refusal(installed(), plugin_version(f))
+    if refused_copies:
+        return 2, f"{refused_copies} Nothing was written."
     binding_now = json.loads(raw[1].decode("utf-8"))
     rec, filled = secure.complete(rec, binding_now)  # shown below, and written as shown (ASAG-317)
     refused = _refusal(rec, binding_now)  # before the terminal opens: unsecured (D-395) or confirmed once (ASAG-284)

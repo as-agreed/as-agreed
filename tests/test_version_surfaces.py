@@ -14,6 +14,7 @@ Counterexamples, each as its own test:
 import copy
 import datetime
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -179,6 +180,11 @@ class Confirm(Temp):
     def setUp(self):
         super().setUp()
         shutil.copytree(EXAMPLE_RECORD, self.folder, dirs_exist_ok=True)
+        # ASAG-360 must 2: the confirm now also reads the terminal copy on PATH, so these exact-line tests pin the
+        # PATH themselves — the host machine may carry an as-agreed at any version (Yuri's does: 0.3.7)
+        path = unittest.mock.patch.dict(os.environ, {"PATH": "/nonexistent-asag360-bin"})
+        path.start()
+        self.addCleanup(path.stop)
 
     def first_line(self):
         code, shown = capture.confirm_text(str(self.folder))
