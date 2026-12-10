@@ -373,6 +373,26 @@ def _unfound(verdicts: List[Any]) -> List[Any]:
             if v.drift_class == DROPPED and v.missing_key else v for v in verdicts]
 
 
+def _uncheck_check_criteria(verdicts: List[Any], commitments: List[Any]) -> List[Any]:
+    """Each verdict that reads a check-proven criterion dropped because its field key is not in the delivery
+    becomes undeclared: the check on its file is the criterion's proof, at the end, and the hop's key is not it —
+    in every mode, so a correct step is never stopped (ASAG-338 milestone 3, send-back finding 2)."""
+    import dataclasses
+    from .drift import DROPPED, UNDECLARED
+    checked = {}
+    for c in commitments or []:
+        if not isinstance(c, dict):
+            continue
+        for a in c.get("acceptance_criteria") or []:
+            if isinstance(a.get("check"), dict) and a.get("criterion_id"):
+                checked[(str(c.get("commitment_id")), f"acceptance_criteria.{a['criterion_id']}")] = \
+                    str(a["check"].get("kind"))
+    why = "this criterion is proven by its %s check, not by this delivery's key"
+    return [dataclasses.replace(v, drift_class=None, trajectory=None, undecided=UNDECLARED,
+                                reason=why % checked[(v.unit, v.field)])
+            if v.drift_class == DROPPED and (v.unit, v.field) in checked else v for v in verdicts]
+
+
 ONE_DOT = "\u2024"  # a dot in a delivery key (a file name, a version) shown as a one-dot leader (ASAG-263)
 
 
@@ -578,6 +598,7 @@ def _checked(event: Dict[str, Any], root: str, call: int, rows_out: Optional[Lis
         raise
     outputs = delivery["values"]  # the decision reads the values only, so a plain output reads as before (ASAG-290)
     steps = conf.get("steps") or []
+    orig = rec  # the record as agreed; hop_view's view trims each term to the keys that arrive
     owed, rec = secure.hop_view(rec, step, index, outputs=outputs, last=index == len(steps) - 1, binding=conf,
                                 arrived=_arrived(root, event.get("session_id"), found, rec))
     # a value the command's files do not hold is not found, never lost (ASAG-338, command steps only) — unless the
@@ -610,6 +631,7 @@ def _checked(event: Dict[str, Any], root: str, call: int, rows_out: Optional[Lis
                         link=link, binding=binding)
     if not_found:  # a key the command's files do not hold was not found, not lost (ASAG-338)
         verdicts = _unfound(verdicts)
+    verdicts = _uncheck_check_criteria(verdicts, orig.get("commitments") or [])
     if marks:
         verdicts = _marked(verdicts, marks)
     # a change or a loss decided by code holds; what code cannot decide is recorded, not held (context.md)

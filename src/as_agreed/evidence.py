@@ -582,25 +582,42 @@ def _equals(rest: str, value: Any) -> bool:
     return same(r, value)
 
 
-CURRENCIES = {"$": "USD", "€": "EUR", "£": "GBP", "¥": "JPY", "₹": "INR"}
+CURRENCIES = {"$": "USD", "\u20ac": "EUR", "\u00a3": "GBP", "\u00a5": "JPY", "\u20b9": "INR"}
+# ISO 4217 codes a code reads as a currency at a figure; a word outside this table is never one
+# (send-back finding 1, 2026-12-10: "paid 120 for the order" read "for" as a code)
+ISO_CURRENCIES = frozenset("""
+USD EUR GBP JPY CHF CAD AUD NZD CNY INR KRW SGD HKD NOK SEK DKK PLN CZK HUF RON BGN TRY RUB BRL MXN ZAR
+ILS AED SAR QAR KWD BHD OMR JOD LBP EGP MAD TND DZD THB MYR IDR PHP VND PKR BDT LKR NPR KES UGX TZS
+NGA GHS XOF XAF CLP COP PEN ARS UYU BOB PYG ISK HRK RSD UAH MDL GEL AMD AZN KZT UZS KGS TJS MNT
+""".split())
+_FIGURE = re.compile(r"(?<![.\d])((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?!\d)")
 
 
 def _other_currency(text: str, value: Any, unit: str) -> bool:
-    """True when the text states a currency other than the agreed `unit` at the figure: a currency symbol before it,
-    or a three-letter code glued to it or one space after it (ASAG-338 milestone 3, finding of 2026-12-09). No
-    currency stated reads as none: only a stated, different currency fails."""
+    """True when the text states a currency other than the agreed `unit` at the figure: a currency symbol before
+    it, or a known ISO code on either side of it, glued or one space away. The figure matches in its decimal and
+    thousands forms; a word outside the table is never a code, and no currency stated reads as none (ASAG-338
+    milestone 3; send-back finding 1, 2026-12-10)."""
     n = _as_number(value)
     if n is None:
         return False
-    shown = repr(n) if isinstance(n, float) else str(n)
-    for m in re.finditer(rf"(?<![\w.]){re.escape(shown)}(?!\d)", text):
-        after = text[m.end():]
-        glued = re.match(r"([A-Za-z]{3})(?![A-Za-z0-9])", after)
-        spaced = re.match(r" ([A-Za-z]{3})(?![A-Za-z0-9])", after)
+    for m in _FIGURE.finditer(text):
+        try:
+            stated = float(m.group(1).replace(",", ""))
+        except ValueError:
+            continue
+        if stated != n:
+            continue
         before = text[:m.start()]
-        symbol = before[-1:] if before[-1:] in CURRENCIES else (before[-2:-1] if before[-2:-1] in CURRENCIES else None)
-        code = (glued or spaced).group(1) if (glued or spaced) else None
-        for marker in ((code,) if code else ()) + ((CURRENCIES[symbol],) if symbol else ()):
+        after = text[m.end():]
+        markers = [CURRENCIES[sym] for sym in CURRENCIES
+                   if before.endswith(sym) or before.rstrip().endswith(sym)]
+        for code in (re.search(r"([A-Za-z]{3})$", before), re.search(r"([A-Za-z]{3}) $", before),
+                     re.match(r"([A-Za-z]{3})(?![A-Za-z0-9])", after),
+                     re.match(r" ([A-Za-z]{3})(?![A-Za-z0-9])", after)):
+            if code and code.group(1).upper() in ISO_CURRENCIES:
+                markers.append(code.group(1))
+        for marker in markers:
             if marker.casefold() != str(unit).casefold():
                 return True
     return False
@@ -611,7 +628,7 @@ CURRENCY_KEYS = ("currency", "curr", "ccy", "currency_code")
 
 def _json_other_currency(data: Any, key: str, unit: str) -> bool:
     """True when a JSON object that holds `key` also names a currency other than the agreed `unit`: a sibling under a
-    currency key ("currency", "ccy") whose value is another three-letter code (ASAG-338 milestone 3)."""
+    currency key ("currency", "ccy") whose value is a three-letter code (ASAG-338 milestone 3)."""
     out = []
 
     def walk(node: Any) -> None:

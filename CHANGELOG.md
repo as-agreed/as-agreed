@@ -6,6 +6,8 @@
 - A proof that states another currency than the agreed term is not kept. The currency rides on the limit's `unit`, and the grade now reads it beside the figure.
 - A criterion that a check on a file proves no longer reads lost because its key is not in the step's delivery: it reads unchecked until its check runs.
 - The capture rules read a file of values the person's words point at into the limit (an exclusion list), and give `carried_by` the key inside one row.
+- The currency at a figure is read only from known ISO codes and symbols, on either side of the figure, in its decimal and thousands forms. A word that is not a code never hides the figure.
+- A criterion that a check on a file proves is written unchecked at every step where its key is not delivered, and no mode stops the step: the check runs at the end.
 
 ## 0.3.9, 2026-12-10
 

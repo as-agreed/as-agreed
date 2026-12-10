@@ -94,6 +94,29 @@ class CurrencyInTheProof(unittest.TestCase):
         self.assertTrue(value_in("paid 120", 120, unit="EUR"))
         self.assertTrue(value_in("paid 120USD", 120))
 
+    def test_a_non_currency_word_after_the_figure_is_not_a_code(self):
+        self.assertTrue(value_in("paid 120 for the order", 120, unit="EUR"))
+        self.assertTrue(value_in("paid 120 via card", 120, unit="EUR"))
+        self.assertTrue(value_in("sent 120 and done", 120, unit="EUR"))
+
+    def test_a_json_proof_with_a_note_holding_words_reads_kept(self):
+        self.assertTrue(value_in('{"amount": 120, "note": "paid 120 via bank"}', 120, key="amount", unit="EUR"))
+
+    def test_a_decimal_figure_with_a_wrong_code_is_not_kept(self):
+        self.assertFalse(value_in("paid 120.00 USD", 120, unit="EUR"))
+
+    def test_a_code_before_the_figure_is_read(self):
+        self.assertFalse(value_in("paid USD 120", 120, unit="EUR"))
+
+    def test_a_thousands_figure_with_a_wrong_code_is_not_kept(self):
+        self.assertFalse(value_in("paid 1,200 USD", 1200, unit="EUR"))
+
+    def test_an_agreed_code_before_the_figure_keeps(self):
+        self.assertTrue(value_in("paid EUR 120", 120, unit="EUR"))
+
+    def test_a_decimal_agreed_figure_kept(self):
+        self.assertTrue(value_in("paid 120.00 EUR", 120, unit="EUR"))
+
 
 RECORD = {"order": "invented: an order whose proof terms ride on files", "commitments": [
     {"commitment_id": "tpl-as-is", "act": "use the template as it stands", "obligor": "helper", "obligee": "main",
@@ -156,15 +179,31 @@ class _Hook(unittest.TestCase):
         rows = [json.loads(x) for x in open(p) if x.strip()]
         return {line["field"]: line["status"] for line in rows[-1]["receipt"]["lines"]}
 
+    def last_log(self):
+        p = os.path.join(self.dir, ".as-agreed", "hook.jsonl")
+        rows = [json.loads(x) for x in open(p) if x.strip()]
+        return rows[-1]
+
 
 class CheckCriteriaAreNotLostOnADelivery(_Hook):
     """The 0.3.9 round's list D, first shape: a criterion a check on a file proves reads lost for a key the hop's
-    delivery does not hold (L2 s0 step 4: template, copy, carried; L2 s2 step 4: alloc_copy)."""
+    delivery does not hold (L2 s0 step 4: template, copy, carried; L2 s2 step 4: alloc_copy). The verdict must read
+    unchecked too, so no mode stops the step; the receipt alone is not the fix (send-back finding 2)."""
 
     def test_a_check_criterion_reads_unchecked_not_lost(self):
         self.write_tool("work/out.json", {"total": 1})
         s = self.last_receipt()
         self.assertEqual(s.get("acceptance_criteria.c1"), "unchecked")
+        self.assertEqual(self.last_log()["held"], [])
+        self.assertEqual(self.last_log()["decision"], "pass")
+
+    def test_no_mode_stops_a_correct_step(self):
+        for mode in ("watch", "ask", "proactive"):
+            self.write_json(".as-agreed/mode.json", {"mode": mode})
+            self.write_tool("work/out.json", {"total": 1})
+            log = self.last_log()
+            self.assertEqual(log["held"], [], mode)
+            self.assertEqual(log["decision"], "pass", mode)
 
     def test_the_key_when_it_arrives_is_compared_as_before(self):
         self.write_tool("work/out.json", {"total": 1, "template": "a" * 64})
