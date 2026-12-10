@@ -161,6 +161,61 @@ class TheHook(unittest.TestCase):
         self.assertNotIn("Northwind", text)
         self.assertEqual(self.log()[0]["held"], ["pay-invoice limit.amount WIDENED"])
 
+    def set_binding_path(self, path):
+        p = os.path.join(self.folder, "binding.json")
+        b = json.loads(Path(p).read_text())
+        b["steps"][0]["path"] = path
+        Path(p).write_text(json.dumps(b))
+
+
+class RelativeBindingPaths(TheHook):
+    """ASAG-438: a binding path as the hook compares it — an absolute or */-led pattern as written, any other
+    relative pattern read from the project folder. Before the fix, a relative pattern never matched the absolute
+    path of a call, the step stayed unbound and the call went through unchecked."""
+
+    def test_a_relative_path_pattern_matches_from_the_project_root(self):
+        self.set_binding_path("project/outbox/payment.json")
+        deny, _ = self.denied(self.call("dropped"))
+        self.assertTrue(deny, "a relative binding path must match <root>/project/outbox/payment.json")
+
+    def test_the_relative_pattern_is_anchored_not_matched_anywhere(self):
+        self.set_binding_path("project/outbox/payment.json")
+        ev = event("dropped")
+        ev["tool_input"]["file_path"] = os.path.join("sub", "project", "outbox", "payment.json")
+        self.assertIsNone(self.call(ev))  # a folder deeper than the pattern names is unbound
+
+    def test_star_slash_and_absolute_patterns_behave_as_before(self):
+        self.assertTrue(self.denied(self.call("dropped"))[0])  # */-led pattern, as written
+        self.set_binding_path(os.path.join(self.dir, "project", "outbox", "payment.json"))
+        self.assertTrue(self.denied(self.call("dropped"))[0])  # an absolute pattern inside the project
+        self.set_binding_path(os.path.join(self.dir, "elsewhere", "payment.json"))
+        self.assertIsNone(self.call("dropped"))  # an absolute pattern outside it
+
+    def test_the_end_of_turn_finder_finds_a_relative_pattern(self):
+        from as_agreed.hook import _bound_files
+        os.makedirs(os.path.join(self.dir, "project", "outbox"), exist_ok=True)
+        p = os.path.join(self.dir, "project", "outbox", "payment.json")
+        Path(p).write_text('{"reference": "R-0417"}')
+        self.set_binding_path("project/outbox/payment.json")
+        steps = json.loads(Path(os.path.join(self.folder, "binding.json")).read_text())["steps"]
+        self.assertEqual([x[0] for x in _bound_files(steps, self.dir)], [os.path.normpath(p)])
+
+    def test_a_bracketed_project_folder_matches_in_both_matchers(self):
+        """ASAG-438, review finding 1: the root joins into the pattern escaped, so a folder holding fnmatch's own
+        special characters (`app [v2]`) still matches, in the PreToolUse matcher and in the end-of-turn finder."""
+        from as_agreed.hook import _bound_files, _step
+        root = os.path.join(self.dir, "app [v2]")
+        os.makedirs(os.path.join(root, "outbox"), exist_ok=True)
+        p = os.path.join(root, "outbox", "payment.json")
+        Path(p).write_text('{"reference": "R-0417"}')
+        steps = [{"tool": "Write", "path": "outbox/payment.json"}]
+        self.assertEqual(_step(steps, "Write", p, root)[0], 0)
+        self.assertEqual([x[0] for x in _bound_files(steps, root)], [os.path.normpath(p)])
+        sub = os.path.join(root, "sub", "outbox", "payment.json")
+        os.makedirs(os.path.dirname(sub), exist_ok=True)
+        Path(sub).write_text("{}")
+        self.assertEqual(_step(steps, "Write", sub, root), (-1, None))  # still anchored
+
 
 if __name__ == "__main__":
     unittest.main()

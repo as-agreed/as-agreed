@@ -12,7 +12,8 @@ is missing or cannot be read denies every call, with the reason. The two files:
                    "baseline_minutes": null}
 
 `tool` matches the tool's name (shell-style patterns allowed); `path`, when given, matches the call's file path made
-absolute and normalised; `json`, when given, names the input field that holds the step's output as a JSON string;
+absolute and normalised (a relative pattern is read from the project folder, ASAG-438); `json`, when given, names the
+input field that holds the step's output as a JSON string;
 otherwise the tool's input is the output. A call that runs a command (`python3 pay.py work/instruction.json`) is
 checked on the JSON files it names under the project; a value they do not hold reads unchecked, never lost
 (ASAG-338). A call no step names is not checked.
@@ -68,6 +69,16 @@ def _path(tool_input: Dict[str, Any], root: str) -> str:
     path in other case is not matched; fold it when a user meets that."""
     raw = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
     return os.path.normpath(raw if os.path.isabs(raw) else os.path.join(root, raw)) if raw else ""
+
+
+def _anchored(pattern: str, root: str) -> str:
+    """A binding path as the hook compares it (ASAG-438): an absolute or */-led pattern as written, any other
+    relative pattern read from the project folder, the way `_path` reads a call's file path. The root joins in
+    escaped (ASAG-438, review 1): a folder named on fnmatch's own account (`app [v2]`) matches literally."""
+    if os.path.isabs(pattern) or pattern.startswith(("*/", "**/")):
+        return pattern
+    import glob
+    return os.path.normpath(os.path.join(glob.escape(root), pattern))
 
 
 def _fold(name: str) -> str:
@@ -226,9 +237,11 @@ def _tool_matches(tool: str, pattern: str) -> bool:
     return fnmatch.fnmatchcase(tool, pattern)
 
 
-def _step(steps: List[Dict[str, Any]], tool: str, path: str) -> Tuple[int, Optional[Dict[str, Any]]]:
+def _step(steps: List[Dict[str, Any]], tool: str, path: str, root: str = "") -> Tuple[int, Optional[Dict[str, Any]]]:
     for i, s in enumerate(steps):
-        if _tool_matches(tool, str(s.get("tool", ""))) and (not s.get("path") or fnmatch.fnmatchcase(path, str(s["path"]))):
+        pat = s.get("path")
+        if _tool_matches(tool, str(s.get("tool", ""))) \
+                and (not pat or fnmatch.fnmatchcase(path, _anchored(str(pat), root))):
             return i, s
     return -1, None
 
@@ -498,7 +511,7 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
                            f"the record and the binding ({why})"], []
     changed = stale(folder, rec) if confirmed else None
     if changed:  # ASAG-318: asked again in place, as a draft is; only a call that cannot ask is refused, as before
-        route = _ask_route(event, folder, where, rec, None)
+        route = _ask_route(event, folder, where, rec, None, root=root)
         if route is not None or hd:  # ASAG-397, Security round 1 finding 1: a headless session is denied outright,
             # never watched against terms the agent edited after the person's confirm; a refusal is a deny, not a wait
             tail = route[1][1:] if route is not None else []
@@ -511,7 +524,7 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
     if aimed:
         return "unbound", [], []  # drafting or repairing the two files before the person confirms them
     # 0.3.2: the agent shows the record and the person confirms it here; when it cannot ask, show runs as before
-    if not confirmed and runs_show(tool_input) and _ask_route(event, folder, where, rec, None) is None:
+    if not confirmed and runs_show(tool_input) and _ask_route(event, folder, where, rec, None, root=root) is None:
         if not shows_alone(tool_input):  # ASAG-327, and Security round 1 finding 2: checked before any headless pass
             return "refused", [SHOW_ALONE], []
         if hd:  # ASAG-397, Security round 1 finding 2: only a show that runs alone passes headless
@@ -523,7 +536,7 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
                            f"tool may not write {shadow}, which the lookup reads first; a change needs the person"], []
     try:
         conf = _load(folder, "binding.json")
-        index, step = _step(conf.get("steps") or [], tool, path)
+        index, step = _step(conf.get("steps") or [], tool, path, root)
     except (OSError, ValueError, AttributeError) as e:
         return "refused", [f"as-agreed: {where}binding.json cannot be read ({type(e).__name__}); repair it "
                            f"with a file tool"], []
@@ -542,7 +555,7 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
         if hd:  # ASAG-397: the order runs as Watch — graded and shown, never the person's dialog
             return _checked(event, root, call, rows_out, found, info, prior, folder, where, tool, tool_input,
                             path, rec, conf, index, step, headless_=True)
-        refusal = _ask_route(event, folder, where, rec, conf)
+        refusal = _ask_route(event, folder, where, rec, conf, root=root)
         if refusal:
             return refusal
         _, lines, held = _checked(event, root, call, None, found, None, prior, folder, where, tool, tool_input, path,
@@ -825,8 +838,8 @@ def _arrived(root: str, session: Any, found: Located, rec: Optional[Dict[str, An
 ASK_FILE = "confirm-ask.json"
 
 
-def _ask_route(event: Dict[str, Any], folder: str, where: str, rec: Any, conf: Any) -> Optional[Tuple[str, List[str],
-                                                                                                    List[str]]]:
+def _ask_route(event: Dict[str, Any], folder: str, where: str, rec: Any, conf: Any,
+               root: str = "") -> Optional[Tuple[str, List[str], List[str]]]:
     """0.3.2: why the person cannot be asked to confirm at this call (a refusal, as before 0.3.2), or None.
     Claude Code names each call by its tool_use_id; the confirm is written only at that call's PostToolUse, so a call
     with no id cannot carry the person's Allow."""
@@ -839,8 +852,8 @@ def _ask_route(event: Dict[str, Any], folder: str, where: str, rec: Any, conf: A
     except (OSError, ValueError):
         return "refused", [terminal], []
     rec, _ = secure.complete(rec, binding)  # the dialog shows what code fills in (ASAG-317)
-    if secure.unsecured(rec, binding):
-        return "refused", [secure.refusal_text(rec, binding)], []
+    if secure.unsecured(rec, binding, root=root):  # root names a dead step's term (ASAG-438)
+        return "refused", [secure.refusal_text(rec, binding, root=root)], []
     return None
 
 
@@ -1000,11 +1013,12 @@ def _bound_files(steps: List[Any], root: str) -> List[Tuple[str, int, Dict[str, 
         rel = pat
         while rel.startswith(("*/", "**/")):
             rel = rel.split("/", 1)[1]
-        for p in glob.glob(rel if os.path.isabs(rel) else os.path.join(root, rel)):
+        for p in glob.glob(rel if os.path.isabs(rel) else os.path.join(glob.escape(root), rel)):
             p = os.path.normpath(os.path.abspath(p))
             if not os.path.realpath(p).startswith(home):
                 continue  # outside the project, or reached through a link out of it
-            if os.path.isfile(p) and fnmatch.fnmatchcase(p, pat) and _step(steps, "Write", p)[0] == i \
+            if os.path.isfile(p) and fnmatch.fnmatchcase(p, _anchored(pat, root)) \
+                    and _step(steps, "Write", p, root)[0] == i \
                     and all(p != x[0] for x in out):
                 out.append((p, i, s))
                 if len(out) >= WRITTEN_FILES:

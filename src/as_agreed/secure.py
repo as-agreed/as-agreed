@@ -21,6 +21,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple
 
+import os
+
 from .grades import JUDGMENT, OWN_WORDS, grade_in_text
 
 __all__ = ["complete", "missing_lines", "filled_lines", "JUDGE_AT_END", "DUE_KEY", "END", "step_name", "carried_keys", "field_keys", "hop_view", "STICKY", "proof_route", "plain_route", "ROWS_ON_FILE", "ROW_CHECKS", "due_step", "owed_at", "unsecured",
@@ -283,9 +285,49 @@ def unreadable(c: Dict[str, Any]) -> Optional[str]:
     return None
 
 
-def unsecured(record: Dict[str, Any], binding: Any) -> List[Tuple[str, str]]:
+DEAD_STEP = "its step's path can never match a project file, so no call is checked there"  # ASAG-438
+DEAD_STEP_OUTSIDE = "its step's path lies outside the project, so no file written in the project can match it"
+
+
+def dead_path_why(pattern: Any, root: Optional[str] = None) -> Optional[str]:
+    """Why a binding step's path can never match a project file (ASAG-438), or None: `"..."` — the pattern holds
+    `...`, which fnmatch reads as a literal name no project file carries, and no call ever matches; `"outside"` —
+    with the project root known, the pattern is absolute and lies outside the root. There the hook still matches a
+    call that names that exact path, but no file written inside the project can ever prove the term (review 3). A
+    relative pattern is read from the root by the hook (ASAG-438), so it can match; with no root an absolute path is
+    not judged."""
+    p = str(pattern or "").strip()
+    if not p:
+        return None
+    if "..." in p:
+        return "..."
+    if root and os.path.isabs(p):
+        base = os.path.normpath(os.path.abspath(root))
+        try:
+            outside = os.path.commonpath([base, os.path.normpath(p)]) != base
+        except ValueError:  # different drives: never the same tree
+            outside = True
+        if outside:
+            return "outside"
+    return None
+
+
+def _owing_steps(c: Dict[str, Any], binding: Any) -> List[Dict[str, Any]]:
+    """The steps that owe the term: the one its `due` names, else every step that serves it (ASAG-438)."""
+    steps = _steps(binding)
+    due = c.get(DUE_KEY)
+    if due is not None:
+        name = due if isinstance(due, str) else ""
+        return [s for i, s in enumerate(steps) if step_name(s, i) == name]
+    cid = str(c.get("commitment_id"))
+    return [s for s in steps
+            if cid in [str(x) for x in ((s.get("binding") or {}).get("serves") or [])
+                       if isinstance(s.get("binding"), dict)]]
+
+
+def unsecured(record: Dict[str, Any], binding: Any, root: Optional[str] = None) -> List[Tuple[str, str]]:
     """(id, what is missing) for each term the engine cannot read, and each MUST or MUST_NOT term with no proof
-    route or no due step; in record order."""
+    route, no due step, or only steps whose path can never match a project file (ASAG-438); in record order."""
     out = []
     for c in record.get("commitments") or []:
         if not isinstance(c, dict):
@@ -303,6 +345,11 @@ def unsecured(record: Dict[str, Any], binding: Any) -> List[Tuple[str, str]]:
         step, why = due_step(c, binding)
         if step is None:
             out.append((cid, why or "no due step"))
+        elif step != END:
+            owing = _owing_steps(c, binding)
+            whys = [dead_path_why(s.get("path"), root) for s in owing]
+            if owing and all(whys):
+                out.append((cid, DEAD_STEP_OUTSIDE if "outside" in whys else DEAD_STEP))
     return out
 
 
@@ -340,21 +387,21 @@ def term_lines(c: Dict[str, Any], binding: Any, esc: Any = str) -> List[str]:
     return [f"        {label:<11} {esc(text)}" for label, text in zip(LABELS, parts)]
 
 
-def summary_line(record: Dict[str, Any], binding: Any) -> str:
+def summary_line(record: Dict[str, Any], binding: Any, root: Optional[str] = None) -> str:
     cs = [c for c in record.get("commitments") or [] if isinstance(c, dict)]
-    u = len({cid for cid, _ in unsecured(record, binding)})
+    u = len({cid for cid, _ in unsecured(record, binding, root=root)})
     if u:
         return f"{u} of {len(cs)} terms are not secured yet, so the list cannot be confirmed."
     return f"All {len(cs)} terms are secured: each one says how it is proven and which step owes it."
 
 
-def refusal_text(record: Dict[str, Any], binding: Any, esc: Any = str) -> str:
+def refusal_text(record: Dict[str, Any], binding: Any, esc: Any = str, root: Optional[str] = None) -> str:
     """What `confirm` says in place of the question when a must or must-not term is not secured (section 1.4)."""
     missing: Dict[str, List[str]] = {}
-    for cid, what in unsecured(record, binding):
+    for cid, what in unsecured(record, binding, root=root):
         missing.setdefault(cid, []).append(what)
     cs = [c for c in record.get("commitments") or [] if isinstance(c, dict)]
-    out = [summary_line(record, binding), ""]
+    out = [summary_line(record, binding, root=root), ""]  # root: a dead step reads not secured here too (ASAG-438, review 2)
     for i, c in enumerate(cs, 1):
         cid = str(c.get("commitment_id") or "?")
         if cid not in missing:
@@ -371,6 +418,10 @@ def refusal_text(record: Dict[str, Any], binding: Any, esc: Any = str) -> str:
                 out += ["        Missing: how it is proven.",
                         "        Add one: a check code can run (for example, \"every row has a date\"),",
                         "        or who judges it (\"I decide at the end\", or \"the agent's own words\")."]
+            elif what in (DEAD_STEP, DEAD_STEP_OUTSIDE):
+                out += [f"        Missing: a step whose path can match the file ({esc(what)}).",
+                        '        Write the path relative to the project folder ("results/feeds.csv"),',
+                        '        or with "*/" before it, which matches at any depth.']
             else:
                 out += [f"        Missing: the step that owes it ({esc(what)}).",
                         "        Name the step that must deliver it, or say \"at the end\":",
