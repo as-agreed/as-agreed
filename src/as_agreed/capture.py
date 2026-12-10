@@ -709,10 +709,11 @@ def show(folder: Optional[str] = None) -> Tuple[int, str]:
         return 2, f"show: {_safe(' '.join(str(e).split()))}"
     if not isinstance(rec, dict):
         return 2, "show: record.json is not a JSON object"
-    from .version import align_line, installed, plugin_version
+    from .version import commands_refusal, installed, plugin_version
     # ASAG-360 must 2: this shell command never serves a record with whichever copy is first on PATH while the
-    # plugin's copy in this folder is at another version — it refuses with the align line instead
-    refused_copies = align_line(installed(), plugin_version(f), "the plugin's copy")
+    # folder's band was written by a newer plugin copy — it refuses with the align line instead (only that
+    # direction: a band older than this copy is a folder not yet run since the plugin updated, review finding 1)
+    refused_copies = commands_refusal(installed(), plugin_version(f))
     if refused_copies:
         return 2, refused_copies
     where = os.path.relpath(os.path.join(f, "record.json"))
@@ -832,10 +833,11 @@ def confirm(folder: Optional[str] = None, tty: str = TTY) -> Tuple[int, str]:
         return 2, f"confirm: {_safe(' '.join(str(e).split()))}; nothing was written"
     if not isinstance(rec, dict):
         return 2, "confirm: record.json is not a JSON object; nothing was written"
-    from .version import align_line, installed, plugin_version
+    from .version import commands_refusal, installed, plugin_version
     # ASAG-360 must 2: the person's terminal confirm never writes a confirmation with whichever copy is first on
-    # PATH while the plugin's copy in this folder is at another version — it refuses, nothing was written
-    refused_copies = align_line(installed(), plugin_version(f), "the plugin's copy")
+    # PATH while the folder's band was written by a newer plugin copy — it refuses, nothing was written (a band
+    # older than this copy is a folder not yet run since the plugin updated: it serves, review finding 1)
+    refused_copies = commands_refusal(installed(), plugin_version(f))
     if refused_copies:
         return 2, f"{refused_copies} Nothing was written."
     binding_now = json.loads(raw[1].decode("utf-8"))

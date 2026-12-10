@@ -116,9 +116,15 @@ def terminal_version() -> Optional[str]:
             shebang = f.readline().strip()
     except OSError:
         return None
-    if not shebang.startswith("#!") or "env" in shebang.split()[1:2]:
-        return None  # "/usr/bin/env python3" names no interpreter to read
-    interpreter = shebang[2:].strip().split()[0] if len(shebang.split()) > 1 else ""
+    if not shebang.startswith("#!"):
+        return None
+    tokens = shebang[2:].strip().split()  # the first token names the interpreter whatever else follows (flags)
+    if not tokens:
+        return None
+    # ASAG-360 review, finding 2: the interpreter is the first token after "#!" even alone (a plain pip shebang
+    # is one token; a pipx-style script outside its venv is found only through it). An `env` line names no
+    # readable interpreter — nothing is guessed from its own prefix.
+    interpreter = "" if os.path.basename(tokens[0]) == "env" else tokens[0]
     candidates = [os.path.dirname(os.path.dirname(exe)), os.path.dirname(os.path.dirname(interpreter))]
     mark = re.compile(r"^__version__\s*=\s*['\"]([^'\"]+)['\"]", re.M)
     for prefix in candidates:
@@ -145,6 +151,18 @@ def align_line(have: str, other: Optional[str], other_label: str = "the terminal
     return (f"Two copies of As-Agreed disagree: this one is {have}, {other_label} is {other}. Align both in a "
             f"terminal: {PLUGIN_COMMAND} and {DEFAULT_COMMAND}; then as-agreed --version and the band's version "
             f"agree.")
+
+
+def commands_refusal(have: str, band: Optional[str]) -> str:
+    """The align line the shell commands (`show`, `confirm`) refuse with, or "": they refuse only while the
+    folder's band was written by a plugin copy newer than this one — a terminal copy older than what the plugin
+    ran here would serve older rules under the folder's newest band. A band older than this copy says only that
+    the folder has not run under the plugin since the plugin updated (ASAG-360 review, finding 1): refusing
+    there would block the first-run confirm in every folder used before an update, on a line following which
+    changes nothing — only the plugin's own next run rewrites the band."""
+    if not band or have == LOCAL or _key(band) <= _key(have):
+        return ""
+    return align_line(have, band, "the plugin's copy")
 
 
 def plugin_version(folder: str) -> Optional[str]:
