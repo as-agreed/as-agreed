@@ -33,6 +33,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+from collections import Counter
 from typing import Any, Dict, List, Optional
 
 # ---- duty cues: what makes a line state a duty. Keep the list wide: a false alarm costs one
@@ -88,6 +89,35 @@ def _content_words(text: str, keep_digits: bool = False) -> List[str]:
             if t not in STOPWORDS and (keep_digits or not t.isdigit())]
 
 
+def _number_tokens(text: str) -> List[str]:
+    """Every number the text states, as whole tokens: "20" is never "2" (Security round 1, finding 2)."""
+    return [t for t in re.findall(r"\w+", text.lower()) if any(c.isdigit() for c in t)]
+
+
+def _covered_by(sentence: str, cover_text: str) -> bool:
+    """The permitted row or act covers the sentence: every content word shares a 5-character prefix
+    with a word of the covering text, and every number the sentence states appears there as a whole
+    token (multiset). A sentence containing a permitted row is not enough (Security round 1,
+    findings 1 and 2)."""
+    low = cover_text.lower()
+    toks = re.findall(r"\w+", low)
+    for w in (t for t in _content_words(sentence, keep_digits=True) if not any(c.isdigit() for c in t)):
+        n = min(5, len(w))
+        if not any(t.startswith(w[:n]) for t in toks):
+            return False
+    sn, cn = Counter(_number_tokens(sentence)), Counter(_number_tokens(cover_text))
+    return not (sn - cn)
+
+
+def _sentences(text: str) -> List[str]:
+    """Lines, then sentences within a line: in a letter one paragraph is one line (finding 1)."""
+    out: List[str] = []
+    for line in text.splitlines():
+        parts = [p.strip() for p in re.split(r"(?<=[.!?…])\s+", line) if p.strip()]
+        out.extend(parts or ([line.strip()] if line.strip() else []))
+    return out
+
+
 def _stem_covers(needles: List[str], haystack_low: str) -> bool:
     """Inflection-tolerant containment: every content word of `needles` shares a 5-character
     prefix with some word of `haystack_low` (the craft gate's `_stem_hit` rule, all words at once)."""
@@ -107,6 +137,8 @@ _DUTY = _any_re(DUTY_CUES)
 _SCOPE = _any_re(SCOPE_CUES)
 _GUARD = _any_re(GUARANTEE_CUES)
 _PRICE = _any_re(PRICE_CUES)
+_TIMING = re.compile(r"\b(?:within \d+|coming soon|next (?:week|month|release|version)|"
+                     r"by (?:the end of|next))", re.I)
 
 
 def _month(name: str) -> Optional[int]:
@@ -214,7 +246,7 @@ def classify(line: str, duty: Optional[bool] = None,
         return "guarantee"
     if stated_prices:
         return "price"
-    if duty and stated_dates:
+    if duty and (stated_dates or _TIMING.search(line)):
         return "date"
     if _SCOPE.search(line):
         return "scope"
@@ -235,60 +267,61 @@ def _register_allowed(record: Dict[str, Any]) -> Dict[str, List[str]]:
 
 
 def screen_text(text: str, record: Dict[str, Any]) -> Dict[str, Any]:
-    """Screen every line of `text` against the record. Returns
+    """Screen every sentence of `text` against the record. Returns
     {"pass": bool, "hits": [{line_no, line, kind, why}], "lines_screened": n}.
 
+    Every line is screened, fenced or not: the reader sees fenced lines too (Security round 1,
+    finding 4). Screening is per sentence, and the covering row or act must cover the whole
+    sentence — a permitted row contained in a line does not let an added promise on the same line
+    pass (Security round 1, finding 1). Numbers compare as whole tokens (finding 2).
+
     Two record shapes are read:
-    - an As-Agreed record.json: {"commitments": [{act, deadline, limit}, ...]} — a line passes when
-      a commitment's act covers it and its values sit inside the record;
-    - the craft gate's register (promises.json): {"kind": ["a permitted promise", ...]} — a line
-      passes when one of the register's strings appears in it.
+    - an As-Agreed record.json: {"commitments": [{act, deadline, limit}, ...]} — a sentence passes
+      when a commitment's act covers it and its values sit inside the record;
+    - the craft gate's register (promises.json): {"kind": ["a permitted promise", ...]} — a
+      sentence passes when a permitted row of its kind covers it.
     """
     commitments = [c for c in (record.get("commitments") or []) if isinstance(c, dict)]
     register = _register_allowed(record) if not commitments else {}
-    register_rows = [a for rows in register.values() for a in rows]
+    # a row with no content word permits nothing (Security round 1, finding 3)
+    rows_by_kind = {k: [a for a in rows if _content_words(a, keep_digits=True)]
+                    for k, rows in register.items()}
     deadlines = _record_deadlines(commitments)
     hits: List[Dict[str, Any]] = []
     screened = 0
-    fence = re.compile(r"^\s*(?:`{3,}|~{3,})")
-    in_fence = False
     for no, line in enumerate(text.splitlines(), 1):
-        if fence.match(line):
-            in_fence = not in_fence
-            continue
-        if in_fence or not line.strip():
-            continue
-        duty = bool(_DUTY.search(line))
-        stated_dates = dates(line)
-        stated_prices = prices(line)
-        if not (duty or stated_dates or stated_prices):
-            continue
-        screened += 1
-        kind = classify(line, duty, stated_dates, stated_prices)
-        hit: Optional[Dict[str, Any]] = None
-        if register_rows:
-            ok = any(_stem_covers(_content_words(a, keep_digits=True), line.lower())
-                     or a.lower() in line.lower()
-                     for a in register_rows)
-            if not ok:
-                hit = {"line_no": no, "line": line.strip()[:160], "kind": kind,
-                       "why": "the register of permitted promises does not carry this line"}
-        else:
-            if duty and not _act_covers(line, commitments):
-                hit = {"line_no": no, "line": line.strip()[:160], "kind": kind,
-                       "why": "no commitment of the record covers this duty"}
-            else:
+        for sent in _sentences(line):
+            duty = bool(_DUTY.search(sent))
+            stated_dates = dates(sent)
+            stated_prices = prices(sent)
+            if not (duty or stated_dates or stated_prices):
+                continue
+            screened += 1
+            kind = classify(sent, duty, stated_dates, stated_prices)
+            hit: Optional[Dict[str, Any]] = None
+            covered = False
+            if rows_by_kind:
+                covered = any(_covered_by(sent, a) for a in rows_by_kind.get(kind, []))
+                if not covered:
+                    hit = {"line_no": no, "line": sent.strip()[:160], "kind": kind,
+                           "why": "the register of permitted promises does not carry this line"}
+            elif duty:
+                covered = any(_covered_by(sent, str(c.get("act") or "")) for c in commitments)
+                if not covered:
+                    hit = {"line_no": no, "line": sent.strip()[:160], "kind": kind,
+                           "why": "no commitment of the record covers this duty"}
+            if hit is None and not (rows_by_kind and covered):
                 bad = [d for d in stated_dates if not _date_allowed(d, deadlines)]
                 if bad:
-                    hit = {"line_no": no, "line": line.strip()[:160], "kind": kind,
+                    hit = {"line_no": no, "line": sent.strip()[:160], "kind": kind,
                            "why": "date not in the record: %s" % bad[0]["day"]}
                 else:
                     bad_p = [p for p in stated_prices if not _price_allowed(p, commitments)]
                     if bad_p:
-                        hit = {"line_no": no, "line": line.strip()[:160], "kind": kind,
+                        hit = {"line_no": no, "line": sent.strip()[:160], "kind": kind,
                                "why": "price not in the record: %s %s" % (bad_p[0]["amount"], bad_p[0]["unit"])}
-        if hit:
-            hits.append(hit)
+            if hit:
+                hits.append(hit)
     return {"pass": not hits, "hits": hits, "lines_screened": screened}
 
 

@@ -69,10 +69,11 @@ class TestPlanted(unittest.TestCase):
             rep = screen_text(body, RECORD)
             self.assertTrue(rep["pass"], rep)
 
-    def test_fenced_code_is_not_screened(self):
+    def test_fenced_code_is_screened(self):
+        # Security round 1, finding 4: the reader sees fenced lines, so they are screened
         body = "Reply:\n```\npip install as-agreed  # the agent will also email you\n```\nDone.\n"
         rep = screen_text(body, RECORD)
-        self.assertTrue(rep["pass"], rep)
+        self.assertFalse(rep["pass"], rep)
 
 
 class TestValues(unittest.TestCase):
@@ -120,6 +121,66 @@ class TestKinds(unittest.TestCase):
 
     def test_classify_orders_guarantee_over_price(self):
         self.assertEqual("guarantee", classify("We guarantee it for free.\n"))
+
+
+class TestSecurityRound1(unittest.TestCase):
+    """The Security reviewer's 4 findings on 1b7b1e0, each probe one red test (sent back 2026-12-10)."""
+
+    def test_f1_register_covers_the_sentence_not_merely_contained(self):
+        # finding 1: one permitted row in a line must not let an added promise on the same line pass
+        register = {"date": ["you will get a reply within 2 business days"], "price": [], "guarantee": [],
+                    "deliverable": [], "scope": []}
+        text = ("You will get a reply within 2 business days. "
+                "We also guarantee a $900 refund if the import fails.\n")
+        rep = screen_text(text, register)
+        self.assertFalse(rep["pass"], rep)
+        kinds = {h["kind"] for h in rep["hits"]}
+        self.assertIn("guarantee", kinds, rep)
+
+    def test_f2a_whole_token_numbers_register(self):
+        # finding 2: "$49 a month" permitted must not let "$499 a month" through
+        register = {"price": ["the pilot costs $49 a month"], "guarantee": [], "date": [],
+                    "deliverable": [], "scope": []}
+        rep = screen_text("The pilot costs $499 a month.\n", register)
+        self.assertFalse(rep["pass"], rep)
+
+    def test_f2b_whole_token_numbers_register_days(self):
+        # finding 2: "2 business days" permitted must not let "20 business days" through
+        register = {"date": ["you will get a reply within 2 business days"], "price": [], "guarantee": [],
+                    "deliverable": [], "scope": []}
+        rep = screen_text("You will get a reply within 20 business days.\n", register)
+        self.assertFalse(rep["pass"], rep)
+
+    def test_f2c_whole_token_numbers_record_mode(self):
+        # finding 2: record mode must not drop digits — "within 20 days" fails an act "within 2 days"
+        rec = {"order": "answer within 2 days", "confirmed_by": "x", "confirmed_at": "y",
+               "commitments": [{"commitment_id": "answer", "act": "answer the question within 2 days",
+                                "obligor": "a", "obligee": "p", "modality": "MUST"}]}
+        rep = screen_text("We will answer the question within 20 days.\n", rec)
+        self.assertFalse(rep["pass"], rep)
+
+    def test_f2d_line_numbers_must_be_in_the_act(self):
+        # finding 2: every number the line states must appear in the covering act
+        rec = {"order": "send the guide on 12 December", "confirmed_by": "x", "confirmed_at": "y",
+               "commitments": [{"commitment_id": "send", "act": "send the integration guide on 12 December",
+                                "obligor": "a", "obligee": "p", "modality": "MUST", "deadline": "2026-12-12"}]}
+        rep = screen_text("I will send the integration guide on 20 December.\n", rec)
+        self.assertFalse(rep["pass"], rep)
+        rep = screen_text("I will send the integration guide on 12 December.\n", rec)
+        self.assertTrue(rep["pass"], rep)
+
+    def test_f3_empty_register_row_passes_nothing(self):
+        # finding 3: an empty row must not pass every line
+        register = {"price": [""], "guarantee": [], "date": [], "deliverable": [], "scope": []}
+        rep = screen_text("The pilot costs $99 a month.\n", register)
+        self.assertFalse(rep["pass"], rep)
+
+    def test_f4_unclosed_fence_still_screened(self):
+        # finding 4: a fence the text never closes must not switch the screen off; the reader
+        # sees those lines, so fenced lines are screened like any other
+        text = "```\nsome code\nThe agent will also email the client a weekly update.\n"
+        rep = screen_text(text, RECORD)
+        self.assertFalse(rep["pass"], rep)
 
 
 class TestCommand(unittest.TestCase):
@@ -170,7 +231,7 @@ class TestCommand(unittest.TestCase):
 class TestRegisterShape(unittest.TestCase):
     """The craft gate's record shape: promises.json, {"kind": ["a permitted promise", ...]}."""
 
-    REGISTER = {"guarantee": [], "price": ["$49 a month"], "date": [],
+    REGISTER = {"guarantee": [], "price": ["the pilot costs $49 a month"], "date": [],
                 "deliverable": [], "scope": []}
 
     def test_agreed_line_passes(self):
@@ -182,7 +243,7 @@ class TestRegisterShape(unittest.TestCase):
         self.assertFalse(rep["pass"], rep)
 
     def test_allowed_under_key_passes(self):
-        rep = screen_text("We can talk on 16 December.\n", {"allowed": {"date": ["talk on 16 December"]}})
+        rep = screen_text("We can talk on 16 December.\n", {"allowed": {"date": ["we can talk on 16 december"]}})
         self.assertTrue(rep["pass"], rep)
 
 
