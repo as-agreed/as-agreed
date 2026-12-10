@@ -282,7 +282,7 @@ def classify(record: Dict[str, Any], receipts: Sequence[Dict[str, Any]], *, root
                                                              f"ran", not_reached=str(c.get(secure.DUE_KEY)))
         if row.get("status") == KEPT and _self_graded(c, row) and root and steps:  # ASAG-441: where the
             # agreed evidence is the file the step writes, code reads each kept value in that file on disk
-            disk = _on_disk(binding, steps, [x for s in steps for x, _ in last_call[s][1]], root)
+            disk = _on_disk(binding, steps, [x for s in steps for x, _ in last_call[s][1]], root, c)
             if disk:
                 row.update(grade="measured on disk", reason=f"checked on disk by code: {disk}")
         if row.get("status") == KEPT and _self_graded(c, row):  # the one rule (ASAG-439): an ungraded
@@ -306,12 +306,22 @@ def _strict(a: Any, b: Any) -> bool:
     return a == b
 
 
-def _on_disk(binding: Any, steps: Sequence[str], lines: Sequence[Dict[str, Any]], root: str) -> Optional[str]:
+def _on_disk(binding: Any, steps: Sequence[str], lines: Sequence[Dict[str, Any]], root: str,
+             carried: Optional[Mapping[str, Any]] = None) -> Optional[str]:
     """ASAG-441, the cornerstone's mechanism line 1: where the agreed evidence is the file a bound Write step
     names, code checks the value in the file. Each kept line of the steps' last calls must be a key of the one
     JSON file those steps write, on disk under the project now, holding exactly the value code checked against the
-    record at the call. Then the term is measured on disk; else None, and the agent's own words stay ungraded."""
+    record at the call. The file key is the one the record names for the field under `carried_by` (ASAG-443
+    item 7: the term's own name can differ from the key the write uses, as `limit.customer` carried by
+    `customer_id`); with no such name, the field's own last segment. Then the term is measured on disk; else
+    None, and the agent's own words stay ungraded."""
     from .hook import WRITTEN_MAX, _bound_files  # noqa: PLC0415 (hook imports outcome; loaded late)
+    raw = (carried or {}).get("carried_by") if isinstance(carried, Mapping) else None
+    if isinstance(raw, Mapping):
+        carried_map = {str(k): str(v) for k, v in raw.items()}  # the record's own form: field path -> key
+    else:
+        carried_map = {e.get("field"): e.get("key") for e in raw or []
+                       if isinstance(e, Mapping) and e.get("field") and e.get("key")}  # the serialized form
     steps_ = (binding or {}).get("steps") if isinstance(binding, dict) else None
     if not steps_ or not lines:
         return None
@@ -333,7 +343,8 @@ def _on_disk(binding: Any, steps: Sequence[str], lines: Sequence[Dict[str, Any]]
         return None
     found = []
     for x in lines:
-        key = str(x.get("field") or "").split(".", 1)[-1]
+        field = str(x.get("field") or "")
+        key = carried_map.get(field) or field.split(".", 1)[-1]
         if x.get("status") != KEPT or not key or key not in data or not _strict(data[key], x.get("value")):
             return None
         found.append(f"{key} {_value('', data[key])}")

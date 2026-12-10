@@ -2,6 +2,13 @@
 
 ## 0.4.1, 2026-12-10
 
+- A correct write carried under another key reads kept (ASAG-443). The disk check at the close now reads the key the record names under `carried_by`. Before, such a write read not proven.
+- A binding path that resolves outside the project is marked, and its terms read not secured. This covers a relative path such as `../elsewhere/refund.json`, as 0.4.0 did for an absolute one.
+- `show` names a binding key the engine never reads. It also marks a step that an earlier step of the same tool hides, since its check would not run.
+- `as-agreed mode --stage` without `--project` reads the current folder. Before, it crashed.
+- At 130 columns, a band label that does not fit its row moves whole onto the next line. This holds in Proactive, Ask me and Watch.
+- `/as-agreed:update` names the switch as Claude Code's menu does: "Turn on auto-update".
+- The headless marks are read the same way when a test runner is in the process. The test suite clears the marks of the session it runs in.
 
 ## 0.4.0, 2026-12-10
 

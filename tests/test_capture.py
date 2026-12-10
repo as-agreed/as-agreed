@@ -55,6 +55,15 @@ def bash(command):
     return {"session_id": "t", "tool_name": "Bash", "tool_input": {"command": command}}
 
 
+def setUpModule():
+    # ASAG-443: the suite runs wherever the host runs it, including an unattended session, and the
+    # library reads the ambient environment like any process — it never branches on a test runner.
+    # The host session's marks leave here; a test that needs one passes its own env (the Detection
+    # tests in test_headless own the mark semantics).
+    for _mark in ("CLAUDE_CODE_SESSION_ATTENDED", "AS_AGREED_HEADLESS"):
+        os.environ.pop(_mark, None)
+
+
 class Project(unittest.TestCase):
     """A copy of examples/capture in a temporary project folder."""
 
@@ -676,6 +685,112 @@ class DeadStepPaths(Project):
         self.assertIn("not secured", summary(dead))
         served = load(self.binding)["steps"][0]["binding"]["serves"]
         self.assertTrue(summary(dead).startswith(f"{len(served)} of 4"), summary(dead))
+
+
+class RelativeOutside(Project):
+    """ASAG-443 item 4 (a): a relative pattern that resolves outside the project root (`../elsewhere/…`) reads as
+    alive today; it is marked and its terms read not secured, exactly as an absolute path outside is (ASAG-438),
+    with the truthful wording (the hook still matches a call naming that path)."""
+
+    def outside(self, path):
+        b = load(self.binding)
+        b["steps"][0]["path"] = path
+        return b
+
+    def test_a_relative_pattern_outside_the_root_is_marked_like_an_absolute_one(self):
+        found = capture.binding_marks(self.rec(), self.outside("../elsewhere/refund.json"), root=self.dir)
+        self.assertEqual([(m.path, m.kind) for m in found], [("step 1", capture.BINDING)])
+        self.assertIn("outside the project", found[0].text)
+        self.assertNotIn("no call is checked there", found[0].text)  # truthful: the hook still matches such a call
+
+    def test_a_relative_pattern_that_stays_inside_is_not_marked(self):
+        # a climb that lands back inside the project is alive; so is an absolute path inside
+        self.assertEqual(capture.binding_marks(self.rec(), self.outside("sub/../outbox/booking.json"), root=self.dir), [])
+
+    def test_a_term_only_such_a_step_owes_is_not_secured(self):
+        b = self.outside("../elsewhere/refund.json")
+        served = load(self.binding)["steps"][0]["binding"]["serves"]
+        outside = "its step's path lies outside the project, so no file written in the project can match it"
+        self.assertEqual([cid for cid, what in secure.unsecured(self.rec(), b, root=self.dir) if what == outside],
+                         served)  # each term the outside step owes
+        alive = capture.show_lines(self.rec(), "record.json", load(self.binding), (), root=self.dir)
+        dead = capture.show_lines(self.rec(), "record.json", b, (), root=self.dir)
+        self.assertIn("All 4 terms are secured", next(ln for ln in alive if "secured" in ln))
+        self.assertIn("outside the project", " ".join(dead))
+        self.assertIn("not secured", next(ln for ln in dead if "secured" in ln))
+
+
+class UnknownBindingKeys(Project):
+    """ASAG-443 item 4 (b): a binding key the engine never reads is marked, naming the key, so a step that carries
+    one (`requires_check_before`, say) checks no less than it seems to but no more either: the library gives the key
+    no effect. The known keys are what the engine reads (secure.STEP_KEYS, secure.STEP_BINDING_KEYS,
+    secure.BINDING_KEYS)."""
+
+    def test_an_unknown_step_key_is_marked_by_name(self):
+        b = load(self.binding)
+        b["steps"][0]["requires_check_before"] = True
+        found = capture.binding_marks(self.rec(), b, root=self.dir)
+        self.assertEqual([(m.path, m.kind) for m in found], [("step 1", capture.BINDING)])
+        self.assertIn("requires_check_before", found[0].text)
+        self.assertIn("no effect", found[0].text)
+
+    def test_unknown_keys_on_the_binding_and_in_the_step_s_binding_are_marked(self):
+        b = load(self.binding)
+        b["escalate"] = "never"
+        b["steps"][0]["binding"]["requires_check_before"] = True
+        found = capture.binding_marks(self.rec(), b, root=self.dir)
+        self.assertEqual([(m.path, m.kind) for m in found],
+                         [("binding.json", capture.BINDING), ("step 1", capture.BINDING)])
+        self.assertIn("escalate", " ".join(m.text for m in found))
+        self.assertIn("requires_check_before", " ".join(m.text for m in found))
+
+    def test_known_keys_are_not_marked(self):
+        self.assertEqual(capture.binding_marks(self.rec(), load(self.binding), root=self.dir), [])
+
+
+class ShadowedSteps(Project):
+    """ASAG-443 item 4 (c): a step an earlier step of the same tool shadows is marked — the hook's finder reads the
+    steps in order and the first match takes the call, so the shadowed step's check never runs. Marked only where
+    the shadowing is provable: the same tool pattern, and an earlier path that covers every path this one takes
+    (the very same pattern, or no path at all)."""
+
+    def shadow(self, steps):
+        b = load(self.binding)
+        b["steps"] = steps
+        return b
+
+    def first(self, **over):
+        s = dict(load(self.binding)["steps"][0])
+        s.update(over)
+        return s
+
+    def test_a_step_with_the_earlier_step_s_tool_and_pattern_is_marked(self):
+        twin = self.first(binding={"serves": ["spend"], "kind": "mentions"})
+        found = capture.binding_marks(self.rec(), self.shadow([self.first(), twin]), root=self.dir)
+        self.assertEqual([(m.path, m.kind) for m in found], [("step 2", capture.BINDING)])
+        self.assertIn("step 1", found[0].text)
+        self.assertIn("never runs", found[0].text)
+
+    def test_an_earlier_step_with_no_path_takes_every_call_of_the_tool(self):
+        catch_all = self.first()
+        del catch_all["path"]
+        found = capture.binding_marks(self.rec(), self.shadow([catch_all, self.first()]), root=self.dir)
+        self.assertEqual([(m.path, m.kind) for m in found], [("step 2", capture.BINDING)])
+
+    def test_the_hand_off_tools_shadow_each_other(self):
+        found = capture.binding_marks(self.rec(), self.shadow([self.first(tool="Task"), self.first(tool="Agent")]),
+                                      root=self.dir)
+        self.assertEqual([(m.path, m.kind) for m in found], [("step 2", capture.BINDING)])
+
+    def test_nothing_is_marked_where_the_shadow_is_not_proved(self):
+        other = self.first(path="*/inbox/booking.json")  # a different path: either could take a call
+        self.assertEqual(capture.binding_marks(self.rec(), self.shadow([self.first(), other]), root=self.dir), [])
+        editor = self.first(tool="Edit")  # a different tool: the Write step is not proved to shadow the Edit step
+        self.assertEqual(capture.binding_marks(self.rec(), self.shadow([self.first(), editor]), root=self.dir), [])
+        dead = self.first(path=".../nowhere/booking.json")  # a dead step takes no call and shadows nothing
+        self.assertEqual([(m.path, m.kind) for m in capture.binding_marks(self.rec(), self.shadow([dead, other]),
+                                                                          root=self.dir)],
+                         [("step 1", capture.BINDING)])  # only the dead mark
 
 
 if __name__ == "__main__":

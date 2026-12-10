@@ -30,6 +30,15 @@ def hook_event(name):
     return json.loads((EXAMPLE / "events" / f"{name}.json").read_text())
 
 
+def setUpModule():
+    # ASAG-443: the suite runs wherever the host runs it, including an unattended session, and the
+    # library reads the ambient environment like any process — it never branches on a test runner.
+    # The host session's marks leave here; a test that needs one passes its own env (the Detection
+    # tests in test_headless own the mark semantics).
+    for _mark in ("CLAUDE_CODE_SESSION_ATTENDED", "AS_AGREED_HEADLESS"):
+        os.environ.pop(_mark, None)
+
+
 class Detection(unittest.TestCase):
     def test_the_env_signal_is_honoured(self):
         for v in ("1", "true", "YES", "on"):
@@ -45,6 +54,14 @@ class Detection(unittest.TestCase):
         self.assertFalse(hl.is_headless({}, {"CLAUDE_CODE_SESSION_ATTENDED": "1"}))
         self.assertFalse(hl.is_headless({}, {"CLAUDE_CODE_SESSION_ATTENDED": ""}))
         self.assertFalse(hl.is_headless({}, {}))
+
+    def test_with_no_env_passed_the_ambient_mark_is_read_even_under_a_test_runner(self):
+        """ASAG-443 (review round 3, finding 1): the library never branches on the test runner. With no env
+        passed it reads the ambient environment exactly as it does outside a test run."""
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ATTENDED": "0"}):
+            os.environ.pop("AS_AGREED_HEADLESS", None)
+            self.assertTrue(hl.is_headless({}))
+        self.assertFalse(hl.is_headless({}))  # paired guard: marks scrubbed from the suite, the session reads attended
 
     def test_dont_ask_is_a_session_that_cannot_ask(self):
         self.assertTrue(hl.is_headless({"permission_mode": "dontAsk"}, {}))

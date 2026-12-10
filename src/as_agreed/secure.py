@@ -26,10 +26,71 @@ import os
 from .grades import JUDGMENT, OWN_WORDS, grade_in_text
 
 __all__ = ["complete", "missing_lines", "filled_lines", "JUDGE_AT_END", "DUE_KEY", "END", "step_name", "carried_keys", "field_keys", "hop_view", "STICKY", "proof_route", "plain_route", "ROWS_ON_FILE", "ROW_CHECKS", "due_step", "owed_at", "unsecured",
-           "setting_text", "term_lines", "summary_line", "refusal_text", "LABELS"]
+           "setting_text", "term_lines", "summary_line", "refusal_text", "LABELS",
+           "HANDOFF_TOOLS", "tool_matches", "anchored", "STEP_KEYS", "STEP_BINDING_KEYS", "BINDING_KEYS", "shadows"]
 
 DUE_KEY, END = "due", "end"
 BINDING_MODALITIES = ("MUST", "MUST_NOT")
+
+# Claude Code's tool that hands work to a subagent: named Task before, Agent now; a step names either (ASAG-301).
+# Here so `show` can prove shadowing against the same match the hook makes (ASAG-443); hook.py reads this tuple.
+HANDOFF_TOOLS = ("Task", "Agent")
+
+
+def tool_matches(tool: str, pattern: str) -> bool:
+    """Whether a call's tool name is a step's `tool` pattern (hook.py's finder; ASAG-443): shell-style on the name,
+    and the hand-off tools match each other — a call of either is a hand-off whatever the step names."""
+    import fnmatch
+    if tool in HANDOFF_TOOLS and pattern in HANDOFF_TOOLS:
+        return True
+    return fnmatch.fnmatchcase(tool, pattern)
+
+
+def anchored(pattern: str, root: str) -> str:
+    """A binding path as the hook compares it (ASAG-438; moved here from hook.py, ASAG-443, so `show` proves
+    shadowing against the same comparison): an absolute or */-led pattern as written, any other relative pattern read
+    from the project folder, the way the hook reads a call's file path. The root joins in escaped (ASAG-438, review
+    1): a folder named on fnmatch's own account (`app [v2]`) matches literally."""
+    import glob
+    if os.path.isabs(pattern) or pattern.startswith(("*/", "**/")):
+        return pattern
+    return os.path.normpath(os.path.join(glob.escape(root), pattern))
+
+
+# The keys the engine reads on each part of the binding (ASAG-443); a key outside these gives it no effect, and
+# `show` says so. A step's keys hook.py reads (the finder, the delivery, the end-of-turn finder) and step_name
+# names; the step's own binding's keys are the ones due.Due checks (KEYS); the binding's own keys hook.py reads
+# (the finder, the baseline).
+STEP_KEYS = ("name", "tool", "path", "json", "binding")
+STEP_BINDING_KEYS = ("serves", "kind", "author", "recipient")
+BINDING_KEYS = ("steps", "baseline_minutes")
+
+
+def shadows(steps: List[Dict[str, Any]], root: Optional[str] = None) -> List[Tuple[int, int]]:
+    """(earlier, later), counted from 0, for each step an earlier step provably shadows (ASAG-443): the hook's finder
+    reads the steps in order and the first match takes the call, so a shadowed step's check never runs. Proved only
+    where it is sure: the same tool — equal patterns, the hand-off pair, or the catch-all `*` — and a path the
+    earlier step covers: no path at all (it takes every call of its tool), or the very same pattern, anchored when
+    the root is known. Two wildcards are not compared: which fnmatch pattern covers which is not proved here, so no
+    step is marked on it. A step whose path can never match a project file (`dead_path_why`) neither shadows nor is
+    marked: it keeps its dead mark, and it takes no call for another step to lose."""
+    out: List[Tuple[int, int]] = []
+    takers: List[Tuple[int, str, Optional[str]]] = []  # (index, tool pattern, path pattern; None takes every call)
+    for i, s in enumerate(steps):
+        if not isinstance(s, dict):
+            continue
+        tool = str(s.get("tool", ""))
+        raw = s.get("path")
+        if not tool or dead_path_why(raw, root):  # no tool pattern matches no call; a dead step takes no call
+            continue
+        mine = None if not raw else (anchored(str(raw), root) if root else str(raw))  # the finder's own test: no path
+        for j, ttool, theirs in takers:
+            same_tool = ttool == tool or ttool == "*" or (ttool in HANDOFF_TOOLS and tool in HANDOFF_TOOLS)
+            if same_tool and (theirs is None or (mine is not None and mine == theirs)):
+                out.append((j, i))
+                break
+        takers.append((i, tool, mine))
+    return out
 
 
 def _steps(binding: Any) -> List[Dict[str, Any]]:
@@ -292,24 +353,30 @@ DEAD_STEP_OUTSIDE = "its step's path lies outside the project, so no file writte
 def dead_path_why(pattern: Any, root: Optional[str] = None) -> Optional[str]:
     """Why a binding step's path can never match a project file (ASAG-438), or None: `"..."` — the pattern holds
     `...`, which fnmatch reads as a literal name no project file carries, and no call ever matches; `"outside"` —
-    with the project root known, the pattern is absolute and lies outside the root. There the hook still matches a
-    call that names that exact path, but no file written inside the project can ever prove the term (review 3). A
-    relative pattern is read from the root by the hook (ASAG-438), so it can match; with no root an absolute path is
-    not judged."""
+    with the project root known, the pattern resolves outside the root (ASAG-443): an absolute path outside it, or a
+    relative one that climbs out (`../elsewhere/…`), read from the root the way the hook reads it. There the hook
+    still matches a call that names that exact path, but no file written inside the project can ever prove the term
+    (review 3). A `*/`-led pattern is not judged here: it can still match files in the project, and files outside it
+    too; with no root an absolute or climbing path is not judged either."""
     p = str(pattern or "").strip()
     if not p:
         return None
     if "..." in p:
         return "..."
-    if root and os.path.isabs(p):
-        base = os.path.normpath(os.path.abspath(root))
-        try:
-            outside = os.path.commonpath([base, os.path.normpath(p)]) != base
-        except ValueError:  # different drives: never the same tree
-            outside = True
-        if outside:
-            return "outside"
-    return None
+    if not root:
+        return None
+    base = os.path.normpath(os.path.abspath(root))
+    if os.path.isabs(p):
+        resolved = os.path.normpath(p)
+    elif p.startswith(("*/", "**/")):
+        return None
+    else:
+        resolved = os.path.normpath(os.path.join(base, p))
+    try:
+        outside = os.path.commonpath([base, resolved]) != base
+    except ValueError:  # different drives: never the same tree
+        outside = True
+    return "outside" if outside else None
 
 
 def _owing_steps(c: Dict[str, Any], binding: Any) -> List[Dict[str, Any]]:
