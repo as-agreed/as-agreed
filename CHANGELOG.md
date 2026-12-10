@@ -3,13 +3,13 @@
 ## 0.4.0 (batch, not released)
 
 - The map says what its counts are. The page on sending a map and the text gate in `docs/reference.md` carry a label. A word list reads each claim's status, and no second reader has checked that list. So the counts show where to look; they are not a measurement (ASAG-429). The page's sentences are shorter, to pass the public word check.
-- A term the record forbids is named as a prohibition everywhere it is named: the band's lines, the Board's head sentence, drawing, table and the line it offers to type all read "Pay the refund (must not)" for a MUST_NOT act — the walk had a must-not shown as its opposite, telling the person to type the opposite (ASAG-423). The Statement's own wording is now the one wording, through one function.
-- The close keeps the version, update and two-copies lines in band.json, and the band redraws when the turn ends: the close's own line ("Nothing waits on you", the cleared holds) draws without the person typing first.
-- The two-copies line wraps instead of being cut, so the update commands can be read and acted on at 130 columns.
-- A close with holds reads "Done. Held 2 of 4 — the steps stopped before the change took effect; nothing went through.", singular and plural right; it no longer reads "Of 1 terms, none finished kept".
-- A headless session's `show` offers no confirm: it says the session cannot ask a person, runs as Watch, and the record is confirmed in a session that can ask.
+- A term the record forbids is named as a prohibition wherever it shows (ASAG-423). The band and the Board read "Pay the refund (must not)". So does the line the Board offers to type. The walk had found a must-not shown as its opposite. The Statement's wording is now the one wording.
+- The close keeps the version, update and two-copies lines in band.json. The band redraws when the turn ends. So the close's own line, such as "Nothing waits on you", shows without the person typing first.
+- The two-copies line wraps instead of being cut. At 130 columns, the update commands can be read in full.
+- A close with holds reads "Done. Held 2 of 4". It adds that the steps stopped before the change took effect, and nothing went through. It no longer reads "Of 1 terms, none finished kept".
+- A headless session's `show` offers no confirm. It says the session cannot ask a person and runs as Watch. The record is confirmed in a session that can ask.
 
-- The verdicts measure what was owed, not what the agent said (ASAG-427). Each verdict carries a grade of its evidence. A self-report with no grade never reads kept: it reads not proven.
+- The verdicts measure what was owed, not what the agent said (ASAG-427). Each verdict carries a grade of its evidence. A self-report with no grade reads not proven, not kept.
 - A value left out reads not proven, or held where the step was stopped. It stays lost when an earlier call delivered it.
 - A file is found only under its exact name, letter case included. A folder that cannot be listed grades unchecked. A link with the right name that leads nowhere is not the file.
 - The claim gate's counts are hidden, with a flag, while its rate of firing says nothing. Every ledger row carries the release version.
