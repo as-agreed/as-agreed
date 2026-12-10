@@ -290,8 +290,9 @@ NOT_FOUND = ("the call runs a command, and no JSON file it names under the proje
 
 def _named_files(command: str, base: str, root: str) -> List[str]:
     """The files a command names that exist under `root`, in the order named: each word of the command (shell
-    quoting undone; a `--flag=value` or `<file` read as its value), made absolute from `base`. A file outside the
-    project, a folder or a missing path is skipped (ASAG-338)."""
+    quoting undone; a `--flag=value` read as its value, a word's shell punctuation (`;`, `&`, `|`, `<`, `>`) stripped,
+    so `cat work/instruction.json; ls ledger.jsonl` still names the file). A file outside the project, a folder or a
+    missing path is skipped (ASAG-338; ASAG-338 milestone 2026-12-10)."""
     import shlex
     try:
         words = shlex.split(command, comments=False, posix=True)
@@ -300,7 +301,7 @@ def _named_files(command: str, base: str, root: str) -> List[str]:
     top = os.path.realpath(root)
     out: List[str] = []
     for w in words:
-        w = w.split("=", 1)[1] if w.startswith("-") and "=" in w else w.lstrip("<")
+        w = w.split("=", 1)[1] if w.startswith("-") and "=" in w else w.strip(";&|<>")
         if not w or w.startswith("-"):
             continue
         p = os.path.realpath(w if os.path.isabs(w) else os.path.join(base, w))
@@ -320,8 +321,15 @@ def _command_delivery(step: Dict[str, Any], tool: str, tool_input: Dict[str, Any
     command = tool_input.get("command")
     if tool in WRITE_TOOLS or tool in HANDOFF_TOOLS or step.get("json") or not isinstance(command, str):
         return False, None
+    return True, _read_json_files(_named_files(command, base, root))
+
+
+def _read_json_files(paths: List[str]) -> Optional[Dict[str, Any]]:
+    """The delivery read from the files a command names, or None: each file that reads as a JSON object, or as a list
+    of JSON objects, counts; objects are joined, the first file naming a key wins; a list is used only when it is the
+    one file read (ASAG-338)."""
     found: List[Any] = []
-    for p in _named_files(command, base, root):
+    for p in paths:
         try:
             if os.path.getsize(p) > FILE_READ_MAX:
                 continue
@@ -332,14 +340,28 @@ def _command_delivery(step: Dict[str, Any], tool: str, tool_input: Dict[str, Any
         if isinstance(value, dict) or (isinstance(value, list) and value and all(isinstance(r, dict) for r in value)):
             found.append(value)
     if not found:
-        return True, None
+        return None
     if len(found) == 1 and isinstance(found[0], list):
-        return True, {"values": _undotted(found[0])}
+        return {"values": _undotted(found[0])}
     joined: Dict[str, Any] = {}
     for value in found:
         for k, v in (value.items() if isinstance(value, dict) else ()):
             joined.setdefault(k, v)
-    return True, delivery_of(_undotted(joined))
+    return delivery_of(_undotted(joined))
+
+
+def _holds_owed_key(outputs: Any, commitments: List[Any], owed: Sequence[str]) -> bool:
+    """True when the delivery holds a carried key of a term this step owes."""
+    want = {str(i) for i in owed}
+    keys = set()
+    for c in commitments or []:
+        if isinstance(c, dict) and str(c.get("commitment_id")) in want:
+            cb = c.get("carried_by")
+            if isinstance(cb, dict):
+                keys.update(str(v) for v in cb.values() if isinstance(v, str))
+    rows = outputs if isinstance(outputs, list) else [outputs]
+    held = {str(k) for r in rows if isinstance(r, dict) for k in r}
+    return bool(keys & held)
 
 
 def _unfound(verdicts: List[Any]) -> List[Any]:
@@ -525,11 +547,23 @@ def _checked(event: Dict[str, Any], root: str, call: int, rows_out: Optional[Lis
     # (secure.py; D-398, ASAG-262)
     base = str(event.get("cwd") or "")
     base = base if os.path.isabs(base) and os.path.isdir(base) else root
-    command, from_files = _command_delivery(step, tool, tool_input, base, root)
-    not_found = command  # a value a command's files do not hold stays unchecked, never lost (ASAG-338)
-    try:
-        delivery = from_files if from_files is not None else _outputs(step, tool_input)
-    except Exception as e:  # refused by `main` (exit 2), with its one receipt line first (ASAG-295)
+    raw_command = tool_input.get("command")
+    command = raw_command if isinstance(raw_command, str) and tool not in WRITE_TOOLS \
+        and tool not in HANDOFF_TOOLS else None
+    _, from_files = _command_delivery(step, tool, tool_input, base, root)
+    delivery: Optional[Dict[str, Any]] = from_files
+    read_error: Optional[BaseException] = None
+    if delivery is None:
+        try:
+            delivery = _outputs(step, tool_input)
+        except Exception as e:  # a command step still reads the files its command names (ASAG-338, 2026-12-10)
+            if command:
+                from_files = _read_json_files(_named_files(command, base, root))
+                delivery = from_files  # the command names the file even when the step's own JSON field does not
+            if delivery is None:
+                read_error = e
+    if read_error is not None:  # refused by `main` (exit 2), with its one receipt line first (ASAG-295)
+        e = read_error
         if info is not None:
             owed, view = secure.hop_view(rec, step, index)
             name = secure.step_name(step, index)
@@ -546,6 +580,10 @@ def _checked(event: Dict[str, Any], root: str, call: int, rows_out: Optional[Lis
     steps = conf.get("steps") or []
     owed, rec = secure.hop_view(rec, step, index, outputs=outputs, last=index == len(steps) - 1, binding=conf,
                                 arrived=_arrived(root, event.get("session_id"), found, rec))
+    # a value the command's files do not hold is not found, never lost (ASAG-338) — unless the files were read and
+    # hold another owed term's carried key: then the read file is the step's delivery, and a key it does not hold is
+    # a drop at this step (ASAG-338, 2026-12-10)
+    not_found = bool(command) and not _holds_owed_key(outputs, rec.get("commitments") or [], owed)
     owed = owed + _deferred(root, event.get("session_id"), found, owed)  # left after a write: measured here
     agreed = ab.register(str(rec.get("order") or ""),
                          [ab.Commitment.from_mapping(engine_view(c)) for c in rec["commitments"]],

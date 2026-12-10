@@ -1,5 +1,9 @@
 # Changes
 
+## 0.3.10 (batch, not released)
+
+- A step that runs a script on a file is checked on that file. A call such as `python3 pay.py work/instruction.json` is read from the JSON file it names. This holds even when the binding says the values are in the command. A file name glued to `;` or `&&` is still found. A value the file lacks reads lost at that step when the file holds the other owed values. It no longer reads unchecked.
+
 ## 0.3.9, 2026-12-10
 
 
