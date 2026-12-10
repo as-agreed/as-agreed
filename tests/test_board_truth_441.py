@@ -174,7 +174,7 @@ class StopRecordsTheAnswer(unittest.TestCase):
         self.case.setUp()
         self.addCleanup(self.case.tearDown)
 
-    def run_refused(self, result):
+    def run_refused(self, result, correct_after=False):
         from test_secure_outcome import event
         c = self.case
         rec = c.rec()
@@ -185,6 +185,11 @@ class StopRecordsTheAnswer(unittest.TestCase):
         ev = event("pay-widened")
         ev["tool_use_id"] = "tu1"
         c.call(ev)
+        if correct_after:  # the agent tries again with the agreed value, and that call runs
+            ok = event("pay-faithful")
+            ok["tool_use_id"] = "tu2"
+            c.call(ok)
+            c.call(dict(ok, hook_event_name="PostToolUse", tool_response={"success": True}))
         transcript = os.path.join(c.dir, "transcript.jsonl")
         with open(transcript, "w", encoding="utf-8") as f:
             f.write(json.dumps({"type": "user", "message": {"role": "user", "content": [
@@ -196,7 +201,15 @@ class StopRecordsTheAnswer(unittest.TestCase):
         asked = [r for r in rows if r.get("tool_use_id") == "tu1"]
         terms = outcome.classify(c.rec(), rows, root=c.dir, binding=c.binding())
         page = Path(c.run_dir(), "statement.html").read_text(encoding="utf-8")
+        self.ledger = band.read_rows(os.path.join(c.run_dir(), "ledger.jsonl"))
+        self.board = band.board_html(self.ledger, record=c.rec(), binding=c.binding(), end=terms)
+        self.band = band.state(self.ledger, record=c.rec(), binding=c.binding(), end=terms)
         return asked, terms[1], page
+
+    def amount_says(self):
+        """What the Board says of the payment's amount: never that a change went out."""
+        for false in ("went out", "Changed and not held (widened)"):
+            self.assertNotIn(false, self.board)
 
     def test_a_refusal_is_recorded_as_no_and_reads_held(self):
         asked, x, page = self.run_refused("The user doesn't want to proceed with this tool use. The tool use was "
@@ -207,11 +220,56 @@ class StopRecordsTheAnswer(unittest.TestCase):
                                           "tool_use_id", "receipt", "answer"}, set())
         self.assertEqual(x["status"], "held")  # the step's only call was refused: it never took effect
         self.assertIn('data-changed="0"', page)
+        # review round 1, finding 1: the Board and the band read the No too, from the ledger's answer row
+        self.assertIn({"kind": "answer", "answer": "no"},
+                      [{k: r.get(k) for k in ("kind", "answer")} for r in self.ledger if r.get("kind") == "answer"])
+        self.amount_says()
+        self.assertIn("would have gone out", self.board)
+        self.assertIn("Stopped before it took effect.", self.board)
+        self.assertIn("held 1", self.band["labels"])
+
+    def test_a_refusal_then_a_correct_call_never_reads_as_a_loss(self):
+        asked, x, _ = self.run_refused("The user doesn't want to proceed with this tool use.", correct_after=True)
+        self.assertEqual([r.get(outcome.ANSWER) for r in asked], ["no"])
+        self.assertNotEqual(x["status"], "changed")
+        self.amount_says()
+        self.assertNotIn("A value changed", self.board)
+
+    def test_a_failed_call_that_says_rejected_is_not_the_persons_no(self):
+        # review round 1, finding 2: the person allowed it, and the tool failed with "rejected" in its error
+        asked, x, _ = self.run_refused("Error: HTTP 422: the payment was rejected by the bank")
+        self.assertEqual([r.get(outcome.ANSWER) for r in asked], [None])
+        self.assertEqual(x["status"], "not proven")
+        self.assertNotIn("you answered No", self.board)
+        self.assertEqual([r for r in self.ledger if r.get("kind") == "answer"], [])
 
     def test_another_error_is_not_an_answer(self):
         asked, x, _ = self.run_refused("Error writing file: permission denied")
         self.assertEqual([r.get(outcome.ANSWER) for r in asked], [None])
         self.assertEqual(x["status"], "not proven")
+
+
+class HookLineAtAPendingAsk(unittest.TestCase):
+    """Review round 1, finding 3: at the ask, before any answer, nothing has changed: the line printed at the call
+    reads the term held, never "changed and not held"; once the person allows it, the change reads as one."""
+
+    def rows(self):
+        return band.read_rows(str(FIX.joinpath("refused-95", "ledger.jsonl")))
+
+    def test_the_hook_line_at_the_ask_reads_held(self):
+        from as_agreed.hold import flag
+        rows = self.rows()
+        for line in (flag(rows)[0], flag(rows, record=load("refused-95", "record"),
+                                         binding=load("refused-95", "binding"))[0]):
+            self.assertNotIn("changed and not held", line)
+            self.assertIn("1 held", line)
+
+    def test_an_allowed_ask_reads_changed(self):
+        from as_agreed.hold import flag
+        rows = self.rows()
+        link = next(r["link"] for r in rows if r.get("kind") == "mode" and r.get("action") == "ask")
+        line = flag(rows + [{"kind": "answer", "link": link, "answer": "yes"}])[0]
+        self.assertIn("1 changed and not held", line)
 
 
 if __name__ == "__main__":

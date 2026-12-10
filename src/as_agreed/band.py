@@ -90,6 +90,8 @@ def by_record(rows: Sequence[Mapping[str, Any]], record: Mapping[str, Any], bind
             elif st in ("changed", "lost"):
                 status = "held" if x.get("held") else "changed and not held"
                 text = str(x.get("reason") or st)
+            elif st == "held":  # ASAG-441: the close read it held (a hold, or the person's No): held on the band
+                status, text = "held", "held: the step was stopped before the change took effect"
             elif x.get("arrived") == "not run" or (x.get("where") and x.get("reason")):
                 status, text = "unchecked", f"unchecked: {x.get('reason')}"
             else:
@@ -778,6 +780,8 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
             at[(key, ln)] = r
     stopped = {r.get("link"): not r.get("passed") for r in rows
                if r.get("kind") == "hold" and (r.get("policy") or {}).get("on_loss") == "hold"}
+    from .hold import asked_not_allowed
+    stopped.update({ln: True for ln in asked_not_allowed(rows)})  # ASAG-441: a call not allowed did not pass
 
     finals = {str(x.get("commitment_id")): x for x in end or ()}
     for key, r in t.last.items():  # ASAG-441: the call the person answered No at was stopped, not passed

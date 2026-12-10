@@ -934,14 +934,52 @@ def _mark_ran(event: Dict[str, Any], root: str, record: Optional[str]) -> None:
             out.append(x)
         if hit:
             _replace(run, "receipts.jsonl", "".join(x + "\n" for x in out))
+    if hit:
+        _ledger_answers(root, event.get("session_id"), record, {_call_no(r) for r in _asked_rows(out, {tid})}, "yes")
 
 
-REFUSED_WORDS = ("doesn't want to proceed", "was rejected")  # Claude Code's tool result for a No at its ask
+def _asked_rows(lines: List[str], tids: set) -> List[Dict[str, Any]]:
+    rows = []
+    for x in lines:
+        try:
+            row = json.loads(x)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and str(row.get("tool_use_id") or "") in tids and row.get("decision") == "ask":
+            rows.append(row)
+    return rows
+
+
+def _call_no(row: Dict[str, Any]) -> Optional[int]:
+    return row.get("call") if isinstance(row.get("call"), int) else None
+
+
+def _ledger_answers(root: str, session: Any, record: Optional[str], calls: set, answer: str) -> None:
+    """ASAG-441: the person's answer at each asked call, as a ledger row holding the value only
+    ({"kind": "answer", "link", "answer"}), on the ledger link of that call (the mode row that asked it). The
+    ledger's readers (the band, the Board, the hook line) then read a refused or unanswered ask as held, and an
+    allowed one as a change that went on (`hold.asked_not_allowed`)."""
+    from . import band
+    from .band import _call_of
+    from .hold import ANSWER_KIND
+    calls = {c for c in calls if c is not None}
+    if not calls:
+        return
+    prior = band.run_rows(root, session, record=record)
+    done = {r.get("link") for r in prior if r.get("kind") == ANSWER_KIND}
+    links = [r.get("link") for r in prior if r.get("kind") == "mode" and r.get("action") == "ask"
+             and _call_of(r.get("link")) in calls and r.get("link") not in done]
+    if links:
+        band.write_run(root, session, [{"kind": ANSWER_KIND, "link": ln, "answer": answer}
+                                       for ln in dict.fromkeys(links)], record=record)
+
+
+REFUSED = "The user doesn't want to proceed with this tool use"  # how Claude Code's result for a No begins
 
 
 def _refused_ids(transcript: Any, wanted: set) -> set:
     """The tool_use_ids among `wanted` whose tool result in the session's transcript is Claude Code's refusal (an
-    error result in its own words, REFUSED_WORDS): the person answered No at the ask. Structured fields only, read
+    error result that begins with its own words, REFUSED): the person answered No at the ask. Structured fields only, read
     by code; a transcript that cannot be read gives nothing, and the call stays not proven."""
     out: set = set()
     if not wanted or not isinstance(transcript, str) or not transcript or not os.path.isfile(transcript):
@@ -962,7 +1000,7 @@ def _refused_ids(transcript: Any, wanted: set) -> set:
                     body = blk.get("content")
                     text = body if isinstance(body, str) else " ".join(
                         str(x.get("text") or "") for x in body or [] if isinstance(x, dict))
-                    if any(w in text for w in REFUSED_WORDS):
+                    if text.lstrip().startswith(REFUSED):
                         out.add(blk["tool_use_id"])
     except OSError:
         return set()
@@ -1007,6 +1045,8 @@ def _mark_refused(root: str, session: Any, record: Optional[str], transcript: An
             out.append(x)
         if hit:
             _replace(run, "receipts.jsonl", "".join(x + "\n" for x in out))
+    if hit:
+        _ledger_answers(root, session, record, {_call_no(r) for r in _asked_rows(out, refused)}, "no")
     return hit
 
 
