@@ -102,6 +102,27 @@ class EscThenAllow(unittest.TestCase):
         self.assertIn("Statement", out)
         self.assertNotIn("Paused", out)
 
+    def test_the_allowing_call_tells_the_model_the_confirm_landed(self):
+        """Review round 1 (ASAG-443 item 3): the person-facing systemMessage shows after the agent has already
+        answered, and the person, not the model, reads it. At the allowing call itself the hook tells the model,
+        through hookSpecificOutput.additionalContext: the record is confirmed now, and any `as-agreed show`
+        output it read earlier is older."""
+        self.assertEqual(self.decision(self.call(event("faithful", tool_use_id="toolu_E1")))[0], "ask")
+        from as_agreed import hook as h
+        with mock.patch.object(h.time, "time", return_value=h.time.time() + h.ASK_MOMENT + 1):
+            self.assertEqual(self.decision(self.call(event("faithful", tool_use_id="toolu_E2")))[0], "ask")
+        out = self.post(event("faithful", tool_use_id="toolu_E2"))
+        ctx = ((out or {}).get("hookSpecificOutput") or {}).get("additionalContext") or ""
+        self.assertIn("confirmed", ctx)
+        self.assertIn("show", ctx)  # the older show output is named as older
+        self.assertIn(self.rec()["confirmed_by"], ctx)
+
+    def test_another_call_after_the_allow_carries_no_second_context(self):
+        """One Allow, one notice: a later PostToolUse on the confirmed record adds nothing."""
+        self.esc_then_allow()
+        out = self.post(event("faithful", tool_use_id="toolu_E3"))
+        self.assertIsNone(((out or {}).get("hookSpecificOutput") or {}).get("additionalContext"))
+
     def test_a_turn_that_ends_on_a_draft_still_says_paused(self):
         """No confirm yet: the paused line is the turn's last word, unchanged."""
         self.assertEqual(self.decision(self.call(event("faithful", tool_use_id="toolu_E4")))[0], "ask")
