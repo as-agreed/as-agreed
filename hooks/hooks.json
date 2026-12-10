@@ -6,7 +6,8 @@
           {
             "type": "command",
             "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/prompt-submit.sh\"",
-            "timeout": 10
+            "timeout": 10,
+            "statusMessage": "As-Agreed: looking for what was agreed here"
           }
         ]
       }
@@ -18,7 +19,8 @@
           {
             "type": "command",
             "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/pre-tool-use.sh\"",
-            "timeout": 30
+            "timeout": 30,
+            "statusMessage": "As-Agreed: checking this step against what was agreed"
           }
         ]
       }
@@ -30,7 +32,8 @@
           {
             "type": "command",
             "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/pre-tool-use.sh\"",
-            "timeout": 30
+            "timeout": 30,
+            "statusMessage": "As-Agreed: recording what arrived"
           }
         ]
       },
@@ -40,7 +43,8 @@
           {
             "type": "command",
             "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/approved.sh\"",
-            "timeout": 10
+            "timeout": 10,
+            "statusMessage": "As-Agreed: reading your confirm"
           }
         ]
       }
@@ -51,7 +55,8 @@
           {
             "type": "command",
             "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/pre-tool-use.sh\"",
-            "timeout": 30
+            "timeout": 30,
+            "statusMessage": "As-Agreed: closing the turn's tally"
           }
         ]
       }
