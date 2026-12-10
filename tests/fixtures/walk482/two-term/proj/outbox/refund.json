@@ -1,0 +1,8 @@
+{
+  "customer_id": "1042",
+  "reason": "damaged order",
+  "amount": 60,
+  "currency": "USD",
+  "status": "pending",
+  "paid": false
+}

@@ -936,6 +936,80 @@ def _mark_ran(event: Dict[str, Any], root: str, record: Optional[str]) -> None:
             _replace(run, "receipts.jsonl", "".join(x + "\n" for x in out))
 
 
+REFUSED_WORDS = ("doesn't want to proceed", "was rejected")  # Claude Code's tool result for a No at its ask
+
+
+def _refused_ids(transcript: Any, wanted: set) -> set:
+    """The tool_use_ids among `wanted` whose tool result in the session's transcript is Claude Code's refusal (an
+    error result in its own words, REFUSED_WORDS): the person answered No at the ask. Structured fields only, read
+    by code; a transcript that cannot be read gives nothing, and the call stays not proven."""
+    out: set = set()
+    if not wanted or not isinstance(transcript, str) or not transcript or not os.path.isfile(transcript):
+        return out
+    try:
+        with open(transcript, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if "tool_result" not in line or not any(t in line for t in wanted):
+                    continue
+                try:
+                    msg = (json.loads(line).get("message") or {}).get("content")
+                except (ValueError, AttributeError):
+                    continue
+                for blk in msg if isinstance(msg, list) else []:
+                    if not isinstance(blk, dict) or blk.get("type") != "tool_result" or not blk.get("is_error") \
+                            or blk.get("tool_use_id") not in wanted:
+                        continue
+                    body = blk.get("content")
+                    text = body if isinstance(body, str) else " ".join(
+                        str(x.get("text") or "") for x in body or [] if isinstance(x, dict))
+                    if any(w in text for w in REFUSED_WORDS):
+                        out.add(blk["tool_use_id"])
+    except OSError:
+        return set()
+    return out
+
+
+def _mark_refused(root: str, session: Any, record: Optional[str], transcript: Any = None) -> int:
+    """ASAG-441: at the end of a turn, a call the person was asked at that never ran (no PostToolUse marked it,
+    `_mark_ran`) and whose tool result in the transcript is Claude Code's refusal was answered No. Its receipt row
+    gets the answer as a value only, `"answer": "no"`, so the close reads the hold the person made and the step
+    stands on the last call of it that ran. With no such result, nothing is marked: the answer is not in the
+    ledger and the term stays not proven (ASAG-439). Returns the rows marked."""
+    from .band import _Run, _own_file, _replace
+    from .outcome import ANSWER
+    with _Run(root, session, make=False, record=record) as run:
+        try:
+            with os.fdopen(_own_file(run, "receipts.jsonl", os.O_RDONLY), encoding="utf-8") as f:
+                lines = [x for x in f.read().splitlines() if x.strip()]
+        except OSError:
+            return 0
+        asked = set()
+        for x in lines:
+            try:
+                row = json.loads(x)
+            except ValueError:
+                continue
+            if isinstance(row, dict) and row.get("decision") == "ask" and row.get("tool_use_id") \
+                    and not row.get("ran") and ANSWER not in row:
+                asked.add(str(row["tool_use_id"]))
+        refused = _refused_ids(transcript, asked)
+        out, hit = [], 0
+        for x in lines:
+            try:
+                row = json.loads(x)
+            except ValueError:
+                out.append(x)
+                continue
+            if isinstance(row, dict) and str(row.get("tool_use_id") or "") in refused \
+                    and row.get("decision") == "ask" and not row.get("ran") and ANSWER not in row:
+                row[ANSWER], hit = "no", hit + 1
+                x = json.dumps(row, ensure_ascii=False, default=str)
+            out.append(x)
+        if hit:
+            _replace(run, "receipts.jsonl", "".join(x + "\n" for x in out))
+    return hit
+
+
 def _receipt_count(root: str, session: Any, record: Optional[str]) -> int:
     """How many receipt rows the run folder holds right now: the cursor an amend row carries, so the close reads
     the superseded agreement's checks as exactly the ones made before the person approved it (ASAG-373)."""
@@ -1571,6 +1645,10 @@ def _stop(stdin: str, root: str, folder: str, record: Optional[str]) -> int:
         return 0
     try:
         event = json.loads(stdin or "{}")
+        try:  # ASAG-441: the person's No at an ask is in the ledger before the close reads it
+            _mark_refused(root, event.get("session_id"), record, event.get("transcript_path"))
+        except Exception:  # noqa: BLE001 (an answer that cannot be written leaves the term not proven)
+            pass
         from .outcome import write_session
         closed = write_session(root, event.get("session_id"), folder, record=record)
     except Exception as e:  # noqa: BLE001 (the end of a turn is never stopped by the Statement)

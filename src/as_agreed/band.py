@@ -593,6 +593,15 @@ def move_part(rows: Iterable[Mapping[str, Any]], record: Optional[Mapping[str, A
     cs = _commitments(rows)
     terms = list(t.last.keys())
     n = len(terms)
+    # ASAG-441: after the close, every term the close reads not proven waits on the person, a term no step's
+    # value carried included (a must-not only the person judges, "Do not pay"); the count is of terms, as the
+    # headline's
+    end_open = []
+    if end is not None:
+        listed = {str(r.get("unit")) for r in open_list}
+        end_open = [x for x in end if isinstance(x, Mapping) and x.get("status") == NOT_PROVEN
+                    and str(x.get("commitment_id")) not in listed]
+        n = len([x for x in end if isinstance(x, Mapping)]) or n
     units = list(dict.fromkeys(u for u, _ in terms))
     many = len(units) > 1
     links: List[Any] = []  # the steps in the order they first ran, as the drawing numbers them
@@ -670,15 +679,21 @@ def move_part(rows: Iterable[Mapping[str, Any]], record: Optional[Mapping[str, A
                       f"{term_of(key)}: what arrived ({arrived_of(r)}) is right — agree it and update the record"]
         waits = '<ul class="waits">' + "".join(li) + "</ul>"
         nxt = " or ".join(say(x) for x in nexts)
-    elif open_list:
-        means = (f"{len(open_list)} of {n} checked term{'s' if n != 1 else ''} could not be compared by code: "
-                 f"{'it waits' if len(open_list) == 1 else 'they wait'} for your read." + still)
+    elif open_list or end_open:
+        k_open = (len({str(r.get("unit")) for r in open_list}) + len(end_open)) if end is not None \
+            else len(open_list)
+        means = (f"{k_open} of {n} checked term{'s' if n != 1 else ''} could not be compared by code: "
+                 f"{'it waits' if k_open == 1 else 'they wait'} for your read." + still)
         for r in open_list:
             key = (r.get("unit"), r.get("field"))
             tw = e(term_of(key))
             li.append(f"<li><b>{tw}</b> — code could not compare it; read it in what the agent delivered.</li>")
             nexts += [f"I read {term_of(key)}; it is as it should be",
                       f"{term_of(key)} is not right — fix it"]
+        for x in end_open:
+            tw = act_words(x.get("act") or x.get("commitment_id"), x.get("modality"))
+            li.append(f"<li><b>{e(tw)}</b> — code could not compare it; read it in what the agent delivered.</li>")
+            nexts += [f"I read {tw}; it is as it should be", f"{tw} is not right — fix it"]
         waits = '<ul class="waits">' + "".join(li) + "</ul>"
         nxt = " or ".join(say(x) for x in nexts)
     elif t.waiting or notdue:
@@ -741,6 +756,8 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
                 if isinstance(item, Mapping) and want in (item.get("id"), item.get("name"), item.get("criterion_id")):
                     return str(item.get("text") or want)
             return "stated in the record's acceptance criteria"
+        if field is None:  # ASAG-441: a term drawn from the close that no step's value carried: its act
+            return act_words(c.get("act") or unit, c.get("modality"))
         v = get_path(c, str(field))
         return _agreed(None if v is MISSING else v)
 
@@ -763,6 +780,9 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
                if r.get("kind") == "hold" and (r.get("policy") or {}).get("on_loss") == "hold"}
 
     finals = {str(x.get("commitment_id")): x for x in end or ()}
+    for key, r in t.last.items():  # ASAG-441: the call the person answered No at was stopped, not passed
+        if (finals.get(str(key[0])) or {}).get("after_hold") and (id(r) in held_ids or id(r) in through_ids):
+            stopped[r.get("link")] = True
 
     def end_of(r: Mapping[str, Any], key: Any = None) -> str:
         if key is not None:  # ASAG-373: at the close, the receipts' verdict names the end, never a stale ledger hold
@@ -793,17 +813,21 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
             return f"Not due yet: {not_due[str(key[0])]}."
         if key in t.saved:
             return "Kept, after a hold stopped an earlier try."
+        if (finals.get(str(key[0])) or {}).get("after_hold"):
+            return "Kept after a hold: the change was held, and the agreed value stands."
         return "Kept: what arrived is inside what was agreed."
 
     terms = list(t.last.keys())
     units = list(dict.fromkeys(u for u, _ in terms))
-    shown = units if len(units) <= fold else units[: fold - 1]
+    shown = list(units) if len(units) <= fold else units[: fold - 1]
     fold_label = f"{len(units) - len(shown)} more agreements"
 
     def agreement(unit: Any, most: int = 0) -> str:
         return _agreement(commitments.get(unit) or {}, unit, most)
 
     def term(k: Any, first: bool = True) -> str:
+        if k[1] is None:  # ASAG-441: a term no step's value carried reads as its act
+            return agreement(k[0])
         return _term(commitments.get(k[0]) or {}, k[0], k[1], len(units) > 1, first)
 
     def node_label(n: Tuple[Any, ...]) -> str:
@@ -828,14 +852,29 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
 
     bands: Dict[Tuple[Any, Any], List[Tuple[Any, str]]] = {}
     nodes: Dict[Tuple[Any, ...], int] = {}
-    for key in terms:
-        r = t.last[key]
+    # ASAG-441: the drawing draws every term of the closed record, a term no step's value carried included (a
+    # must-not only the person judges), and each node's number counts terms, never values, as the headline does
+    drawn: Dict[Tuple[Any, Any], Mapping[str, Any]] = dict(t.last)
+    if end is not None:
+        for x in end:
+            u = x.get("commitment_id") if isinstance(x, Mapping) else None
+            if u is not None and all(str(k[0]) != str(u) for k in drawn):
+                drawn[(u, None)] = {}
+                if u not in commitments and x.get("act"):
+                    commitments[u] = {"act": x.get("act"), "modality": x.get("modality")}
+                if u not in units:
+                    units.append(u)
+                    if len(units) <= fold:
+                        shown.append(u)
+    node_units: Dict[Tuple[Any, ...], set] = {}
+    for key, r in drawn.items():
         path = [("A", key[0] if key[0] in shown else ("_more",))]
         path += [("H", i, "not here" if at.get((key, ln)) is None else _rank(at[(key, ln)]))
                  for i, ln in enumerate(links)]
         path.append(("Z", end_of(r, key)))
         for n in path:
             nodes[n] = nodes.get(n, 0) + 1
+            node_units.setdefault(n, set()).add(str(key[0]))
         for src, dst in zip(path, path[1:]):
             if dst[0] == "H":
                 v = at.get((key, links[dst[1]]))
@@ -860,7 +899,7 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
         bycol[col_of(n)].append(n)
     for i in range(1, cols):
         bycol[i].sort(key=lambda n: rank_in_col.get(n[-1], 9))
-    unit_h = (inner - gap * max(len(c) for c in bycol)) / len(terms) if terms else 0
+    unit_h = (inner - gap * max(len(c) for c in bycol)) / len(drawn) if drawn else 0
     pos: Dict[Tuple[Any, ...], List[float]] = {}
     for i, col in enumerate(bycol):
         y = float(top)
@@ -891,7 +930,7 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
         mx = (x0 + x1) / 2
         d = (f"M{x0:.1f},{y0:.1f} C{mx:.1f},{y0:.1f} {mx:.1f},{y1:.1f} {x1:.1f},{y1:.1f} "
              f"L{x1:.1f},{y1 + w:.1f} C{mx:.1f},{y1 + w:.1f} {mx:.1f},{y0 + w:.1f} {x0:.1f},{y0 + w:.1f} Z")
-        n = len(items)
+        n = len({str(k[0]) for k, _ in items})
         name = (f"{place(src)}: {node_label(src)} → {place(dst)}: {node_label(dst)}" if src[0] == "H" else
                 f"{node_label(src)} → {place(dst)}: {node_label(dst)}") + f" · {n} term{'s' if n != 1 else ''}"
         svg.append(f'<path class="band {node_kind(dst)}" d="{d}" tabindex="0" role="button" data-band="b{b}" '
@@ -904,7 +943,7 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
         c = col_of(n)
         svg.append(f'<rect class="node {node_kind(n)}" x="{x:.1f}" y="{y:.1f}" width="10" height="{max(h, 2):.1f}" '
                    f'rx="2"/>')
-        lab = e(f"{node_label(n)} {nodes[n]}")
+        lab = e(f"{node_label(n)} {len(node_units[n])}")
         if c == 0:
             svg.append(f'<text class="nl" x="{x - 8:.0f}" y="{y + h / 2 + 5:.0f}" text-anchor="end">{lab}</text>')
         elif c == cols - 1:
@@ -1167,6 +1206,9 @@ def outcome_part(rows: Iterable[Mapping[str, Any]], grades: Iterable[Mapping[str
     # with the confirmed record, its per-term rows decide kept and not due yet (ASAG-344): a term whose owing step
     # has not run is not a miss the session left, it is not due yet
     by_rows: Dict[Any, Mapping[str, Any]] = {}
+    end_after_hold = {str(x.get("commitment_id")): True for x in end or ()
+                      if isinstance(x, Mapping) and x.get("status") == "kept" and x.get("after_hold")}
+    end_saved: List[Tuple[Any, Any]] = []
     if record is not None:
         for x in by_record(rows, record, binding, end):
             by_rows[str(x.get("commitment_id"))] = x
@@ -1177,6 +1219,8 @@ def outcome_part(rows: Iterable[Mapping[str, Any]], grades: Iterable[Mapping[str
                 for k in keys:
                     if terms[k] not in ("changed", "lost"):
                         terms[k] = "kept"
+                    elif end_after_hold.get(cid):  # ASAG-441: the close read the change held (the person
+                        terms[k], end_saved = "kept", end_saved + [k]  # answered No) and the agreed value stands
             elif st == NOT_DUE:  # never over a reason code already read (a proof below its grade, a person's read)
                 for k in keys:
                     if terms[k] not in ("changed", "lost", "short", "person", "undecided"):
@@ -1308,7 +1352,7 @@ def outcome_part(rows: Iterable[Mapping[str, Any]], grades: Iterable[Mapping[str
         return None
 
     kept = [k for k, why in terms.items() if why == "kept"]
-    saved = [k for k in kept if k in t.saved]
+    saved = [k for k in kept if k in t.saved or k in end_saved]
     misses = [k for k, why in terms.items() if why != "kept"]
     # ASAG-439: the line counts agreed terms, as the Board's headline does, never their fields; the reasons below
     # stay one line per field
@@ -1319,7 +1363,14 @@ def outcome_part(rows: Iterable[Mapping[str, Any]], grades: Iterable[Mapping[str
            '<section class="card part" aria-labelledby="arr-h"><h3 id="arr-h">What arrived</h3>']
     if not misses:
         out.append(f'<p class="big"><span class="ok">All {n}</span> agreed term{"s" if n != 1 else ""} arrived as '
-                   'agreed.</p></section>')
+                   'agreed.</p>')
+        if end_saved:  # ASAG-441: a change the person refused reads kept after a hold, never a loss
+            out.append(f'<ul class="reasons"><li class="r saved"><b>Kept after a hold · '
+                       f'{len({str(k[0]) for k in end_saved})}</b><ul>' + "".join(
+                           f"<li>{e(name(k))}: {e(_arrived(t.last[k]))} was held at {e(hop(t.last[k].get('link')))}"
+                           f" (you answered No), and the agreed value stands.</li>" for k in end_saved)
+                       + "</ul></li></ul>")
+        out.append('</section>')
     else:
         out.append(f'<p class="big"><span class="ok">{n_kept} of {n}</span> agreed term{"s" if n != 1 else ""} '
                    'arrived as agreed.</p>')
