@@ -42,7 +42,7 @@ If the shell does not find `as-agreed`, use `python3 -m as_agreed` in place of `
 - In a terminal: claude plugin update as-agreed
 - Close Claude Code and open a new session.
 - Check: the first line of your next confirm reads "as-agreed" with the new version.
-- In Claude Code, `/as-agreed:update` shows these steps and how to turn on auto-update, which is off by default for this marketplace.
+- In Claude Code, `/as-agreed:update` shows these steps. It also shows how to turn on auto-update, which is off by default.
 
 ## What you see
 
