@@ -493,6 +493,34 @@ test('a band with both extra labels draws each once, in band.py’s order', asyn
   await ui.unmount()
 })
 
+// ASAG-446 review round 1: without a confirmed record, band.py's state() writes no "not due yet" label —
+// the fourth label is the loss or the record note (band.py:154, band.py:184). The extras are found from the
+// fourth label on by prefix, never by position.
+const NO_RECORD_LOSS = {"labels": ["Kept as agreed 2 of 4", "held 0", "unchecked 1", "changed and not held 1, first at call 3", "record not confirmed"], "terms": 4, "kept": 2, "held": 0, "changed_not_held": 1, "unchecked": 1, "why": "Changed, not held: the amount: 95 where at most 60 USD was agreed", "passed_on": 0, "no_result": 0, "labels_passed": [], "mode": "proactive", "labels_mode": ["Proactive · fixes breaks"], "redone": 0} as const
+
+test('a loss with no confirmed record draws bold in the error colour, never like a zero count', async ($, on) => {
+  engine(on, { [`${FOLDER}/band.json`]: JSON.stringify(NO_RECORD_LOSS) })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const loss = await ui.find({ type: 'Text', text: 'changed and not held 1, first at call 3' })
+  expect(loss?.props?.bold).toBe(true)
+  expect(loss?.props?.color).toBe('error')
+  await ui.unmount()
+})
+
+const NO_RECORD_NOTE = { ...NO_RECORD_LOSS, changed_not_held: 0, labels:
+  ['Kept as agreed 2 of 4', 'held 0', 'unchecked 1', 'record not confirmed'] }
+
+test('the record note with no loss keeps its bold error drawing from the fourth slot', async ($, on) => {
+  engine(on, { [`${FOLDER}/band.json`]: JSON.stringify(NO_RECORD_NOTE) })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const note = await ui.find({ type: 'Text', text: 'record not confirmed' })
+  expect(note?.props?.bold).toBe(true)
+  expect(note?.props?.color).toBe('error')
+  await ui.unmount()
+})
+
 test('the active band draws the align line band.json carries', async ($, on) => {
   engine(on, { [`${FOLDER}/band.json`]: JSON.stringify({ ...HELD, align: ALIGN }) })
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })

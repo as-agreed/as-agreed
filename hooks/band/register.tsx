@@ -288,11 +288,17 @@ export const register: Register = on => {
     const { Box, Text, Button } = $.ui.resolve(e)
     const width = e.surface === 'terminal' ? e.props.bodyColumns : undefined
     // ASAG-446 (walk-443): the labels are named, not numbered — "not due yet N" is not the through label,
-    // and "kept after a hold N" drew never. band.py (src/as_agreed/band.py, _state_by_record) appends its
-    // extras in its own order: "changed and not held N" first, "kept after a hold N" after it.
-    const [kept, held, unchecked, notDue, ...extras] = b.labels
+    // and "kept after a hold N" drew never. band.py appends its extras from the fourth label on, in its own
+    // order: "changed and not held N", then "kept after a hold N" (_state_by_record); without a confirmed
+    // record, state() writes no "not due yet" label at all — there the fourth label is the loss or the
+    // record note (band.py:154, band.py:184), so none of the three may be taken by position.
+    // ASAG-446 review round 1: the record note ("record not found" / "record not confirmed") drew bold in
+    // the error colour from the fourth slot; it keeps that drawing, wherever band.py puts it.
+    const [kept, held, unchecked, ...extras] = b.labels
+    const notDue = extras.find(l => l.startsWith('not due yet'))
     const through = extras.find(l => l.startsWith('changed and not held'))
     const afterHold = extras.find(l => l.startsWith('kept after a hold'))
+    const notes = extras.filter(l => l !== notDue && l !== through && l !== afterHold)
     const [modeLabel, redone] = b.labels_mode ?? [MODES.watch]
     const [passedOn, noResult] = b.labels_passed ?? []
     const board = () => openBoard($, b.last_run?.run, b.last_run?.folder).catch(() => $.ui.toast('could not open the Board page'))
@@ -367,6 +373,11 @@ export const register: Register = on => {
               {afterHold}
             </Text>
           )}
+          {notes.map(note => (
+            <Text key={note} bold color="error">
+              {note}
+            </Text>
+          ))}
           <Box flexGrow={1} />
           <Button key="board" plain label="Board ↗" onPress={board} />
         </Box>
