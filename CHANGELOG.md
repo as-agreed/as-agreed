@@ -1,5 +1,8 @@
 # Changes
 
+## 0.4.1, 2026-12-10
+
+
 ## 0.4.0, 2026-12-10
 
 - One count on every surface (ASAG-439). The Board, its drawing, the band, the close line, the run report and the hook line give the same count. A term whose only proof is the agent's own words reads not proven there too. So you may see fewer terms kept than in 0.3.9. A change the person allowed reads changed.
