@@ -288,7 +288,8 @@ def close_line(terms: Sequence[Mapping[str, Any]]) -> str:
     from .endings import finished
     kept = sum(1 for t in terms if t["status"] == KEPT)
     held = sum(1 for t in terms if t["status"] == HELD)
-    return finished(kept, len(terms), held=held)
+    through = sum(1 for t in terms if t["status"] in (CHANGED, LOST))  # what no hold stopped: the close says it
+    return finished(kept, len(terms), held=held, through=through)
 
 
 def _plural(n: int, word: str = "term") -> str:
@@ -313,7 +314,8 @@ def _bucket(t: Dict[str, Any]) -> Tuple[int, str]:
 
 
 def _names(ts: Sequence[Dict[str, Any]], most: int = 4) -> str:
-    names = [t["act"] for t in ts[:most]]
+    from .band import act_words  # noqa: PLC0415 (the one wording for an act; loaded late, imports stay acyclic)
+    names = [act_words(t["act"], t.get("modality")) for t in ts[:most]]
     more = f", and {len(ts) - most} more" if len(ts) > most else ""
     return ", ".join(names) + more
 
@@ -357,6 +359,7 @@ def manager_line(record: Dict[str, Any], terms: Sequence[Dict[str, Any]]) -> Opt
 
 
 def conclusions(terms: Sequence[Dict[str, Any]]) -> str:
+    from .band import act_words  # noqa: PLC0415 (the one wording for an act; loaded late, imports stay acyclic)
     """Spec 2.3: the two blocks, What you got as agreed and What was lost between agents."""
     n = len(terms)
     kept = [t for t in terms if t["status"] == KEPT]
@@ -369,7 +372,7 @@ def conclusions(terms: Sequence[Dict[str, Any]]) -> str:
         got = [f"None of the {_plural(n)} can be shown as arrived as agreed."]
     if again:
         got.append(f"{len(again)} of them only because a hold stopped a step and it ran again: "
-                   + "; ".join(f"<b>{_e(t['act'])}</b>, at hand-off {t['k']} ({_e(t['where'])})" for t in again)
+                   + "; ".join(f"<b>{_e(act_words(t['act'], t.get('modality')))}</b>, at hand-off {t['k']} ({_e(t['where'])})" for t in again)
                    + ".")
     by_k = sorted((t for t in terms if t["status"] in (HELD, LOST, CHANGED, NOT_PROVEN)),
                   key=lambda t: ([HELD, LOST, CHANGED, NOT_PROVEN].index(t["status"]), t.get("k") or 999))
@@ -380,17 +383,17 @@ def conclusions(terms: Sequence[Dict[str, Any]]) -> str:
             what = (f"agreed {_e(t['agreed'])}, arrived {_e(came)}, at {_e(_at(t))}"
                     if came and came != "nothing"
                     else f"agreed {_e(t['agreed'])}; nothing arrived at {_e(_at(t))}")
-            lost_lines.append(f'<li class="held"><b>{_e(t["act"])}:</b> {what}. {_e(_then(t))}</li>')
+            lost_lines.append(f'<li class="held"><b>{_e(act_words(t["act"], t.get("modality")))}:</b> {what}. {_e(_then(t))}</li>')
         elif t["status"] == LOST:
             what = (f"agreed {_e(t['agreed'])}; nothing arrived at {_e(_at(t))}" if t.get("k") else
                     f"agreed {_e(t['agreed'])}; {_e(t['reason'])}" if t.get("measured") else
                     f"agreed {_e(t['agreed'])}; not found at the end")
-            lost_lines.append(f'<li class="lost"><b>{_e(t["act"])}:</b> {what}. {_e(_then(t))}</li>')
+            lost_lines.append(f'<li class="lost"><b>{_e(act_words(t["act"], t.get("modality")))}:</b> {what}. {_e(_then(t))}</li>')
         elif t["status"] == CHANGED:
-            lost_lines.append(f'<li class="changed"><b>{_e(t["act"])}:</b> agreed {_e(t["agreed"])}, arrived '
+            lost_lines.append(f'<li class="changed"><b>{_e(act_words(t["act"], t.get("modality")))}:</b> agreed {_e(t["agreed"])}, arrived '
                               f'{_e(t["arrived"])}, at {_e(_at(t))}. {_e(_then(t))}</li>')
         else:
-            open_lines.append(f'<li class="np"><b>{_e(t["act"])}:</b> {_e(t["reason"])}.</li>')
+            open_lines.append(f'<li class="np"><b>{_e(act_words(t["act"], t.get("modality")))}:</b> {_e(t["reason"])}.</li>')
     shown = lost_lines[:6]
     more = len(lost_lines) - len(shown)
     lost = ['<section class="lost-h"><h2>What was lost between agents</h2><ul>']
@@ -434,7 +437,8 @@ def _did(t: Dict[str, Any]) -> str:
 
 
 def _pointing(t: Dict[str, Any]) -> str:
-    parts = [t["act"]]
+    from .band import act_words  # noqa: PLC0415 (the one wording for an act; loaded late, imports stay acyclic)
+    parts = [act_words(t["act"], t.get("modality"))]
     if t.get("agreed"):
         parts.append(f"agreed {t['agreed']}")
     if t.get("arrived"):

@@ -177,6 +177,27 @@ class TheMustNotReadsAsOne(unittest.TestCase):
         s = band.state(self.ROWS)
         self.assertNotIn("(must)", s["why"].replace("(must not)", ""))
 
+    def test_the_close_names_it_on_the_statement_too(self):
+        """Reviewer finding 2 on `3a7900c`: at the close the Statement still read the bare act in the drawing's
+        names, the held/lost/changed/not-proven lists and the pointing text. Every mention names the prohibition."""
+        from as_agreed import outcome
+        end = [
+            {"commitment_id": "refund-1042", "act": "write the refund", "modality": "MUST",
+             "status": outcome.KEPT, "agreed": "write the refund", "arrived": "write the refund",
+             "reason": "inside what was agreed", "where": "step 1", "measured": True, "after_hold": False,
+             "proven_by": "code compares the value", "k": 1, "unit": "refund-1042", "field": "act"},
+            {"commitment_id": "do-not-pay", "act": "pay the refund", "modality": "MUST_NOT",
+             "status": outcome.NOT_PROVEN, "agreed": "you judge at the end", "arrived": "nothing",
+             "reason": "no output key carries this field", "where": "step 1", "measured": False,
+             "after_hold": False, "held": False, "proven_by": "a person's read", "k": 1, "unit": "do-not-pay", "field": "act"},
+        ]
+        board = band.board_html(self.ROWS, record=self.RECORD, binding=self.BINDING, end=end)
+        self.assertEqual(board.count(self.ACT), board.count(self.TAGGED), board)
+        statement = outcome.render(self.RECORD, end, as_of="2026-12-10 11:00 UTC")
+        act, tagged = self.ACT.lower(), self.TAGGED.lower()  # the Statement prints the act as the record holds it
+        self.assertGreater(statement.count(act), 0)  # the walk's case renders at all
+        self.assertEqual(statement.count(act), statement.count(tagged), statement)
+
 
 class TheEndOfTheTurn(unittest.TestCase):
     """ASAG-423 item 7 (N7): with the close's end rows, all kept means the person reads that nothing waits."""

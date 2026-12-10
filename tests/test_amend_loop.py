@@ -242,6 +242,16 @@ class CountersCarryMeaning(Base):
                          "Done. Held 2 of 3 — the steps stopped before the change took effect; nothing went through.")
         self.assertEqual(endings.finished(0, 1), "Done. Of 1 term, none finished kept.")
 
+    def test_a_held_close_next_to_a_change_names_the_change(self):
+        """Reviewer finding 1 on `3a7900c`: with a held term beside one that went through, "nothing went through"
+        was false — it hid a change the cornerstone says is always shown."""
+        line = endings.finished(0, 2, held=1, through=1)
+        self.assertNotIn("nothing went through", line)
+        self.assertIn("1 term changed and went through", line)
+        self.assertIn("Held 1 of 2", line)
+        self.assertIn("nothing went through", endings.finished(0, 2, held=1, through=0))
+        self.assertIn("2 terms changed and went through", endings.finished(0, 4, held=1, through=2))
+
 
 class PausedNamesQuestion(Base):
     """Counterexample 6: a run that ends for the person's answer ends with the one question named."""

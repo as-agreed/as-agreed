@@ -33,13 +33,16 @@ def failed(why: str) -> str:
             f"was sent.")
 
 
-def finished(kept: int, total: int, held: Optional[int] = None) -> str:
+def finished(kept: int, total: int, held: Optional[int] = None, through: int = 0) -> str:
     """A finished run: the kept count; a count of zero says what happened, never a naked "0 of N" (ASAG-371).
-    A close with holds reads them in the band's own words, singular and plural right (ASAG-423 fix run 4b: the
-    walk read "Of 1 terms, none finished kept — 1 were held"). A different ending from both above."""
+    A close with holds reads them in the band's own words, singular and plural right (ASAG-423 fix run 4b); and
+    it says "nothing went through" only when nothing did — a change or a loss beside the holds is named with its
+    count, never hidden (Reviewer finding 1 on `3a7900c`; the cornerstone: a sure loss is always shown)."""
     if kept == 0:
         if held:
+            went = (f"; {through} term{'s' if through != 1 else ''} changed and went through" if through
+                    else "; nothing went through")
             return (f"Done. Held {held} of {total} — the step{'s' if held != 1 else ''} stopped before the change "
-                    f"took effect; nothing went through.")
+                    f"took effect{went}.")
         return f"Done. Of {total} term{'s' if total != 1 else ''}, none finished kept."
     return f"Done. Kept as agreed {kept} of {total}."

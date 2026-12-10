@@ -232,7 +232,7 @@ export const register: Register = on => {
       }
     })()) as { text?: string } | undefined
     await refresh($).catch(() => undefined) // the close's band.json is on disk: draw it, then hand the result on
-    return { text: done?.text ?? 'turn ended' }
+    return done ?? { text: 'turn ended' } // the result travels whole; a fallback only when none came (review 2)
   }).catch(($, e, next) => next(e))
 
   // The hook checks the call beneath this one (PreToolUse) and writes band.json: read it once the call is done.

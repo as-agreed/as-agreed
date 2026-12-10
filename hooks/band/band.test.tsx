@@ -45,7 +45,7 @@ function engine(on: On, files: Record<string, string>, setup: Setup = {}) {
   on('session.id', () => ({ value: SESSION }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('prompt.submit', (_, e) => ({ text: (e as { text?: string }).text ?? '' }))
-  on('turn.complete', () => ({ value: undefined }))
+  on('turn.complete', () => ({ text: 'turn ended' }))
   on('fs.read', (_, e) => {
     const text = files[e.path]
     return text !== undefined ? { value: text } : { deny: 'no such file' }
