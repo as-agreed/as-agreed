@@ -4,7 +4,7 @@ import type { Engine } from 'claude-code/testing'
 
 // The states src/as_agreed/band.py writes for tests/fixtures/band/<case>.ledger.jsonl; tests/test_band.py checks
 // that these three lines stay what Python writes.
-const KEPT = {"labels": ["Kept as agreed 2 of 2", "held 0", "unchecked 0"], "terms": 2, "kept": 2, "held": 0, "changed_not_held": 0, "unchecked": 0, "why": "", "passed_on": 0, "no_result": 0, "labels_passed": [], "mode": "proactive", "labels_mode": ["Proactive · fixes breaks"], "redone": 0}
+const KEPT = {"labels": ["Kept as agreed 2 of 2", "held 0", "unchecked 0"], "terms": 2, "kept": 2, "held": 0, "changed_not_held": 0, "unchecked": 0, "why": "Nothing waits on you · Board shows the proof", "passed_on": 0, "no_result": 0, "labels_passed": [], "mode": "proactive", "labels_mode": ["Proactive · fixes breaks"], "redone": 0}
 const HELD = {"labels": ["Kept as agreed 1 of 2", "held 1", "unchecked 0"], "terms": 2, "kept": 1, "held": 1, "changed_not_held": 0, "unchecked": 0, "why": "Held — I'm fixing it; nothing needed from you: amount: 19800 where at most 18400 USD was agreed", "passed_on": 0, "no_result": 0, "labels_passed": [], "mode": "proactive", "labels_mode": ["Proactive · fixes breaks", "redone 1"], "redone": 1}
 const UNCHECKED = {"labels": ["Kept as agreed 1 of 2", "held 0", "unchecked 1"], "terms": 2, "kept": 1, "held": 0, "changed_not_held": 0, "unchecked": 1, "why": "1 term waits for your read: amount", "passed_on": 0, "no_result": 0, "labels_passed": [], "mode": "proactive", "labels_mode": ["Proactive · fixes breaks"], "redone": 0}
 
@@ -32,7 +32,9 @@ const BAND = {
 type Ran = { argv: string[]; cwd?: string }
 const CYCLE = ['proactive', 'ask', 'watch']
 const BINDING = { [`${ROOT}/.as-agreed/binding.json`]: '{"steps": []}' }
-type Setup = { root?: string; os?: string; page?: string; built?: number; stage?: string; env?: Record<string, string>; opened?: number }
+type Setup = { root?: string; os?: string; page?: string; built?: number; stage?: string; stageJson?: string; env?: Record<string, string>; opened?: number }
+// ASAG-423 item 1 (V3): the align line the library returns with the stage, when a second copy sits at another version
+const ALIGN = "Two copies of As-Agreed disagree: this one is 0.3.9, the terminal's as-agreed is 0.3.7. Align both in a terminal: claude plugin update as-agreed and python3 -m pip install -U as-agreed; then as-agreed --version and the band's version agree."
 
 // Nothing sits beneath the plugin: these hooks stand for the engine, the project's files and the library's command.
 function engine(on: On, files: Record<string, string>, setup: Setup = {}) {
@@ -42,6 +44,7 @@ function engine(on: On, files: Record<string, string>, setup: Setup = {}) {
   on('session.root', () => ({ value: setup.root ?? ROOT }))
   on('session.id', () => ({ value: SESSION }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('prompt.submit', (_, e) => ({ text: (e as { text?: string }).text ?? '' }))
   on('fs.read', (_, e) => {
     const text = files[e.path]
     return text !== undefined ? { value: text } : { deny: 'no such file' }
@@ -55,7 +58,9 @@ function engine(on: On, files: Record<string, string>, setup: Setup = {}) {
   on('process.run', (_, e) => {
     if (e.argv[3] === 'mode' && e.argv[4] === '--stage') {
       staged.push({ argv: [...e.argv], cwd: e.init?.cwd })
-      const stdout = `${setup.stage ?? 'none'}\n`
+      const stdout = e.argv.includes('--json')
+        ? `${JSON.stringify({ stage: setup.stage ?? 'none', update: setup.stageJson ?? '' })}\n`
+        : `${setup.stage ?? 'none'}\n`
       return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
     ran.push({ argv: [...e.argv], cwd: e.init?.cwd })
@@ -323,7 +328,54 @@ test('the command is in the slash menu with its words and a help line', async ($
 // ASAG-326 item 6: the idle line says what is true once the person has spoken: the library reads the approved ledger
 // (outside the project) and answers none, received or drafted.
 const RECEIVED = '· task received · the agent writes down the terms before the work'
-const DRAFTED = '· terms drafted · waiting for your Allow'
+const DRAFTED = '· terms drafted · nothing runs until you confirm · tell the agent "confirm", then Allow'
+
+// ASAG-423 item 2 (N5): the person's prompt is the task said — the band answers "what now" before the agent's first
+// call, not only at the next tool call.
+test('after a prompt, stage received draws the task-received line', async ($, on) => {
+  const { staged } = engine(on, {}, { stage: 'received' })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  await ($.prompt as unknown as { submit: (a: unknown) => unknown }).submit({ text: 'refund at most 60 dollars' })
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: RECEIVED }))?.text).toBe(RECEIVED)
+  expect(await ui.find({ type: 'Text', text: IDLE[1] })).toBeUndefined()
+  await ui.unmount()
+  expect(staged.length).toBe(2) // at session start, and again at the prompt
+})
+
+// ASAG-423 item 1 (V3): a second copy at another version is named on the band, from the stage call's align line.
+test('the idle band draws the align line the library returns', async ($, on) => {
+  engine(on, { [`${PLUGIN}/.claude-plugin/plugin.json`]: JSON.stringify({ version: '0.3.9' }) },
+    { stage: 'none', stageJson: ALIGN })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: ALIGN }))?.text).toBe(ALIGN)
+  expect((await ui.find({ type: 'Text', text: IDLE[1] }))?.text).toBe(IDLE[1])
+  await ui.unmount()
+})
+
+test('the active band draws the align line band.json carries', async ($, on) => {
+  engine(on, { [`${FOLDER}/band.json`]: JSON.stringify({ ...HELD, align: ALIGN }) })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: ALIGN }))?.text).toBe(ALIGN)
+  await ui.unmount()
+})
+
+// ASAG-423 item 5 (N4): right after the confirm (the hook writes band.json, tests/test_confirm_ask.py) the band
+// counts the record — "3 checks are waiting · … · not due yet 3" — never the mode alone.
+const WAITING = {"labels": ["3 checks are waiting", "held 0", "unchecked 0", "not due yet 3"], "terms": 3, "kept": 0, "held": 0, "changed_not_held": 0, "unchecked": 0, "why": "3 terms not due yet: each is checked at the step that owes it · Board shows which", "passed_on": 0, "no_result": 0, "labels_passed": [], "mode": "watch", "labels_mode": ["Watch · nothing stopped"], "redone": 0}
+
+test('a confirmed record with no checked step draws a count, never the mode alone', async ($, on) => {
+  engine(on, { ...BINDING, [`${FOLDER}/band.json`]: JSON.stringify(WAITING) })
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  for (const label of WAITING.labels) expect((await ui.find({ type: 'Text', text: label }))?.text).toBe(label)
+  expect((await ui.find({ type: 'Text', text: WAITING.why }))?.text).toBe(WAITING.why)
+  expect(await ui.find({ type: 'Text', text: IDLE[1] })).toBeUndefined()
+  await ui.unmount()
+})
 
 test('the idle line after the task was given reads task received', async ($, on) => {
   const { staged } = engine(on, {}, { stage: 'received' })
@@ -335,7 +387,7 @@ test('the idle line after the task was given reads task received', async ($, on)
     expect((await ui.find({ type: 'Button', key: 'mode' }))?.text).toBe('Watch')
     await ui.unmount()
   }
-  expect(staged[0]).toEqual({ argv: ['python3', '-m', 'as_agreed', 'mode', '--stage', '--project', ROOT], cwd: `${PLUGIN}/src` })
+  expect(staged[0]).toEqual({ argv: ['python3', '-m', 'as_agreed', 'mode', '--stage', '--json', '--project', ROOT], cwd: `${PLUGIN}/src` })
 })
 
 test('a drafted record not yet allowed reads terms drafted, binding or not', async ($, on) => {

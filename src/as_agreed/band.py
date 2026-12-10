@@ -28,6 +28,7 @@ from .hold import tally
 from .version import LOCAL, surfaces as _version_surfaces
 
 FOLDER = ".as-agreed"
+NOTHING_WAITS_LINE = "Nothing waits on you · Board shows the proof"  # ASAG-423 item 7: the close, everything kept
 
 
 def read_rows(path: str, own: bool = False) -> List[Dict[str, Any]]:
@@ -172,6 +173,9 @@ def state(rows: Iterable[Mapping[str, Any]], mode: Optional[str] = None, record:
                f"{open_} terms wait for your read; the first: {first}")
     else:
         why = (f"{waiting} term{'s' if waiting != 1 else ''} passed on in a brief, no result yet" if waiting else "")
+    if end is not None and end and kept and not (t.held or t.through or open_ or waiting) \
+            and all(str(x.get("status")) == "kept" for x in end):
+        why = NOTHING_WAITS_LINE  # ASAG-423 item 7 (N7): a quiet close says so, never a blank line
     if not record_found:
         labels.append(missing)
     return {"labels": labels, "terms": n, "kept": kept, "held": held, "changed_not_held": through,
@@ -181,7 +185,7 @@ def state(rows: Iterable[Mapping[str, Any]], mode: Optional[str] = None, record:
 
 def _state_by_record(rows: List[Dict[str, Any]], mode: Optional[str], record: Mapping[str, Any], binding: Any,
                      end: Optional[Sequence[Mapping[str, Any]]]) -> Dict[str, Any]:
-    base = state(rows, mode)
+    base = state(rows, mode, end=end)
     terms = by_record(rows, record, binding, end)
     count = {k: sum(1 for x in terms if x["status"] == k)
              for k in ("kept", "held", "changed and not held", "unchecked", NOT_DUE)}
@@ -214,6 +218,9 @@ def _state_by_record(rows: List[Dict[str, Any]], mode: Optional[str], record: Ma
         why = f"{d} term{'s' if d != 1 else ''} not due yet: each is checked at the step that owes it · Board shows which"
     elif end is not None and count["unchecked"] and not (count["held"] or through):
         why = next(x["text"] for x in terms if x["status"] == "unchecked")
+    elif end is not None and count["kept"] and not (count["held"] or through or count["unchecked"] or count[NOT_DUE]) \
+            and not base["no_result"]:
+        why = NOTHING_WAITS_LINE  # ASAG-423 item 7 (N7): a quiet close says so, never a blank line
     return dict(base, labels=labels, terms=n, kept=count["kept"], held=count["held"], changed_not_held=through,
                 unchecked=count["unchecked"], not_due=count[NOT_DUE], why=why, rows=terms)
 
@@ -563,7 +570,7 @@ def move_part(rows: Iterable[Mapping[str, Any]], record: Optional[Mapping[str, A
 def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional[str] = None, fold: int = FOLD,
                record: Optional[Mapping[str, Any]] = None, binding: Any = None,
                grades: Iterable[Mapping[str, Any]] = (), version: str = "", update: str = "",
-               end: Optional[Sequence[Mapping[str, Any]]] = None) -> str:
+               align: str = "", end: Optional[Sequence[Mapping[str, Any]]] = None) -> str:
     """The Board page for one task (ASAG-298's design, Yuri's yes of 2026-12-02; ASAG-304 M3): a Sankey from each
     agreement through each hand-off to where each term ended, the counts of `tally` and `state`; pointing at a band
     shows what was agreed, what arrived and what As-Agreed did; above `fold` agreements the rest fold into one node;
@@ -848,7 +855,8 @@ stopped before the change took effect; red went through changed; grey is for you
 {move_part(rows, record=record, binding=binding, now=when, end=end)}"""
     source = f"the ledger {e(title)}" if title else "this task's ledger"
     shown_version = e(version or LOCAL)
-    update_line = f'\n<p class="note">{e(update)}</p>' if update else ""
+    update_line = (f'\n<p class="note">{e(align)}</p>' if align else "") \
+        + (f'\n<p class="note">{e(update)}</p>' if update else "")  # ASAG-423: the align line names both copies
     return f"""<!doctype html>
 <html lang="en">
 <head>

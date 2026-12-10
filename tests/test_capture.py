@@ -154,6 +154,34 @@ class TheMarks(unittest.TestCase):
         self.assertEqual(found(rec), [("pay-invoice", "limit.amount", NO_WORDS)])
 
 
+class TheConfirmFirstLine(unittest.TestCase):
+    """ASAG-423 item 3 (S3): the confirm's first line says what a mark is — "1 value has no words of yours
+    (marked)" — and the bare word "marks" is gone from it."""
+
+    def test_the_first_line_explains_the_marks(self):
+        code, text = capture.confirm_text(str(EXAMPLE))
+        self.assertEqual(code, 0, text)
+        head = text.splitlines()[0]
+        self.assertIn("1 value has no words of yours (marked)", head)
+        self.assertNotIn(", 1 mark", head)
+
+    def test_a_first_line_with_no_marks_names_no_mark_at_all(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = os.path.join(d, ".as-agreed")
+            shutil.copytree(str(EXAMPLE / ".as-agreed"), folder)
+            rec = json.loads(Path(folder, "record.json").read_text())
+            for c in rec["commitments"]:
+                if c.get("commitment_id") == "deposit":
+                    c.setdefault("said", {})["deadline"] = "by 28 February 2031"
+            rec["order"] = rec["order"].replace("by 20 February 2031", "by 28 February 2031")
+            Path(folder, "record.json").write_text(json.dumps(rec, indent=1))
+            code, text = capture.confirm_text(d)
+        self.assertEqual(code, 0, text)
+        head = text.splitlines()[0]
+        self.assertNotIn("mark", head)  # nothing is marked: no clause, no count
+        self.assertIn("term", head)
+
+
 class TheShowCommand(unittest.TestCase):
     def cli(self, *args, cwd=None):
         env = {k: v for k, v in os.environ.items() if k not in ("AS_AGREED_RECORD", "CLAUDE_PROJECT_DIR")}

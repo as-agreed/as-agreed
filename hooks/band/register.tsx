@@ -44,20 +44,33 @@ async function version($: EngineInterface): Promise<string> {
 
 // Where the person is before the confirm (ASAG-326): the library reads the approved ledger, which lives outside the
 // project, and the record: none, received, drafted or recorded. Asked only while the task has no band file yet.
-async function stageOf($: EngineInterface): Promise<string> {
+// ASAG-423 item 1 (V3): the same one call returns the align line, so a second copy at another version is named
+// on the band from the first screen.
+async function stageOf($: EngineInterface): Promise<{ stage: string; update: string }> {
   const plugin = (await $.process.hookEnv()).CLAUDE_PLUGIN_ROOT
-  if (plugin === undefined || plugin === '') return ''
-  const ran = await $.process.run(['python3', '-m', 'as_agreed', 'mode', '--stage', '--project', await $.session.root()], {
-    cwd: `${plugin}/src`,
-    timeoutMs: 30000,
-  })
-  return ran.exitCode === 0 ? ran.stdout.trim() : ''
+  if (plugin === undefined || plugin === '') return { stage: '', update: '' }
+  const ran = await $.process.run(
+    ['python3', '-m', 'as_agreed', 'mode', '--stage', '--json', '--project', await $.session.root()],
+    {
+      cwd: `${plugin}/src`,
+      timeoutMs: 30000,
+    },
+  )
+  const out = ran.exitCode === 0 ? ran.stdout.trim() : ''
+  try {
+    const v: unknown = JSON.parse(out)
+    const stage = typeof (v as { stage?: unknown })?.stage === 'string' ? (v as { stage: string }).stage : ''
+    const update = typeof (v as { update?: unknown })?.update === 'string' ? (v as { update: string }).update : ''
+    return { stage, update }
+  } catch {
+    return { stage: out, update: '' } // an older library prints the stage word alone; it still shows
+  }
 }
 
 // What the idle line says after "As-Agreed · <mode>", by stage.
 const IDLE_LINE: Record<string, string> = {
   received: '· task received · the agent writes down the terms before the work',
-  drafted: '· terms drafted · waiting for your Allow',
+  drafted: '· terms drafted · nothing runs until you confirm · tell the agent "confirm", then Allow',
 }
 const NOTHING_SAID = '· no record in this folder yet · say your task with its limit or date'
 
@@ -90,8 +103,10 @@ async function refresh($: EngineInterface) {
       () => false,
     )
     next = { labels: [], terms: 0, kept: 0, held: 0, changed_not_held: 0, unchecked: 0, why: '', redone: 0 }
-    const stage = await stageOf($).catch(() => '')
-    if (!bound || stage === 'drafted') next = { ...next, idle: true, stage, version: await version($).catch(() => '') }
+    const info = await stageOf($).catch(() => ({ stage: '', update: '' }))
+    if (!bound || info.stage === 'drafted')
+      next = { ...next, idle: true, stage: info.stage, version: await version($).catch(() => '') }
+    if (info.update) next = { ...next, update: info.update } // ASAG-423 item 1: the align line, from the same call
   }
   if (next !== null) {
     const mode = await readMode($)
@@ -198,6 +213,14 @@ export const register: Register = on => {
     return result
   }).catch(($, e, next) => next(e))
 
+  // ASAG-423 item 2 (N5): the person's prompt is the task said — redraw at once, so "task received" shows before
+  // the agent's first call, not only at the next tool call.
+  on('prompt.submit', async ($, e, next) => {
+    const sent = await next(e)
+    await refresh($).catch(() => undefined)
+    return sent
+  }).catch(($, e, next) => next(e))
+
   // The hook checks the call beneath this one (PreToolUse) and writes band.json: read it once the call is done.
   on('tool.call', async ($, e, next) => {
     const ran = await next(e)
@@ -227,14 +250,21 @@ export const register: Register = on => {
     // record drafted here, ASAG-326) and the next step. Board opens the page that says no task was checked yet, with
     // the demo (ASAG-304).
     const mine = b.idle ? (
-      <Box flexDirection="row" alignItems="center" gap={1} width={width}>
-        <Text bold>{b.version ? `As-Agreed ${b.version} ·` : 'As-Agreed ·'}</Text>
-        <Button key="mode" plain label={MODE_WORD[(b.mode as Mode) ?? 'watch'] ?? 'Watch'} onPress={cycle} />
-        <Text dimColor wrap="truncate-end">
-          {IDLE_LINE[b.stage ?? ''] ?? NOTHING_SAID}
-        </Text>
-        <Box flexGrow={1} />
-        <Button key="board" plain label="Board ↗" onPress={board} />
+      <Box flexDirection="column" width={width}>
+        <Box flexDirection="row" alignItems="center" gap={1}>
+          <Text bold>{b.version ? `As-Agreed ${b.version} ·` : 'As-Agreed ·'}</Text>
+          <Button key="mode" plain label={MODE_WORD[(b.mode as Mode) ?? 'watch'] ?? 'Watch'} onPress={cycle} />
+          <Text dimColor wrap="truncate-end">
+            {IDLE_LINE[b.stage ?? ''] ?? NOTHING_SAID}
+          </Text>
+          <Box flexGrow={1} />
+          <Button key="board" plain label="Board ↗" onPress={board} />
+        </Box>
+        {b.update ? (
+          <Text dimColor wrap="truncate-end">
+            {b.update}
+          </Text>
+        ) : null}
       </Box>
     ) : (
       <Box flexDirection="column" width={width}>
@@ -271,6 +301,11 @@ export const register: Register = on => {
         {b.update ? (
           <Text dimColor wrap="truncate-end">
             {b.update}
+          </Text>
+        ) : null}
+        {b.align ? (
+          <Text dimColor wrap="truncate-end">
+            {b.align}
           </Text>
         ) : null}
         {b.why !== '' && (

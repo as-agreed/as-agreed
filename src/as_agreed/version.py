@@ -194,6 +194,9 @@ def plugin_version(folder: str) -> Optional[str]:
 
 
 def surfaces(folder: str, module: Any = None) -> Mapping[str, str]:
-    """What the three surfaces add for one record folder: its version and, when a newer one is cached, the line."""
+    """What the three surfaces add for one record folder: its version, the update line when a newer one is cached,
+    and the align line when a second copy of As-Agreed on this machine sits at another version (ASAG-423 item 1:
+    two copies are never silent — the band.json field the idle and active bands draw under themselves)."""
     have = installed(module)
-    return {"version": have, "update": hint(have, read_cache(folder))}
+    return {"version": have, "update": hint(have, read_cache(folder)),
+            "align": align_line(have, terminal_version())}

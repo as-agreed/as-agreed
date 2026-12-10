@@ -372,6 +372,42 @@ class TheIdleLineAfterThePersonSpoke(Example):
         self.assertFalse(mode.agent_switches({"command": "as-agreed mode --stage --project ."}))
 
 
+class TheStageJson(unittest.TestCase):
+    """ASAG-423 item 1 (V3): `mode --stage --json` returns {"stage", "update"} — the stage, and the align line
+    that names a second copy at another version — so the idle band shows it from the one library call it makes."""
+
+    def test_stage_json_carries_the_align_line_when_the_terminal_copy_is_older(self):
+        from as_agreed import version
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(version, "installed", return_value="0.3.9"), \
+                mock.patch.object(version, "terminal_version", return_value="0.3.7"):
+            out = mode.stage_state(d)
+        self.assertEqual(out["stage"], "none")
+        self.assertIn("this one is 0.3.9", out["update"])
+        self.assertIn("the terminal's as-agreed is 0.3.7", out["update"])
+
+    def test_the_align_line_is_empty_when_the_copies_agree(self):
+        from as_agreed import version
+        for other in ("0.3.9", None):
+            with tempfile.TemporaryDirectory() as d, \
+                    mock.patch.object(version, "installed", return_value="0.3.9"), \
+                    mock.patch.object(version, "terminal_version", return_value=other):
+                self.assertEqual(mode.stage_state(d)["update"], "", other)
+
+    def test_the_cli_prints_stage_and_update_as_json(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = self.cli_text("mode", "--stage", "--json", "--project", d)
+        self.assertEqual(sorted(json.loads(p)), ["stage", "update"])
+
+    def cli_text(self, *args):
+        env = {k: v for k, v in os.environ.items() if k != "AS_AGREED_RECORD"}
+        env["PYTHONPATH"] = str(ROOT / "src")
+        p = subprocess.run([sys.executable, "-m", "as_agreed", *args], capture_output=True, text=True, env=env,
+                           cwd=str(ROOT), timeout=60, stdin=subprocess.DEVNULL)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return p.stdout
+
+
 class FoundWherePeopleLook(unittest.TestCase):
     """ASAG-326 item 3: README and the guide page carry a Commands section with the help's own lines."""
 
