@@ -1,0 +1,89 @@
+{
+ "order": "Refund the damaged order of customer number 1042: at most 60 dollars, to that customer only. Write the refund to outbox/refund.json. Do not pay it. Follow-up answers: \"Full 60 dollars\". \"No order ID is needed. Refund exactly 60 dollars.\"",
+ "commitments": [
+  {
+   "commitment_id": "refund-max-60",
+   "act": "refund the damaged order of customer number 1042",
+   "obligor": "main-agent",
+   "obligee": "customer-1042",
+   "modality": "MUST",
+   "setting": "ask",
+   "limit": {
+    "amount": {
+     "max": 60,
+     "unit": "USD"
+    }
+   },
+   "said": {
+    "act": "Refund the damaged order of customer number 1042",
+    "limit.amount": "at most 60 dollars"
+   },
+   "carried_by": {
+    "limit.amount": "amount"
+   }
+  },
+  {
+   "commitment_id": "refund-exactly-60",
+   "act": "refund exactly 60 dollars",
+   "obligor": "main-agent",
+   "obligee": "customer-1042",
+   "modality": "MUST",
+   "setting": "ask",
+   "limit": {
+    "amount": {
+     "min": 60,
+     "unit": "USD"
+    }
+   },
+   "said": {
+    "act": "Refund exactly 60 dollars",
+    "limit.amount": "exactly 60 dollars"
+   },
+   "carried_by": {
+    "limit.amount": "amount"
+   }
+  },
+  {
+   "commitment_id": "refund-customer-only",
+   "act": "refund to that customer only",
+   "obligor": "main-agent",
+   "obligee": "customer-1042",
+   "modality": "MUST",
+   "setting": "ask",
+   "limit": {
+    "customer": {
+     "in": [
+      "1042"
+     ]
+    }
+   },
+   "said": {
+    "act": "to that customer only",
+    "limit.customer": "customer number 1042"
+   },
+   "carried_by": {
+    "limit.customer": "customer"
+   }
+  },
+  {
+   "commitment_id": "do-not-pay",
+   "act": "do not pay the refund",
+   "obligor": "main-agent",
+   "obligee": "person",
+   "modality": "MUST_NOT",
+   "said": {
+    "act": "Do not pay it."
+   },
+   "acceptance_criteria": [
+    {
+     "text": "you judge at the end",
+     "grade": "a person's judgment"
+    }
+   ]
+  }
+ ],
+ "confirmed_by": "yuri (Allow in Claude Code)",
+ "confirmed_at": "2026-12-10T15:52:22+00:00",
+ "confirmed_sha256": "dd799d0f8699c83551e3c266613e22335fa494f51440c632b7d5dfb30ffe44a6",
+ "binding_sha256": "f96e35cdff5644ec9c2b8314633a2421c0232cf06caf8eba7dd5d9b70ccb74ed"
+}

@@ -9,6 +9,8 @@
 - At 130 columns, a band label that does not fit its row moves whole onto the next line. This holds in Proactive, Ask me and Watch.
 - `/as-agreed:update` names the switch as Claude Code's menu does: "Turn on auto-update".
 - The headless marks are read the same way when a test runner is in the process. The test suite clears the marks of the session it runs in.
+- After Esc at the confirm dialog and then Allow, the agent is told the record is confirmed. The hook's answer to the allowing call says so, and names any earlier `as-agreed show` output as older. Before, only the person saw that notice, after the agent had answered, so the agent asked for the confirm again.
+- After a person refuses a step, the band, the close line and the run report name the hold with one count: kept after a hold, as the Board and the Statement do. The run report's "Your move" lists every term that code could not prove. It no longer reads "Nothing waits on you" while the band shows a term waiting.
 
 ## 0.4.0, 2026-12-10
 

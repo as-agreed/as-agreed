@@ -878,7 +878,8 @@ def _post(stdin: str, root: str, folder: str, record: Optional[str], found: Opti
         return 0
     if not isinstance(event, dict):
         return 0
-    said = [m for m in (_confirm_post(event, root, folder, record),) if m]
+    said_c, told = _confirm_post(event, root, folder, record)
+    said = [said_c] if said_c else []
     try:
         _mark_ran(event, root, record)
     except Exception:  # noqa: BLE001 (the call has run; a mark that cannot be written changes nothing)
@@ -889,8 +890,10 @@ def _post(stdin: str, root: str, folder: str, record: Optional[str], found: Opti
         said += said_w
     except Exception:  # noqa: BLE001 (the call has run; a check after it that fails changes nothing)
         pass
-    if said or block:
+    if said or block or told:
         out: Dict[str, Any] = {"systemMessage": "\n".join(said)} if said else {}
+        if told:  # review round 1 (ASAG-443 item 3): the model reads the confirm at the allowing call itself
+            out["hookSpecificOutput"] = {"hookEventName": "PostToolUse", "additionalContext": told}
         if block:  # Ask me and Proactive: the agent is told the result breaks the record (it has taken effect)
             out.update(decision="block", reason="\n".join(block))
         print(json.dumps(out))
@@ -1052,27 +1055,28 @@ def _receipt_count(root: str, session: Any, record: Optional[str]) -> int:
         return 0
 
 
-def _confirm_post(event: Dict[str, Any], root: str, folder: str, record: Optional[str]) -> Optional[str]:
-    """The confirm half of `_post`: the message to show, or None."""
+def _confirm_post(event: Dict[str, Any], root: str, folder: str, record: Optional[str]
+                  ) -> Tuple[Optional[str], Optional[str]]:
+    """The confirm half of `_post`: (the message to show the person, what to tell the model), or (None, None)."""
     from .band import _Run, _own_file, _replace
     from .capture import files_sha256, write_confirm
     try:
         tid = str(event.get("tool_use_id") or "")
         if not tid:
-            return None
+            return None, None
         with _Run(root, event.get("session_id"), make=False, record=record) as run:
             with os.fdopen(_own_file(run, ASK_FILE, os.O_RDONLY), encoding="utf-8") as f:
                 asked = json.load(f)
             if not isinstance(asked, dict) or asked.get("tool_use_id") != tid:
-                return None
+                return None, None
             _replace(run, ASK_FILE, "{}\n")  # one Allow confirms once
         rec = _load(folder, "record.json")
         changed = stale(folder, rec) if isinstance(rec, dict) else None
         if isinstance(rec, dict) and str(rec.get("confirmed_by") or "").strip() and not changed:
-            return None  # confirmed and unchanged; a record changed since its confirm is confirmed again (ASAG-318)
+            return None, None  # confirmed and unchanged; a record changed since its confirm is confirmed again (ASAG-318)
         if files_sha256(folder) != asked.get("sha256"):
             return ("as-agreed: the record or the binding changed after you were asked; it is not confirmed. The next "
-                    "checked call asks again")
+                    "checked call asks again"), None
         out = write_confirm(folder, _confirmer())
         from .approved import clear
         clear(root)  # the dialog showed what was approved (ASAG-316); words kept after it show at the next confirm
@@ -1092,9 +1096,15 @@ def _confirm_post(event: Dict[str, Any], root: str, folder: str, record: Optiona
             except Exception:  # noqa: BLE001 (the confirm is written; a rebuild that fails waits for the next call)
                 pass
     except Exception:  # noqa: BLE001 (no ask of ours for this call, or it cannot be read: nothing is confirmed)
-        return None
-    return (f"as-agreed: confirmed by {out['confirmed_by']} at {out['confirmed_at']}: "
-            f"record {out['confirmed_sha256'][:12]}, binding {out['binding_sha256'][:12]}")
+        return None, None
+    confirmed = (f"as-agreed: confirmed by {out['confirmed_by']} at {out['confirmed_at']}: "
+                 f"record {out['confirmed_sha256'][:12]}, binding {out['binding_sha256'][:12]}")
+    # review round 1 (ASAG-443 item 3): the person-facing line shows to the person after the agent has answered;
+    # the model learns of the confirm at the allowing call itself, through additionalContext
+    told = (f"as-agreed: the person just allowed the record — it is now confirmed ({confirmed}). "
+            f"Any as-agreed show output you read before this call is older: the record is confirmed and its "
+            f"checks run; do not ask for a confirm again — go on with the work.")
+    return confirmed, told
 
 
 WRITTEN = "written.json"  # per run: each bound result file's path and the sha256 of the content last checked
@@ -1663,7 +1673,9 @@ def _screened(root: str, engine: Dict[str, Any], info: Dict[str, Any]) -> tuple:
 def _stop(stdin: str, root: str, folder: str, record: Optional[str]) -> int:
     """Claude Code's Stop event: write the session's Statement from its receipts (outcome.py). A turn that ends
     while the record is still a draft — the run is waiting for the person's confirm — ends with the paused line, so
-    a waiting run never reads as finished (ASAG-367). Always exit 0 and never print a decision: a Stop hook that
+    a waiting run never reads as finished (ASAG-367). A turn that ends on a confirmed record with no checked step
+    yet — no close can be tallied — states the confirm it reads from record.json now, so the turn never ends on an
+    earlier turn's stale paused words (ASAG-443). Always exit 0 and never print a decision: a Stop hook that
     exits 2 or answers "block" would keep the agent working."""
     try:
         rec = _load(folder, "record.json")
@@ -1693,5 +1705,15 @@ def _stop(stdin: str, root: str, folder: str, record: Optional[str]) -> int:
         # regenerated; ASAG-374: the run report — the page the person keeps and acts from — travels with it
         print(json.dumps({"systemMessage": f"as-agreed: {line} The Statement of this task is {page}. "
                                           f"Your run report is {report}"},
+                         ensure_ascii=False))
+    elif isinstance(rec, dict) and str(rec.get("confirmed_by") or "").strip():
+        # ASAG-443 (Tester's walk of `469d137`, finding 2): Esc at the confirm dialog, then Allow — the confirm
+        # landed mid-turn, but with no checked step there is no close, and the turn's last As-Agreed word stayed
+        # the earlier turn's paused line; the agent trusted that stale turn state and asked for the confirm again.
+        # The turn end reads the confirm from record.json now, never from the turn: the fresh state is the word.
+        where = f"{FOLDER}/" if record is None else os.path.join(folder, "")
+        print(json.dumps({"systemMessage": f"as-agreed: the record in {where}record.json is confirmed by "
+                                          f"{rec.get('confirmed_by')} at {rec.get('confirmed_at')}; nothing was "
+                                          f"checked yet, so there is no Statement to read"},
                          ensure_ascii=False))
     return 0

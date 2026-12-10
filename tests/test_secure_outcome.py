@@ -257,9 +257,15 @@ class HookWritesReceiptAndStatement(Base):
         self.assertIn("statement.html", answer["systemMessage"])
         self.assertNotIn("decision", answer)  # a Stop hook never blocks the end
 
-    def test_stop_without_a_bound_call_writes_nothing(self):
+    def test_stop_without_a_bound_call_names_the_confirm_it_reads_from_disk(self):
+        """ASAG-443 (Tester's walk of `469d137`, finding 2): after Esc, then Allow, the turn ends on a confirmed
+        record with no checked step. No Statement is written, and the line names the confirm the hook reads from
+        record.json now — never the earlier turn's paused words the agent quoted."""
         self.confirm()
-        self.assertIsNone(self.call("stop"))
+        answer = self.call("stop")
+        self.assertIn("confirmed by", answer["systemMessage"])
+        self.assertNotIn("Paused", answer["systemMessage"])
+        self.assertNotIn("decision", answer)  # a Stop hook never blocks the end
         self.assertFalse(os.path.exists(os.path.join(self.run_dir(), "statement.html")))
 
 
