@@ -345,6 +345,12 @@ def _line(c: Commitment, path: str, values: Mapping[str, Any], evidence: Mapping
     # the key as the check reads it, a dotted path into nested values; a flat key that holds the dot too (ASAG-300)
     value = values[key] if isinstance(values, Mapping) and key in values else get_rows(values, key)
     if value is MISSING or (isinstance(value, Rows) and value and all(v is MISSING for v in value)):
+        if crit is not None and crit.verification == "machine_checkable" and isinstance(crit.check, dict):
+            # a criterion a check on a file proves is not lost for a key the hop's delivery does not hold:
+            # the check is its proof, at the end (ASAG-338 milestone 3, the 0.3.9 round's list D)
+            return TermLine(c.commitment_id, path, owed, None, UNCHECKED,
+                            f"this criterion is proven by its {crit.check.get('kind')} check, not by this "
+                            f"delivery's key {key}", ev, ran_by)
         return TermLine(c.commitment_id, path, owed, None, LOST, f"owed, and its key {key} is not in the delivery",
                         ev, ran_by)
     # a key read through a list is decided row by row, the first breaking row named (ASAG-310)

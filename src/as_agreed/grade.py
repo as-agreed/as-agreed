@@ -100,6 +100,18 @@ def _follow(ev: Evidence, followers: Dict[str, Follower], root: Optional[str]) -
     return text, TOOL_RESULT, note
 
 
+def _agreed_unit(c: Commitment, field: Optional[str]) -> Optional[str]:
+    """The currency the record carries for this field: the `unit` of the limit whose carried key is the field
+    (`commitment._bound` keeps a unit beside the bound; `drift._unit` compares it on typed values). None when the
+    record carries none for the field, so the grade reads as before (ASAG-338 milestone 3, finding of 2026-12-09)."""
+    limit = c.limit if isinstance(c.limit, dict) else {}
+    carried = c.carried_by if isinstance(c.carried_by, dict) else {}
+    for dim, bound in limit.items():
+        if isinstance(bound, dict) and bound.get("unit") and carried.get(f"limit.{dim}") == field:
+            return str(bound["unit"])
+    return None
+
+
 def _from_evidence(c: Commitment, crit: Criterion, line: Optional[TermLine], followers: Dict[str, Follower],
                    root: Optional[str]) -> Tuple[Optional[str], str]:
     """The grade code can stand behind from the hop's own entry and its evidence, with the reason."""
@@ -126,7 +138,7 @@ def _from_evidence(c: Commitment, crit: Criterion, line: Optional[TermLine], fol
             return OWN_WORDS, f"{ev.pointer} does not name the judge {ev.judged_by}, so it counts as the agent's own words"
         return JUDGMENT, f"judged by {ev.judged_by}, named at {ev.pointer}"
     if machine:
-        if not value_in(text, value, key=crit.field):
+        if not value_in(text, value, key=crit.field, unit=_agreed_unit(c, crit.field)):
             return OWN_WORDS, f"the value {value!r} is not in the evidence at {ev.pointer}, so it counts as the agent's own words"
     return cap, f"{ev.grade} at {ev.pointer}, followed by code" + (", the value in it" if machine else "") + note
 
