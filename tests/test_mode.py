@@ -423,6 +423,27 @@ class TheStageJson(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             self.assertNotIn("last", mode.stage_state(d))
 
+    def test_the_cli_reads_the_stage_from_the_current_folder_without_project(self):
+        """ASAG-443 item 1: `mode --stage` without `--project` falls back to the current folder instead of
+        crashing (`UnboundLocalError: 'os'`, ASAG-423 walk finding 6, on the base too)."""
+        with tempfile.TemporaryDirectory() as d:
+            p = self.cli_text_cwd("mode", "--stage", cwd=d)
+        self.assertEqual(p.strip(), "none")
+
+    def test_the_cli_stage_json_reads_the_current_folder_without_project(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = self.cli_text_cwd("mode", "--stage", "--json", cwd=d)
+        self.assertEqual(sorted(json.loads(p)), ["stage", "update"])
+        self.assertEqual(json.loads(p)["stage"], "none")
+
+    def cli_text_cwd(self, *args, cwd):
+        env = {k: v for k, v in os.environ.items() if k != "AS_AGREED_RECORD"}
+        env["PYTHONPATH"] = str(ROOT / "src")
+        p = subprocess.run([sys.executable, "-m", "as_agreed", *args], capture_output=True, text=True, env=env,
+                           cwd=str(cwd), timeout=60, stdin=subprocess.DEVNULL)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return p.stdout
+
     def test_the_cli_prints_stage_and_update_as_json(self):
         with tempfile.TemporaryDirectory() as d:
             p = self.cli_text("mode", "--stage", "--json", "--project", d)

@@ -155,7 +155,6 @@ def main(argv: Optional[List[str]] = None) -> int:
                               min_words=a.min_words, out_dir=a.out, retries=a.retries, title=a.title,
                               baseline_minutes=a.baseline_minutes)
             if a.values or a.expand_claims:  # the run's files stand; only its map is drawn again, as asked
-                import os
                 from .report import redraw
                 out = a.out or os.path.join(a.folder, "as-agreed")
                 redraw(os.path.join(out, "ledger.jsonl"), os.path.join(out, "flow.svg"), title=a.title or
@@ -195,8 +194,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         if not (a.values or a.expand_claims):
             from .demo import run_short
             return run_short(a.fixture, retry=not a.no_retry, out_dir=a.out)
-        import os
-        import tempfile
+        import tempfile  # not imported at module level; `os` is, and a local import here shadows it
         from .demo import FIXTURES
         from .report import redraw
         out = a.out or tempfile.mkdtemp(prefix="as-agreed-demo-")
