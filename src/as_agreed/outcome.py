@@ -209,17 +209,24 @@ def classify(record: Dict[str, Any], receipts: Sequence[Dict[str, Any]], *, root
         per_step: Dict[str, List[Tuple[Dict[str, Any], str]]] = {}
         briefs = set(bound_briefs)  # steps bound as briefs: they pass the terms on, and a term is kept only by a result (ASAG-318)
         last_call: Dict[str, Tuple[int, List[Tuple[Dict[str, Any], str]]]] = {}
+        refused: Dict[str, List[Tuple[Dict[str, Any], str]]] = {}
         for i, r in enumerate(rows):
             for x in (r.get("receipt") or {}).get("lines") or []:
                 if x.get("commitment_id") == cid:
                     d = r.get("decision")
                     d = "allowed" if d == "ask" and r.get("ran") else d  # asked, and the call ran (ASAG-439)
+                    if d == "ask" and r.get(ANSWER) == "no":  # ASAG-441: the person answered No, so the call
+                        refused.setdefault(r.get("step"), []).append((x, "hold"))  # never ran: a hold, and the
+                        continue  # step stands on the last call of it that ran
                     per_step.setdefault(r.get("step"), []).append((x, d))
                     if last_call.get(r.get("step"), (-1,))[0] != i:
                         last_call[r.get("step")] = (i, [])
                     last_call[r.get("step")][1].append((x, d))
                     if r.get("kind") == "sets_terms" or x.get("reason") == PASSED_ON:
                         briefs.add(r.get("step"))
+        for s, lines_ in refused.items():  # a step whose every call the person refused never took effect: held
+            if s not in per_step and any(x.get("status") in (CHANGED, LOST) for x, _ in lines_):
+                per_step[s], last_call[s] = list(lines_), (-1, list(lines_))
         row: Dict[str, Any] = {"commitment_id": cid, "act": str(c.get("act") or cid),
                                "modality": str(c.get("modality") or "").upper(), "after_hold": False, "held": False,
                                "proven_by": secure.plain_route(c) or "no proof route", "agreed": "", "arrived": ""}
@@ -256,8 +263,8 @@ def classify(record: Dict[str, Any], receipts: Sequence[Dict[str, Any]], *, root
         elif steps and all(finals[s][0].get("status") in ("kept", "carried_by_other") or
                            (s in briefs and finals[s][0].get("status") == "unchecked") for s in steps):
             steps = [s for s in steps if s not in briefs]  # kept where a result was checked, never at a brief
-            again = next((s for s in steps if any(x.get("status") in (CHANGED, LOST) for x, _ in per_step[s][:-1])),
-                         None)
+            again = next((s for s in steps if any(x.get("status") in (CHANGED, LOST) for x, _ in per_step[s][:-1])
+                          or any(x.get("status") in (CHANGED, LOST) for x, _ in refused.get(s, ()))), None)
             x = finals[steps[-1]][0]
             row.update(status=KEPT, where=again or steps[-1], after_hold=again is not None,
                        reason=x.get("reason", ""), agreed=_value(x.get("field", ""), x.get("owed")),
@@ -273,6 +280,11 @@ def classify(record: Dict[str, Any], receipts: Sequence[Dict[str, Any]], *, root
         else:
             row.update(status=NOT_PROVEN, where=None, reason=f"not reached: the step {c.get(secure.DUE_KEY)} never "
                                                              f"ran", not_reached=str(c.get(secure.DUE_KEY)))
+        if row.get("status") == KEPT and _self_graded(c, row) and root and steps:  # ASAG-441: where the
+            # agreed evidence is the file the step writes, code reads each kept value in that file on disk
+            disk = _on_disk(binding, steps, [x for s in steps for x, _ in last_call[s][1]], root)
+            if disk:
+                row.update(grade="measured on disk", reason=f"checked on disk by code: {disk}")
         if row.get("status") == KEPT and _self_graded(c, row):  # the one rule (ASAG-439): an ungraded
             row.update(status=NOT_PROVEN, after_hold=False,  # self-report never keeps, on any surface
                        reason=SELF_ONLY)
@@ -282,6 +294,50 @@ def classify(record: Dict[str, Any], receipts: Sequence[Dict[str, Any]], *, root
 
 
 SELF_ONLY = "only the agent's own words say it arrived, and nothing has measured it yet"
+ANSWER = "answer"  # a receipt row's key for the person's answer at an ask: "no" (ASAG-441); the value only
+
+
+def _strict(a: Any, b: Any) -> bool:
+    """The file's value is the checked value: numbers by value, anything else exactly (no case folding)."""
+    if isinstance(a, bool) or isinstance(b, bool):
+        return a is b
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return a == b
+    return a == b
+
+
+def _on_disk(binding: Any, steps: Sequence[str], lines: Sequence[Dict[str, Any]], root: str) -> Optional[str]:
+    """ASAG-441, the cornerstone's mechanism line 1: where the agreed evidence is the file a bound Write step
+    names, code checks the value in the file. Each kept line of the steps' last calls must be a key of the one
+    JSON file those steps write, on disk under the project now, holding exactly the value code checked against the
+    record at the call. Then the term is measured on disk; else None, and the agent's own words stay ungraded."""
+    from .hook import WRITTEN_MAX, _bound_files  # noqa: PLC0415 (hook imports outcome; loaded late)
+    steps_ = (binding or {}).get("steps") if isinstance(binding, dict) else None
+    if not steps_ or not lines:
+        return None
+    try:
+        files = [(p, st) for p, i, st in _bound_files(steps_, root) if secure.step_name(st, i) in steps]
+    except Exception:  # noqa: BLE001 (a file that cannot be found proves nothing)
+        return None
+    if len(files) != 1:
+        return None
+    path = files[0][0]
+    try:
+        if os.path.getsize(path) > WRITTEN_MAX:
+            return None
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    found = []
+    for x in lines:
+        key = str(x.get("field") or "").split(".", 1)[-1]
+        if x.get("status") != KEPT or not key or key not in data or not _strict(data[key], x.get("value")):
+            return None
+        found.append(f"{key} {_value('', data[key])}")
+    return f"{os.path.relpath(path, root)} holds " + ", ".join(dict.fromkeys(found))
 
 
 def _self_graded(c: Mapping[str, Any], row: Mapping[str, Any]) -> bool:

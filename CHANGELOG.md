@@ -6,6 +6,9 @@
 ## 0.4.0, 2026-12-10
 
 - One count on every surface (ASAG-439). The Board, its drawing, the band, the close line, the run report and the hook line give the same count. A term whose only proof is the agent's own words reads not proven there too. So you may see fewer terms kept than in 0.3.9. A change the person allowed reads changed.
+- A change the person refused reads kept after a hold (ASAG-441). The Board draws the refused call as stopped. It no longer says the refused value went out.
+- A file the record names is read on disk at the close. When it holds every kept value at its key, the term reads kept, measured on disk. Another value, a missing key or no project folder leaves it not proven.
+- The Board's drawing counts terms, not values. It draws every term, a must-not included. "What waits on you" lists every term that reads not proven.
 - A binding path written relative to the project folder now matches (ASAG-438). In 0.3.9, such a path matched no file. The step stayed unchecked, and `show` still counted the term as secured.
 - The hook reads a relative path from the project root, as it reads a call's file path. This holds in the check before a call and in the finder at the end of a turn. A project folder named like `app [v2]` matches too.
 - `show` and `confirm` mark a step whose path cannot match a project file. Such a path holds `...`, or is an absolute path outside the project. A term only such steps owe is not shown as secured. The confirm refuses it until the path is fixed.
