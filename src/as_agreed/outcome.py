@@ -361,8 +361,9 @@ def close_line(terms: Sequence[Mapping[str, Any]]) -> str:
     record's receipts do not hold, and no count can be passed in from outside."""
     from .endings import finished
     counts = {k: sum(1 for t in terms if t["status"] == k) for k in (KEPT, HELD, CHANGED, LOST, NOT_PROVEN)}
+    after = sum(1 for t in terms if t["status"] == KEPT and t.get("after_hold"))  # ASAG-443 item 8: name the hold
     return finished(counts[KEPT], len(terms), held=counts[HELD], changed=counts[CHANGED], lost=counts[LOST],
-                    not_proven=counts[NOT_PROVEN])
+                    not_proven=counts[NOT_PROVEN], after_hold=after)
 
 
 def _plural(n: int, word: str = "term") -> str:

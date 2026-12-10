@@ -1,0 +1,2 @@
+{"steps": [{"tool": "Write", "path": "*/outbox/refund.json", "json": "content",
+            "binding": {"serves": ["refund-max-60", "refund-exactly-60", "refund-customer-only", "do-not-pay"], "kind": "takes_effect", "author": "main-agent"}}]}

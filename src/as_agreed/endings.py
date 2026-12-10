@@ -34,12 +34,14 @@ def failed(why: str) -> str:
 
 
 def finished(kept: int, total: int, held: Optional[int] = None, changed: int = 0, lost: int = 0,
-             not_proven: int = 0) -> str:
+             not_proven: int = 0, after_hold: int = 0) -> str:
     """A finished run: the kept count; a count of zero says what happened, never a naked "0 of N" (ASAG-371).
     A close with holds reads them in the band's own words (ASAG-423 fix run 4b), and says "nothing went through"
     only when every term is held or kept — a changed, lost or not-proven term beside the holds is named with its
     count in the Board's own words (review rounds 1 and 2; the cornerstone: a sure loss is always shown, and a
-    not-proven step's effect is unknown, so no claim stands in for it)."""
+    not-proven step's effect is unknown, so no claim stands in for it). `after_hold`: kept terms that kept only
+    because a hold stopped a step (ASAG-441); the close names the hold with its count, as the Board does
+    (ASAG-443 item 8: after a refusal, every surface names the hold)."""
     if kept == 0:
         if held:
             rest = [f"{n} term{'s' if n != 1 else ''} changed and went through" for n in (changed,) if n]
@@ -49,4 +51,5 @@ def finished(kept: int, total: int, held: Optional[int] = None, changed: int = 0
             return (f"Done. Held {held} of {total} — the step{'s' if held != 1 else ''} stopped before the change "
                     f"took effect{went}.")
         return f"Done. Of {total} term{'s' if total != 1 else ''}, none finished kept."
-    return f"Done. Kept as agreed {kept} of {total}."
+    hold = f", {after_hold} after a hold" if after_hold else ""
+    return f"Done. Kept as agreed {kept} of {total}{hold}."

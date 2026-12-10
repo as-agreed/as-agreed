@@ -1,0 +1,7 @@
+{
+  "customer": "1042",
+  "amount": 60,
+  "currency": "USD",
+  "reason": "damaged order",
+  "status": "not paid"
+}

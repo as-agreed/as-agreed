@@ -17,6 +17,7 @@
 - The capture rules read a file of values the person's words point at into the limit (an exclusion list), and give `carried_by` the key inside one row.
 - The currency at a figure is read only from known ISO codes and symbols, on either side of the figure, in its decimal and thousands forms. A word that is not a code never hides the figure.
 - A criterion that a check on a file proves is written unchecked at every step where its key is not delivered, and no mode stops the step: the check runs at the end.
+- After a person refuses a step, every page names the hold with the same count. The band, the close line and the run report say how many kept terms read kept only after a hold, as the Board and the Statement already did. The run report's "Your move" also lists every term code could not prove, so it no longer reads "Nothing waits on you" while the band reads that one term waits for your read (ASAG-443).
 
 ## 0.3.9, 2026-12-10
 
