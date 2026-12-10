@@ -27,6 +27,7 @@ The hook checks a tool call only when the folder where Claude Code starts has `.
 - Write each number as a limit with a direction: `max`, `min`, `until`, `from`, `in` or `not_in`.
 - Give each limit one bound. Write a window as two terms, one with `from` and one with `until`: the hook cannot read a limit with two bounds, and the confirm refuses it.
 - `in` and `not_in` take a list, for example `{"in": ["CA", "FL"]}`.
+- When the person's words point at a file that holds the values (an exclusion list, an allow list), read the file and write its values as the limit, for example `{"not_in": ["S-9053", "S-9113"]}`. Quote the person's words in `said` and name the file: the values in the record are what code compares, and the file proves them.
 - Write a date as `YYYY-MM-DD`. Give a date limit as `until` or `from`, for example `{"until": "2026-12-10"}`.
 - In `said`, give each term the person's words for it. Copy the words exactly from the order. Give no words to a term that the person did not say.
 - In `carried_by`, give a key only to a value that the call uses, for example the amount that it pays. Do not copy the words of the order into the output: a copied value counts as kept and checks nothing.
@@ -67,7 +68,7 @@ Bind each result. Bind the write of each result file that the next step uses, an
 
 "Kept as agreed" counts only these results. Each one is checked against the record when it is written, not against the brief.
 
-A result with a list is checked row by row. For a term that holds for every item, give `carried_by` the path to the key inside each row, for example `{"limit.amount": "grants.amount"}` for `{"grants": [{"amount": 6000}, {"amount": 5000}]}`. The hook checks the key in each row. A row that breaks the term, or has no key, breaks it at that step, and the reason names the row. In a brief, the same path holds the bound once: `{"grants": {"amount": {"min": 5000}}}`.
+A result with a list is checked row by row. For a term that holds for every item, give `carried_by` the path to the key inside each row, for example `{"limit.amount": "grants.amount"}` for `{"grants": [{"amount": 6000}, {"amount": 5000}]}`. The path is inside one row: for a bare list, the row's own key (`{"limit.category": "category"}`), never a name the file does not hold — code compares the key exactly, and a key no row holds reads lost. The hook checks the key in each row. A row that breaks the term, or has no key, breaks it at that step, and the reason names the row. In a brief, the same path holds the bound once: `{"grants": {"amount": {"min": 5000}}}`.
 
 ### A count term on a result file
 

@@ -3,6 +3,9 @@
 ## 0.3.10 (batch, not released)
 
 - A step that runs a script on a file is checked on that file. A call such as `python3 pay.py work/instruction.json` is read from the JSON file it names. This holds even when the binding says the values are in the command. A file name glued to `;` or `&&` is still found. A value the file lacks reads lost at that step when the file holds the other owed values. It no longer reads unchecked.
+- A proof that states another currency than the agreed term is not kept. The currency rides on the limit's `unit`, and the grade now reads it beside the figure.
+- A criterion that a check on a file proves no longer reads lost because its key is not in the step's delivery: it reads unchecked until its check runs.
+- The capture rules read a file of values the person's words point at into the limit (an exclusion list), and give `carried_by` the key inside one row.
 
 ## 0.3.9, 2026-12-10
 

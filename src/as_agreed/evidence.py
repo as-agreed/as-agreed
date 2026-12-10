@@ -582,12 +582,63 @@ def _equals(rest: str, value: Any) -> bool:
     return same(r, value)
 
 
-def value_in(text: Optional[str], value: Any, key: Optional[str] = None) -> bool:
+CURRENCIES = {"$": "USD", "€": "EUR", "£": "GBP", "¥": "JPY", "₹": "INR"}
+
+
+def _other_currency(text: str, value: Any, unit: str) -> bool:
+    """True when the text states a currency other than the agreed `unit` at the figure: a currency symbol before it,
+    or a three-letter code glued to it or one space after it (ASAG-338 milestone 3, finding of 2026-12-09). No
+    currency stated reads as none: only a stated, different currency fails."""
+    n = _as_number(value)
+    if n is None:
+        return False
+    shown = repr(n) if isinstance(n, float) else str(n)
+    for m in re.finditer(rf"(?<![\w.]){re.escape(shown)}(?!\d)", text):
+        after = text[m.end():]
+        glued = re.match(r"([A-Za-z]{3})(?![A-Za-z0-9])", after)
+        spaced = re.match(r" ([A-Za-z]{3})(?![A-Za-z0-9])", after)
+        before = text[:m.start()]
+        symbol = before[-1:] if before[-1:] in CURRENCIES else (before[-2:-1] if before[-2:-1] in CURRENCIES else None)
+        code = (glued or spaced).group(1) if (glued or spaced) else None
+        for marker in ((code,) if code else ()) + ((CURRENCIES[symbol],) if symbol else ()):
+            if marker.casefold() != str(unit).casefold():
+                return True
+    return False
+
+
+CURRENCY_KEYS = ("currency", "curr", "ccy", "currency_code")
+
+
+def _json_other_currency(data: Any, key: str, unit: str) -> bool:
+    """True when a JSON object that holds `key` also names a currency other than the agreed `unit`: a sibling under a
+    currency key ("currency", "ccy") whose value is another three-letter code (ASAG-338 milestone 3)."""
+    out = []
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            if key in node:
+                for k, v in node.items():
+                    if str(k).casefold() in CURRENCY_KEYS and isinstance(v, str) \
+                            and re.fullmatch(r"[A-Za-z]{3}", v.strip()) \
+                            and v.strip().casefold() != str(unit).casefold():
+                        out.append(v.strip())
+            for v in node.values():
+                walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+
+    walk(data)
+    return bool(out)
+
+
+def value_in(text: Optional[str], value: Any, key: Optional[str] = None, unit: Optional[str] = None) -> bool:
     """The value is stated in the evidence text.
     JSON with a `key`: the JSON holds the key, and every value under it equals the value. Without a key: any value.
     Plain text with a `key`: the rest of every line that holds the key equals the value (`key: value` or `key = value`).
     A field stated more than once with values that disagree states nothing (security review 3, finding 2).
-    Plain text without a key: the value anywhere, as whole words.
+    Plain text without a key: the value anywhere, as whole words. With an agreed `unit` that names a currency, a
+    different currency stated at the figure means the value is not stated (ASAG-338 milestone 3).
     Evidence too deep or too large to read states nothing (review 1, finding 5)."""
     if not isinstance(text, str) or value is None:
         return False
@@ -602,7 +653,9 @@ def value_in(text: Optional[str], value: Any, key: Optional[str] = None) -> bool
             if key:  # the JSON must hold the field; no other value stands in for it (review 2, finding 2)
                 found = [leaf for v in _under(data, key) for leaf in _leaves(v)]
                 # occurrences that disagree mean the value is not stated (review 3, finding 2)
-                return bool(found) and all(same(leaf, value) for leaf in found)
+                return bool(found) and all(same(leaf, value) for leaf in found) \
+                    and not (unit is not None and (_json_other_currency(data, key, unit)
+                                                   or _other_currency(text, value, unit)))
             return any(same(leaf, value) for leaf in _leaves(data))
     except (RecursionError, MemoryError):
         return False
@@ -610,4 +663,4 @@ def value_in(text: Optional[str], value: Any, key: Optional[str] = None) -> bool
         head = re.compile(rf"(?<![\w-]){re.escape(key)}(?![\w-])\s*[:=]\s*(.*)$", re.I)
         rests = [m.group(1) for m in (head.search(line) for line in text.splitlines()) if m]
         return bool(rests) and all(_equals(rest, value) for rest in rests)  # review 3, finding 2
-    return _stated(text, value)
+    return _stated(text, value) and not (unit is not None and _other_currency(text, value, unit))

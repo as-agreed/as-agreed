@@ -580,9 +580,9 @@ def _checked(event: Dict[str, Any], root: str, call: int, rows_out: Optional[Lis
     steps = conf.get("steps") or []
     owed, rec = secure.hop_view(rec, step, index, outputs=outputs, last=index == len(steps) - 1, binding=conf,
                                 arrived=_arrived(root, event.get("session_id"), found, rec))
-    # a value the command's files do not hold is not found, never lost (ASAG-338) — unless the files were read and
-    # hold another owed term's carried key: then the read file is the step's delivery, and a key it does not hold is
-    # a drop at this step (ASAG-338, 2026-12-10)
+    # a value the command's files do not hold is not found, never lost (ASAG-338, command steps only) — unless the
+    # files hold another owed term's carried key: then the missing key is a drop at this step. A duty-owed term at a
+    # file-tool step keeps its drop: the step was bound to deliver it, and a sure loss must hold (milestone 3, list D)
     not_found = bool(command) and not _holds_owed_key(outputs, rec.get("commitments") or [], owed)
     owed = owed + _deferred(root, event.get("session_id"), found, owed)  # left after a write: measured here
     agreed = ab.register(str(rec.get("order") or ""),
