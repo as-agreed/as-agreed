@@ -286,9 +286,9 @@ def close_line(terms: Sequence[Mapping[str, Any]]) -> str:
     Statement was written from — the rows of the run folder's receipts — so the line never prints a tally the
     record's receipts do not hold, and no count can be passed in from outside."""
     from .endings import finished
-    kept = sum(1 for t in terms if t["status"] == KEPT)
-    held = sum(1 for t in terms if t["status"] == HELD)
-    return finished(kept, len(terms), held=held)
+    counts = {k: sum(1 for t in terms if t["status"] == k) for k in (KEPT, HELD, CHANGED, LOST, NOT_PROVEN)}
+    return finished(counts[KEPT], len(terms), held=counts[HELD], changed=counts[CHANGED], lost=counts[LOST],
+                    not_proven=counts[NOT_PROVEN])
 
 
 def _plural(n: int, word: str = "term") -> str:
@@ -313,7 +313,8 @@ def _bucket(t: Dict[str, Any]) -> Tuple[int, str]:
 
 
 def _names(ts: Sequence[Dict[str, Any]], most: int = 4) -> str:
-    names = [t["act"] for t in ts[:most]]
+    from .band import act_words  # noqa: PLC0415 (the one wording for an act; loaded late, imports stay acyclic)
+    names = [act_words(t["act"], t.get("modality")) for t in ts[:most]]
     more = f", and {len(ts) - most} more" if len(ts) > most else ""
     return ", ".join(names) + more
 
@@ -358,6 +359,7 @@ def manager_line(record: Dict[str, Any], terms: Sequence[Dict[str, Any]]) -> Opt
 
 def conclusions(terms: Sequence[Dict[str, Any]]) -> str:
     """Spec 2.3: the two blocks, What you got as agreed and What was lost between agents."""
+    from .band import act_words  # noqa: PLC0415 (the one wording for an act; loaded late, imports stay acyclic)
     n = len(terms)
     kept = [t for t in terms if t["status"] == KEPT]
     again = [t for t in kept if t["after_hold"]]
@@ -369,7 +371,7 @@ def conclusions(terms: Sequence[Dict[str, Any]]) -> str:
         got = [f"None of the {_plural(n)} can be shown as arrived as agreed."]
     if again:
         got.append(f"{len(again)} of them only because a hold stopped a step and it ran again: "
-                   + "; ".join(f"<b>{_e(t['act'])}</b>, at hand-off {t['k']} ({_e(t['where'])})" for t in again)
+                   + "; ".join(f"<b>{_e(act_words(t['act'], t.get('modality')))}</b>, at hand-off {t['k']} ({_e(t['where'])})" for t in again)
                    + ".")
     by_k = sorted((t for t in terms if t["status"] in (HELD, LOST, CHANGED, NOT_PROVEN)),
                   key=lambda t: ([HELD, LOST, CHANGED, NOT_PROVEN].index(t["status"]), t.get("k") or 999))
@@ -380,17 +382,17 @@ def conclusions(terms: Sequence[Dict[str, Any]]) -> str:
             what = (f"agreed {_e(t['agreed'])}, arrived {_e(came)}, at {_e(_at(t))}"
                     if came and came != "nothing"
                     else f"agreed {_e(t['agreed'])}; nothing arrived at {_e(_at(t))}")
-            lost_lines.append(f'<li class="held"><b>{_e(t["act"])}:</b> {what}. {_e(_then(t))}</li>')
+            lost_lines.append(f'<li class="held"><b>{_e(act_words(t["act"], t.get("modality")))}:</b> {what}. {_e(_then(t))}</li>')
         elif t["status"] == LOST:
             what = (f"agreed {_e(t['agreed'])}; nothing arrived at {_e(_at(t))}" if t.get("k") else
                     f"agreed {_e(t['agreed'])}; {_e(t['reason'])}" if t.get("measured") else
                     f"agreed {_e(t['agreed'])}; not found at the end")
-            lost_lines.append(f'<li class="lost"><b>{_e(t["act"])}:</b> {what}. {_e(_then(t))}</li>')
+            lost_lines.append(f'<li class="lost"><b>{_e(act_words(t["act"], t.get("modality")))}:</b> {what}. {_e(_then(t))}</li>')
         elif t["status"] == CHANGED:
-            lost_lines.append(f'<li class="changed"><b>{_e(t["act"])}:</b> agreed {_e(t["agreed"])}, arrived '
+            lost_lines.append(f'<li class="changed"><b>{_e(act_words(t["act"], t.get("modality")))}:</b> agreed {_e(t["agreed"])}, arrived '
                               f'{_e(t["arrived"])}, at {_e(_at(t))}. {_e(_then(t))}</li>')
         else:
-            open_lines.append(f'<li class="np"><b>{_e(t["act"])}:</b> {_e(t["reason"])}.</li>')
+            open_lines.append(f'<li class="np"><b>{_e(act_words(t["act"], t.get("modality")))}:</b> {_e(t["reason"])}.</li>')
     shown = lost_lines[:6]
     more = len(lost_lines) - len(shown)
     lost = ['<section class="lost-h"><h2>What was lost between agents</h2><ul>']
@@ -434,7 +436,8 @@ def _did(t: Dict[str, Any]) -> str:
 
 
 def _pointing(t: Dict[str, Any]) -> str:
-    parts = [t["act"]]
+    from .band import act_words  # noqa: PLC0415 (the one wording for an act; loaded late, imports stay acyclic)
+    parts = [act_words(t["act"], t.get("modality"))]
     if t.get("agreed"):
         parts.append(f"agreed {t['agreed']}")
     if t.get("arrived"):
@@ -527,6 +530,7 @@ def sankey(terms: Sequence[Dict[str, Any]]) -> str:
 
 
 def _table(terms: Sequence[Dict[str, Any]]) -> str:
+    from .band import act_words  # noqa: PLC0415 (the one wording for an act, loaded late to keep imports acyclic)
     rows = sorted(terms, key=lambda t: [HELD, LOST, CHANGED, NOT_PROVEN, KEPT].index(t["status"]))
     out = ["<table><tr><th>term</th><th>agreed</th><th>arrived</th><th>owed at</th><th>proven by</th>"
            "<th>what happened</th></tr>"]
@@ -534,7 +538,7 @@ def _table(terms: Sequence[Dict[str, Any]]) -> str:
         word = "kept after a hold" if t["after_hold"] else WORDS[t["status"]]
         extra = ("held once, then put right" if t["after_hold"] else
                  ("held" if t["held"] else "written down") if t["status"] in (LOST, CHANGED) else "")
-        out.append(f'<tr><td>{_e(t["act"])} ({_e(t["modality"].lower().replace("_", " "))})</td>'
+        out.append(f'<tr><td>{_e(act_words(t["act"], t["modality"]))}</td>'
                    f'<td>{_e(t["agreed"])}</td><td>{_e(t["arrived"])}</td><td>{_e(_at(t))}</td>'
                    f'<td>{_e(t["proven_by"])}</td><td class="{CSS[t["status"]]}"><b>{_e(word)}</b>'
                    f'{(" · " + _e(extra)) if extra else ""}</td></tr>')
@@ -692,9 +696,11 @@ def write_session(root: str, session: Any, folder: str, record: Optional[str] = 
     surfaces = _version_surfaces(record or os.path.join(root, FOLDER))
     with _Run(root, session, make=True, record=record) as run:
         _replace(run, PAGE, render(rec, terms, rows, as_of=when))
-        if ledger:  # the turn is over: the band reads each term's outcome, and nothing is not due yet (ASAG-344)
-            _replace(run, "band.json", json.dumps(state(ledger, record=rec, binding=binding, end=terms),
-                                                  ensure_ascii=False) + "\n")
+        if ledger:  # the turn is over: the band reads each term's outcome, and nothing is not due yet (ASAG-344).
+            # ASAG-423 walk fix 2: the close keeps the version surfaces too — the two-copies line never drops off
+            # the band because the turn ended
+            _replace(run, "band.json", json.dumps(dict(state(ledger, record=rec, binding=binding, end=terms),
+                                                       **surfaces), ensure_ascii=False) + "\n")
         # ASAG-373: the Board regenerates from the same ledger and the same end rows, so its End markers and the
         # close line tell one tally — never the mid-run render left by the last checked call or the amendment
         sure = rec if confirmed(rec) else None

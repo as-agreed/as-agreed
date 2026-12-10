@@ -381,11 +381,20 @@ def _field_words(field: Any) -> str:
 
 
 
+def act_words(act: Any, modality: Any = None) -> str:
+    """One act in the person's words, with a prohibition named as one (ASAG-423 walk fix 1: a must-not shown as
+    its opposite told the person to type the opposite). Every surface that names a term takes the modality from
+    here — the band's lines, the Board's head sentence, drawing, table and offered line — so the wording is the
+    Statement's own: `pay the refund (must not)`. A MUST, and an unknown modality, read clean."""
+    act = str(act or "").strip()
+    return f"{act} (must not)" if str(modality or "").upper() == "MUST_NOT" else act
+
+
 def _agreement(c: Mapping[str, Any], unit: Any, most: int = 0) -> str:
     """ASAG-350: an agreement by its act, as the person said it, cut at a word after `most` characters; its id only
-    when it has no act."""
+    when it has no act. The modality rides through `act_words`: a must-not never reads as its opposite."""
     act = str(c.get("act") or "").strip() or str(unit).replace("_", " ")
-    act = act[:1].upper() + act[1:]
+    act = act_words(act[:1].upper() + act[1:], c.get("modality"))
     if not most or len(act) <= most:
         return act
     cut = act[: most - 1]

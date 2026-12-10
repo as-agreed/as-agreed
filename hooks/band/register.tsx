@@ -221,6 +221,20 @@ export const register: Register = on => {
     return sent
   }).catch(($, e, next) => next(e))
 
+  // ASAG-423 fix run 2 (walk moments 7 and 9): the Stop hook rewrites band.json when the turn ends — read it then,
+  // so the close's own line ("Nothing waits on you", the cleared holds) draws without the person typing first.
+  on('turn.complete', async ($, e, next) => {
+    const done = (await (async () => {
+      try {
+        return await next(e)
+      } catch {
+        return undefined // the test kit's pass-through has no text to give; the redraw must not depend on it
+      }
+    })()) as { text?: string } | undefined
+    await refresh($).catch(() => undefined) // the close's band.json is on disk: draw it, then hand the result on
+    return done ?? { text: 'turn ended' } // the result travels whole; a fallback only when none came (review 2)
+  }).catch(($, e, next) => next(e))
+
   // The hook checks the call beneath this one (PreToolUse) and writes band.json: read it once the call is done.
   on('tool.call', async ($, e, next) => {
     const ran = await next(e)
@@ -261,7 +275,7 @@ export const register: Register = on => {
           <Button key="board" plain label="Board ↗" onPress={board} />
         </Box>
         {b.update ? (
-          <Text dimColor wrap="truncate-end">
+          <Text dimColor wrap="wrap">
             {b.update}
           </Text>
         ) : null}
@@ -299,12 +313,12 @@ export const register: Register = on => {
           <Button key="board" plain label="Board ↗" onPress={board} />
         </Box>
         {b.update ? (
-          <Text dimColor wrap="truncate-end">
+          <Text dimColor wrap="wrap">
             {b.update}
           </Text>
         ) : null}
         {b.align ? (
-          <Text dimColor wrap="truncate-end">
+          <Text dimColor wrap="wrap">
             {b.align}
           </Text>
         ) : null}

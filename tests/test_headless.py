@@ -45,6 +45,34 @@ class Detection(unittest.TestCase):
         self.assertTrue(hl.is_headless({"permission_mode": "default"}, {"AS_AGREED_HEADLESS": "1"}))
 
 
+class NoConfirmOffered(unittest.TestCase):
+    """ASAG-423 fix run 4c (walk moment 12): a headless session was told to confirm — `! as-agreed confirm`,
+    which `claude -p` cannot run. `show` names no confirm where nobody can give one."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, str(self.dir), True)
+        self.folder = self.dir / ".as-agreed"
+        shutil.copytree(str(EXAMPLE / ".as-agreed"), str(self.folder))
+        rec = json.loads((self.folder / "record.json").read_text())
+        rec["confirmed_by"] = ""
+        (self.folder / "record.json").write_text(json.dumps(rec))
+
+    def test_show_in_a_headless_session_offers_no_confirm(self):
+        with mock.patch.dict(os.environ, {"AS_AGREED_HEADLESS": "1", "CLAUDE_PROJECT_DIR": str(self.dir)}):
+            code, text = capture.show(str(self.folder))
+        self.assertEqual(code, 0, text)
+        self.assertNotIn("as-agreed confirm", text)
+        self.assertIn("cannot ask a person", text)
+
+    def test_paired_an_interactive_session_still_names_the_confirm(self):
+        with mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": str(self.dir)}, clear=False):
+            os.environ.pop("AS_AGREED_HEADLESS", None)
+            code, text = capture.show(str(self.folder))
+        self.assertEqual(code, 0, text)
+        self.assertIn("as-agreed confirm", text)
+
+
 class NeverBlocked(unittest.TestCase):
     """The plugin's hook on the example order, its record unconfirmed: nobody can Allow here."""
 
