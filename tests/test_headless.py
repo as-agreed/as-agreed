@@ -179,7 +179,7 @@ class ThePromptLine(unittest.TestCase):
         self.addCleanup(shutil.rmtree, str(self.dir), True)
 
     def run_hook(self, extra=None):
-        env = {k: v for k, v in os.environ.items() if k != "AS_AGREED_RECORD"}
+        env = {k: v for k, v in os.environ.items() if k not in ("AS_AGREED_RECORD", "CLAUDE_CODE_SESSION_ATTENDED", "AS_AGREED_HEADLESS")}
         env.update(CLAUDE_PLUGIN_ROOT=str(ROOT), CLAUDE_PROJECT_DIR=str(self.dir),
                    HOME=str(self.dir / "home"))
         env.update(extra or {})

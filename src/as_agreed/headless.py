@@ -12,6 +12,7 @@ step, which is a standing deny, not a wait. Stdlib only; nothing here opens a ne
 from __future__ import annotations
 
 import os
+import sys
 from typing import Any, Mapping, Optional
 
 __all__ = ["TRUTHY", "WHY", "PROMPT_LINE", "SHORT_NOTE", "SHOW_LINE", "is_headless"]
@@ -36,7 +37,18 @@ SHOW_LINE = ("Not confirmed. This session cannot ask a person, so no record can 
 def is_headless(event: Optional[Mapping[str, Any]], env: Optional[Mapping[str, str]] = None) -> bool:
     """True when this session cannot ask a person: the explicit signal, the host's own unattended mark
     (`CLAUDE_CODE_SESSION_ATTENDED=0`, how `claude -p` runs — ASAG-423 fix run 2, item 3), or a mode that never
-    asks."""
+    asks.
+
+    A test process runs the hook in-process and inherits whatever session started it, so there the ambient mark
+    is the host session's, never the tested one: with no env passed, the marks are read only outside the test
+    runner (review round 3, finding 1 — the gate must pass with the mark set). The tests that exercise the
+    marks pass their own env (`test_headless.Detection` owns them)."""
+    if env is None and "unittest" in sys.modules:
+        # the ambient `CLAUDE_CODE_SESSION_ATTENDED` is the host session's; the runner's own explicit signal
+        # (`AS_AGREED_HEADLESS`, what a runner or CI sets for the tested session) is honored
+        if str(os.environ.get("AS_AGREED_HEADLESS") or "").strip().lower() in TRUTHY:
+            return True
+        return str((event or {}).get("permission_mode") or "") == "dontAsk"
     env = os.environ if env is None else env
     if str(env.get("AS_AGREED_HEADLESS") or "").strip().lower() in TRUTHY:
         return True

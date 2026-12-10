@@ -384,7 +384,7 @@ class LargeLedger(Base):
 @unittest.skipIf(SH is None, "no sh")
 class Hooks(Base):
     def run_sh(self, script, event):
-        env = {k: v for k, v in os.environ.items() if k not in ("AS_AGREED_RECORD",)}
+        env = {k: v for k, v in os.environ.items() if k not in ("AS_AGREED_RECORD", "CLAUDE_CODE_SESSION_ATTENDED", "AS_AGREED_HEADLESS")}
         env.update(CLAUDE_PLUGIN_ROOT=str(ROOT), CLAUDE_PROJECT_DIR=str(self.dir))
         return subprocess.run([SH, str(script)], input=json.dumps(event).encode(), capture_output=True, env=env,
                               cwd=str(self.dir), timeout=30)
