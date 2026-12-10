@@ -221,7 +221,10 @@ def last_run(record_folder: str) -> Optional[Dict[str, Any]]:
         labels = data.get("labels") if isinstance(data, dict) else None
         if isinstance(labels, list) and labels and all(isinstance(x, str) for x in labels):
             why = data.get("why")
-            newest = {"run": name, "labels": labels, "why": why if isinstance(why, str) else ""}
+            # the run's own folder (review round 3, finding 3): the Board click opens the ledger where the
+            # record actually lives, never the project root's guess
+            newest = {"run": name, "labels": labels, "why": why if isinstance(why, str) else "",
+                      "folder": record_folder}
             at = os.path.getmtime(path)
     return newest
 

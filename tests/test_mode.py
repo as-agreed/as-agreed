@@ -415,6 +415,7 @@ class TheStageJson(unittest.TestCase):
             Path(os.path.join(str(run), "band.json")).write_text(_json.dumps(state))
             out = mode.stage_state(d)
         self.assertEqual(out["last"]["run"], "old")
+        self.assertEqual(out["last"]["folder"], str(folder))  # the Board click opens the ledger where the record lives
         self.assertEqual(out["last"]["labels"], state["labels"])
         self.assertEqual(out["last"]["why"], state["why"])
 

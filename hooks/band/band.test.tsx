@@ -369,11 +369,11 @@ test('the idle band draws the align line the library returns', async ($, on) => 
 // draws the newest run's tally, marked "last run:", and Board opens that run's ledger.
 test('a new session after a close draws the last run tally, and Board opens that run', async ($, on) => {
   const { ran, staged } = engine(on, { ...BINDING, [`${ROOT}/.as-agreed/runs/old/band.json`]: JSON.stringify(KEPT) },
-    { stage: 'recorded', stageLast: { run: 'old', labels: KEPT.labels, why: KEPT.why } })
+    { stage: 'recorded', stageLast: { run: 'old', labels: KEPT.labels, why: KEPT.why, folder: `${ROOT}/.as-agreed` } })
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect((await ui.find({ type: 'Text', text: 'last run: Kept as agreed 2 of 2' }))?.text)
-    .toBe('last run: Kept as agreed 2 of 2')
+  expect((await ui.find({ type: 'Text', text: `last run: ${KEPT.labels[0]}` }))?.text)
+    .toBe(`last run: ${KEPT.labels[0]}`)
   expect((await ui.find({ type: 'Text', text: KEPT.why }))?.text).toBe(KEPT.why)
   await ui.press({ key: 'board' })
   await ui.unmount()
@@ -423,8 +423,7 @@ test('the band redraws when the turn ends', async ($, on) => {
   const ended = await ($.turn as unknown as { complete: (a: unknown) => Promise<unknown> }).complete({ answer: {} })
   await ended
   const after = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect((await after.find({ type: 'Text', text: 'Nothing waits on you · Board shows the proof' }))?.text)
-    .toBe('Nothing waits on you · Board shows the proof')
+  expect((await after.find({ type: 'Text', text: KEPT.why }))?.text).toBe(KEPT.why) // the close's own line
   expect(await after.find({ type: 'Text', text: HELD.why })).toBeUndefined()
   await after.unmount()
 })

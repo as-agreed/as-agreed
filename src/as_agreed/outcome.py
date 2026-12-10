@@ -238,10 +238,18 @@ def classify(record: Dict[str, Any], receipts: Sequence[Dict[str, Any]], *, root
         elif bad is not None:
             x, decision = finals[bad]
             stop = decision == "hold"  # the step was stopped: the term reads Held, whatever did not match
-            row.update(status=HELD if stop else x["status"], where=bad, held=stop,
-                       reason="did not match what was agreed" if stop else x.get("reason", ""),
-                       agreed=_value(x.get("field", ""), x.get("owed")), arrived=_value(x.get("field", ""),
-                                                                                         x.get("value")))
+            if decision == "ask":
+                # ASAG-423 part B, moment 7: the person was asked and their answer is not recorded — neither
+                # "went through" nor "held" is proven, so the one claim code can stand behind is not proven
+                row.update(status=NOT_PROVEN, where=bad,
+                           reason="the person was asked and their answer is not recorded, so the change's "
+                                  "effect is not proven",
+                           agreed=_value(x.get("field", ""), x.get("owed")), arrived="unknown")
+            else:
+                row.update(status=HELD if stop else x["status"], where=bad, held=stop,
+                           reason="did not match what was agreed" if stop else x.get("reason", ""),
+                           agreed=_value(x.get("field", ""), x.get("owed")), arrived=_value(x.get("field", ""),
+                                                                                            x.get("value")))
         elif steps and all(s in briefs for s in steps) and all(finals[s][0].get("status") not in (CHANGED, LOST)
                                                                for s in steps):
             x = finals[steps[-1]][0]
@@ -269,6 +277,15 @@ def classify(record: Dict[str, Any], receipts: Sequence[Dict[str, Any]], *, root
         else:
             row.update(status=NOT_PROVEN, where=None, reason=f"not reached: the step {c.get(secure.DUE_KEY)} never "
                                                              f"ran", not_reached=str(c.get(secure.DUE_KEY)))
+        if row.get("status") == KEPT:
+            # engine fix 3, at the source (ASAG-423 part B, H-A's bar): the page's rows already demote a kept
+            # whose proof is the agent's own words (`receipt_rows`); the close's rows are the one source for the
+            # band, the close line, the Statement and the report, so they demote here, the same way
+            from .band import _route_grade
+            if _route_grade(c) == "self":
+                row.update(status=NOT_PROVEN,
+                           reason="not proven: the value is what the agent said about itself, and nothing "
+                                  "measured it")
         row["k"] = order.index(row["where"]) + 1 if row.get("where") in order else None
         out.append(row)
     return out

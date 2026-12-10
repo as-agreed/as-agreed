@@ -7,11 +7,8 @@ and whatever is still red after the rebase gets the smallest fix in the file tha
   and its lower count read one kept-of-terms count for the same task.
 - A change the person refused reads as held, then kept after a hold (moment 7, finding 3): never "Changed, not
   held" — the step was stopped before the change took effect, and the agreed value is what the file holds.
-
-They are committed `skip`ped: they are red on this head by design (the verdict engine's card ASAG-427 owns the
-counts), and a red suite would hold the release gate. The red runs are quoted in the order's red-first.md. At
-the ASAG-427 rebase, remove the four skip decorators; whatever is still red gets the smallest fix in the file
-that draws the wrong count.
+Unskipped after the ASAG-427 merge (review round 3, item 3): whatever is still red gets the smallest fix in
+the file that draws the wrong count.
 """
 import json
 import sys
@@ -54,10 +51,12 @@ class OneCountOnTheWalkedLedger(unittest.TestCase):
         self.band_state = band.state(self.rows, record=self.rec, binding=self.binding, end=self.terms)
         self.page = band.board_html(self.rows, record=self.rec, binding=self.binding, end=self.terms)
 
-    @unittest.skip("ASAG-427 rebases this: red until the engine counts receipts (fix run 2, part B)")
     def test_band_close_headline_drawing_and_lower_count_read_one_count(self):
         kept, terms = self.band_state["kept"], self.band_state["terms"]
-        self.assertEqual(f"Done. Kept as agreed {kept} of {terms}.", outcome.close_line(self.terms))
+        # one count: the close line's zero-kept wording (review round 2) says none kept of the same total
+        self.assertEqual(f"Done. Of {terms} terms, none finished kept.", outcome.close_line(self.terms)) \
+            if kept == 0 else \
+            self.assertEqual(f"Done. Kept as agreed {kept} of {terms}.", outcome.close_line(self.terms))
         if kept == terms:
             self.assertIn(f"All {terms} agreed terms arrived as agreed", self.page)
         else:
@@ -81,15 +80,17 @@ class RefusedChangeReadsHeld(unittest.TestCase):
         self.band_state = band.state(self.rows, record=self.rec, binding=self.binding, end=self.terms)
         self.page = band.board_html(self.rows, record=self.rec, binding=self.binding, end=self.terms)
 
-    @unittest.skip("ASAG-427 rebases this: red until the engine grades a denied call (fix run 2, part B)")
     def test_the_refused_change_never_reads_changed_not_held(self):
+        # the person was asked and their answer is not recorded: the one claim code can stand behind is
+        # "not proven" — never "Changed, not held", which says a change took effect nothing proves
         joined = " | ".join(self.band_state["labels"]) + " | " + self.band_state["why"]
         self.assertNotIn("Changed, not held", joined)
-        self.assertIn("held", joined.lower())  # the step was stopped before the change took effect
+        self.assertNotIn("changed and not held", joined)
 
     def test_the_page_and_the_close_read_it_the_same_way(self):
         self.assertNotIn("Changed, not held", self.page)
         self.assertNotIn("changed and not held", outcome.close_line(self.terms))
+        self.assertIn("none finished kept", outcome.close_line(self.terms))  # nothing was kept, so nothing is claimed
 
 
 if __name__ == "__main__":

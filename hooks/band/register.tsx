@@ -50,7 +50,7 @@ async function version($: EngineInterface): Promise<string> {
 // folder — the stage is `not-running`, never the "on" words: the band must not promise what nothing checks.
 async function stageOf(
   $: EngineInterface,
-): Promise<{ stage: string; update: string; last?: { run: string; labels: string[]; why: string } }> {
+): Promise<{ stage: string; update: string; last?: { run: string; labels: string[]; why: string; folder: string } }> {
   const plugin = (await $.process.hookEnv()).CLAUDE_PLUGIN_ROOT
   if (plugin === undefined || plugin === '') return { stage: 'not-running', update: '' }
   let ran
@@ -73,7 +73,7 @@ async function stageOf(
     const update = typeof (v as { update?: unknown })?.update === 'string' ? (v as { update: string }).update : ''
     const lastRaw = (v as { last?: unknown })?.last
     const last = lastRaw && typeof lastRaw === 'object'
-      ? lastRaw as { run: string; labels: string[]; why: string }
+      ? lastRaw as { run: string; labels: string[]; why: string; folder: string }
       : undefined
     return { stage, update, last }
   } catch {
@@ -173,11 +173,13 @@ async function switchMode($: EngineInterface, args: string[]): Promise<string> {
 
 // The page is built at the click, by the library, from the task's ledger into a new private temporary file. The run
 // folder's board.html is never opened: the agent can rewrite it between two checks (security review, finding 4).
-async function buildBoard($: EngineInterface, run?: string): Promise<string> {
+async function buildBoard($: EngineInterface, run?: string, recordFolder?: string): Promise<string> {
   const plugin = (await $.process.hookEnv()).CLAUDE_PLUGIN_ROOT
   if (plugin === undefined || plugin === '') throw new Error('as-agreed: no plugin folder')
-  const ledger = run
-    ? `${(await $.session.root())}/.as-agreed/runs/${run.replace(/[^A-Za-z0-9_-]/g, '_')}/ledger.jsonl`
+  // the last run's ledger sits in the record folder `last_run` names, wherever the record lives
+  // (review round 3, finding 3); this session's ledger stays where this session's folder is
+  const ledger = run && recordFolder
+    ? `${recordFolder.replace(/[^A-Za-z0-9_./-]/g, '_')}/runs/${run.replace(/[^A-Za-z0-9_-]/g, '_')}/ledger.jsonl`
     : `${await folder($)}/ledger.jsonl`
   const built = await $.process.run(['python3', '-m', 'as_agreed', 'band', ledger, '--board-temp'], {
     cwd: `${plugin}/src`,
@@ -195,8 +197,8 @@ const CMD_READS = /[&|<>^%"()!]/
 const HERE = (file: string) => `the Board is at ${file}. Open it in a browser on this machine.`
 
 // The page loads nothing; the system's own opener shows it, and no shell reads its path.
-async function openBoard($: EngineInterface, run?: string) {
-  const file = await buildBoard($, run)
+async function openBoard($: EngineInterface, run?: string, recordFolder?: string) {
+  const file = await buildBoard($, run, recordFolder)
   if ((await $.env.get('OS')) === 'Windows_NT') {
     if (CMD_READS.test(file)) {
       $.ui.toast(`the Board is at ${file}. Open it in a browser.`)
@@ -286,7 +288,7 @@ export const register: Register = on => {
     const [kept, held, unchecked, through] = b.labels
     const [modeLabel, redone] = b.labels_mode ?? [MODES.watch]
     const [passedOn, noResult] = b.labels_passed ?? []
-    const board = () => openBoard($, b.last_run?.run).catch(() => $.ui.toast('could not open the Board page'))
+    const board = () => openBoard($, b.last_run?.run, b.last_run?.folder).catch(() => $.ui.toast('could not open the Board page'))
     // a click on the mode moves it on: Proactive, Ask me, Watch, Proactive; the band shows the new mode at once
     const cycle = () =>
       switchMode($, ['--next'])
