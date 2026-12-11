@@ -1,6 +1,6 @@
 {
   "name": "as-agreed",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "Checks a declared step's tool call against the agreed record a person confirmed. Watch, the default, stops nothing and shows each changed or missing term. Ask me asks you. Proactive stops the call. Code only, no model, no network connection.",
   "author": {
     "name": "BizBuilder, Inc.",
