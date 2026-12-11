@@ -1,5 +1,14 @@
 # Changes
 
+## 0.4.2, 2026-12-11
+
+- The write you allow at the confirm is now checked (ASAG-454). After one Yes, the guide's example ends with its kept count, a Statement and a Board. Before, the hook checked nothing at that write.
+- A first write that breaks a must term is still stopped, in Ask me and Proactive. The Yes that confirms the record does not let it through.
+- The plugin alone is enough (ASAG-454). It brings its own `as-agreed` command, so `as-agreed show` runs in Claude Code with no `pip` copy.
+- The confirm dialog names a command that works in your own terminal. With the plugin alone, it gives the full path of the plugin's file.
+- The confirm dialog puts the terms first, right after "Approve?". Each line gives the value, who owes it and its proof.
+- The band shows the terms not due yet, and the terms kept after a hold (ASAG-446).
+
 ## 0.4.1, 2026-12-10
 
 - A correct write carried under another key reads kept (ASAG-443). The disk check at the close now reads the key the record names under `carried_by`. Before, such a write read not proven.

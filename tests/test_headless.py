@@ -95,7 +95,7 @@ class NoConfirmOffered(unittest.TestCase):
             os.environ.pop("AS_AGREED_HEADLESS", None)
             code, text = capture.show(str(self.folder))
         self.assertEqual(code, 0, text)
-        self.assertIn("as-agreed confirm", text)
+        self.assertIn('bin/as-agreed" confirm', text)
 
 
 class NeverBlocked(unittest.TestCase):

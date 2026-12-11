@@ -28,6 +28,8 @@ export type Band = {
   passed_on?: number
   no_result?: number
   labels_passed?: string[]
+  // 0.4.1 (ASAG-443 item 8, ASAG-446): terms not yet due, behind the "not due yet N" label
+  not_due?: number
 }
 
 declare module 'claude-code' {

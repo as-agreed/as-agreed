@@ -264,7 +264,7 @@ def help_lines(version, now, recorded=True):
         "  /as-agreed proactive   Proactive: stops the step and has the agent redo it, then asks you after 2 tries.",
         "Switch: type one of these lines, or click the mode on the band. Only you switch it, never the agent.",
         "Board: the Board button on the band, from the first screen.",
-        "Statement: run `as-agreed statement <folder>` in your terminal; it writes the Statement page."]
+        "Statement: run `python3 <installPath>/bin/as-agreed statement <folder>` in your terminal; it writes the Statement page."]
 
 
 class BeforeARecord(Example):
