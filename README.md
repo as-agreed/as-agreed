@@ -84,7 +84,7 @@ Most tools check what your agents' words say. As-Agreed checks what they oblige:
 
 ## Works with what you run
 
-Adapters for Python functions, LangGraph and Temporal. It reads traces from Langfuse, LangSmith and OpenTelemetry. The record is a file on your disk. Already on Langfuse, LangSmith or Braintrust? Check traces you already have, with nothing changed in your pipeline, and give the prompt to your coding agent: [docs/WITH-YOUR-STACK.md](docs/WITH-YOUR-STACK.md). [`tests/test_no_network.py`](tests/test_no_network.py) fails if the code imports a known network module.
+Adapters for Python functions, [LangGraph](docs/LANGGRAPH.md) and Temporal. It reads traces from Langfuse, LangSmith and OpenTelemetry. The record is a file on your disk. Already on Langfuse, LangSmith or Braintrust? Check traces you already have, with nothing changed in your pipeline, and give the prompt to your coding agent: [docs/WITH-YOUR-STACK.md](docs/WITH-YOUR-STACK.md). [`tests/test_no_network.py`](tests/test_no_network.py) fails if the code imports a known network module.
 
 ## For a team
 
