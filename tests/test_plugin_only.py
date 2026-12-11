@@ -387,7 +387,7 @@ class DialogOrder(WalkBase):
         with mock.patch("as_agreed.version.terminal_version", return_value=None):
             _, text = capture.confirm_text(str(self.folder))
         changed_at = text.index("changed")
-        self.assertLess(changed_at, text.index("as-agreed 0.3.9: confirm what was agreed"), text)
+        self.assertLess(changed_at, text.index(f"as-agreed {version.installed()}: confirm what was agreed"), text)
         self.assertLess(changed_at, text.index("Approve?"), text)
 
 
