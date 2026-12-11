@@ -81,7 +81,7 @@ This writes `as-agreed/statement.html` in that folder. It is one page, and it ne
 
 ## 4. Then stop it before it happens
 
-A trace shows a change after the run. To stop the step before its effect, put As-Agreed inside the run. Use the adapter for plain Python, for LangGraph (`pip install "as-agreed[langgraph]"`) or for Temporal (`pip install "as-agreed[temporal]"`). Or use the plugin for Claude Code. See [docs/reference.md](https://github.com/as-agreed/as-agreed/blob/main/docs/reference.md).
+A trace shows a change after the run. To stop the step before its effect, put As-Agreed inside the run. Use the adapter for plain Python, for LangGraph (`pip install "as-agreed[langgraph]"`) or for Temporal (`pip install "as-agreed[temporal]"`). Or use the plugin for Claude Code. See [docs/reference.md](https://github.com/as-agreed/as-agreed/blob/main/docs/reference.md). For LangGraph, a graph you can run is in [docs/LANGGRAPH.md](https://github.com/as-agreed/as-agreed/blob/main/docs/LANGGRAPH.md).
 
 ## Its limits
 
