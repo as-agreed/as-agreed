@@ -33,6 +33,7 @@ import time
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from . import secure
+from .grades import OWN_WORDS
 from .receipt import PASSED_ON
 
 __all__ = ["KEPT", "HELD", "CHANGED", "LOST", "NOT_PROVEN", "AT_END", "classify", "render", "write_session",
@@ -285,7 +286,11 @@ def classify(record: Dict[str, Any], receipts: Sequence[Dict[str, Any]], *, root
             disk = _on_disk(binding, steps, [x for s in steps for x, _ in last_call[s][1]], root, c)
             if disk:
                 row.update(grade="measured on disk", reason=f"checked on disk by code: {disk}")
-        if row.get("status") == KEPT and _self_graded(c, row):  # the one rule (ASAG-439): an ungraded
+        if row.get("status") == KEPT and _self_graded(c, row) and _agreed_own_words(c):
+            # 0.4.2 (ASAG-427): the record names the agent's own words as the agreed grade — the close
+            # honors it, as hold._proven does, and the row shows that grade
+            row["grade"] = OWN_WORDS
+        elif row.get("status") == KEPT and _self_graded(c, row):  # the one rule (ASAG-439): an ungraded
             row.update(status=NOT_PROVEN, after_hold=False,  # self-report never keeps, on any surface
                        reason=SELF_ONLY)
         row["k"] = order.index(row["where"]) + 1 if row.get("where") in order else None
@@ -351,10 +356,22 @@ def _on_disk(binding: Any, steps: Sequence[str], lines: Sequence[Dict[str, Any]]
     return f"{os.path.relpath(path, root)} holds " + ", ".join(dict.fromkeys(found))
 
 
+def _agreed_own_words(c: Mapping[str, Any]) -> bool:
+    """True when the record names the agent's own words as a criterion's agreed grade (0.4.2, ASAG-427):
+    the parties agreed the least evidence that counts, so the close honors it, as `hold._proven` does."""
+    from .grades import OWN_WORDS, grade_in_text  # noqa: PLC0415 (loaded late, like the band's helpers)
+    for a in c.get("acceptance_criteria") or []:
+        if isinstance(a, Mapping) and (a.get("grade") == OWN_WORDS
+                                       or grade_in_text(str(a.get("text") or "")) == OWN_WORDS):
+            return True
+    return False
+
+
 def _self_graded(c: Mapping[str, Any], row: Mapping[str, Any]) -> bool:
     """True when the only proof behind a kept row is the agent's own words: the grade the row carries, or else
     the grade of the proof route the record names (a record check on a file is measured on disk). The same
-    test the receipt page applied on its own (`band.receipt_rows`, engine fix 3), now made once, here."""
+    test the receipt page applied on its own (`band.receipt_rows`, engine fix 3), now made once, here. A
+    record that agrees the agent's own words is honored at the caller (`_agreed_own_words`)."""
     from .band import _END_GRADES, _route_grade  # noqa: PLC0415 (band imports outcome; loaded late)
     return (_END_GRADES.get(str(row.get("grade") or "").strip()) or _route_grade(c)) == "self"
 

@@ -24,6 +24,7 @@ import tempfile
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from .drift import MISSING, get_path
+from .grades import OWN_WORDS  # the agreed grade the close honors (0.4.2, ASAG-427)
 from . import version  # the release version the ledger rows carry (0.4.0, ASAG-427 fix 5)
 from .hold import tally
 from .version import LOCAL, surfaces as _version_surfaces
@@ -1553,7 +1554,9 @@ def receipt_rows(rows: Sequence[Mapping[str, Any]], record: Optional[Mapping[str
             unproven = verdict == "not_proven"
             grade = _END_GRADES.get(str(x.get("grade") or "").strip()) or _route_grade(c, unproven)
             after = bool(x.get("after_hold"))
-            if verdict == "kept" and grade == "self":  # engine fix 3: an ungraded self-report never yields kept
+            if verdict == "kept" and str(x.get("grade") or "").strip() == OWN_WORDS:
+                grade = OWN_WORDS  # 0.4.2 (ASAG-427): the close honors the record's agreed grade; the row shows it
+            elif verdict == "kept" and grade == "self":  # engine fix 3: an ungraded self-report never yields kept
                 verdict, unproven, after = "not_proven", True, False
                 grade = _route_grade(c, True)
             row = {"verdict": verdict, "held": held, "grade": grade,
