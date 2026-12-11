@@ -56,6 +56,7 @@ import unicodedata
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from . import headless, mode, secure
+from .version import terminal_command
 from .capture import CONFIRM_FIELDS, engine_view, runs_confirm, runs_show, shows_alone, stale
 from .locate import ENV, FOLDER, POINTER, Located, locate, parents
 from .receipt import delivery_of
@@ -485,13 +486,13 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
     if aimed and confirmed and not (rec.get("confirmed_sha256") or rec.get("binding_sha256")):
         return "refused", [f"as-agreed: the confirmed record and binding in {where} are frozen, and their confirm "
                            f"carries no hashes, so a change cannot be screened: the person re-confirms them once "
-                           f"(`as-agreed show`, then Allow, or `as-agreed confirm` in their own terminal), and then "
+                           f"(`as-agreed show`, then Allow, or `{terminal_command('confirm')}` in their own terminal), and then "
                            f"you amend on their word with a file tool and the changed version is screened at the "
                            f"next call. Never ask the person to edit these files"], []
     why = _sets_confirmed(tool, tool_input, folder, confirmed) if aimed == "record.json" else None
     if why:
         return "refused", [f"as-agreed: only the person writes confirmed_by, confirmed_at and the two hashes in "
-                           f"{where}record.json, by running `as-agreed confirm` in their own terminal after reading "
+                           f"{where}record.json, by running `{terminal_command('confirm')}` in their own terminal after reading "
                            f"the record and the binding ({why})"], []
     changed = stale(folder, rec) if confirmed else None
     if changed:  # ASAG-318: asked again in place, as a draft is; only a call that cannot ask is refused, as before
@@ -502,7 +503,7 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
             return "refused", [f"as-agreed: {where}{changed} changed after the person confirmed it (its hash in "
                                f"record.json no longer matches). No call runs until the person reads it with "
                                f"`as-agreed show` and confirms it again: Allow at the next checked call in Claude "
-                               f"Code, or `as-agreed confirm` in their own terminal"] + tail, []
+                               f"Code, or `{terminal_command('confirm')}` in their own terminal"] + tail, []
         confirmed = False  # from here on it is a draft: shown, then confirmed by the person's Allow or refused
     restale = bool(changed)  # while it differs from what was confirmed, no call runs unasked (send-back 1, finding 1)
     if aimed:
@@ -533,7 +534,7 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
             return "refused", [f"as-agreed: {where}{changed} changed after the person confirmed it (its hash in "
                                f"record.json no longer matches). No call runs until the person reads it with "
                                f"`as-agreed show` and confirms it again: Allow at the next checked call in Claude "
-                               f"Code, or `as-agreed confirm` in their own terminal"], []
+                               f"Code, or `{terminal_command('confirm')}` in their own terminal"], []
         return ("unbound", [], [])
     if not confirmed:
         if hd:  # ASAG-397: the order runs as Watch — graded and shown, never the person's dialog
@@ -547,7 +548,7 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
         if held:  # the call breaks a term: confirming would let it through, so it is refused, not asked
             return "refused", [f"as-agreed: the agreed record in {where}record.json is not confirmed by a person, "
                                f"and this call breaks it ({'; '.join(held)}). Redo the call as agreed; the person "
-                               f"confirms at the next call, or with `as-agreed confirm` in a terminal"] + lines, held
+                               f"confirms at the next call, or with `{terminal_command('confirm')}` in a terminal"] + lines, held
         return _asked(folder, where, rec, conf, info)
     return _checked(event, root, call, rows_out, found, info, prior, folder, where, tool, tool_input, path, rec, conf,
                     index, step)
@@ -828,7 +829,7 @@ def _ask_route(event: Dict[str, Any], folder: str, where: str, rec: Any, conf: A
     Claude Code names each call by its tool_use_id; the confirm is written only at that call's PostToolUse, so a call
     with no id cannot carry the person's Allow."""
     terminal = (f"as-agreed: the agreed record in {where}record.json is not confirmed by a person; show them the "
-                f"record and the binding (`as-agreed show`), and let them run `as-agreed confirm` in their own terminal")
+                f"record and the binding (`as-agreed show`), and let them run `{terminal_command('confirm')}` in their own terminal")
     if not isinstance(rec, dict) or not str(event.get("tool_use_id") or "").strip():
         return "refused", [terminal], []
     try:
@@ -864,7 +865,7 @@ def _asked(folder: str, where: str, rec: Dict[str, Any], conf: Any, info: Option
                                   f"starts the work; the hook then checks every call against them. Deny — or tell "
                                   f"the agent \"change it\" — sends the plan back to draft: the record stays "
                                   f"unconfirmed and nothing starts until it is confirmed. You can also run "
-                                  f"`as-agreed confirm` in your own terminal."], []
+                                  f"`{terminal_command('confirm')}` in your own terminal."], []
 
 
 def _post(stdin: str, root: str, folder: str, record: Optional[str], found: Optional[Located] = None) -> int:
@@ -879,6 +880,7 @@ def _post(stdin: str, root: str, folder: str, record: Optional[str], found: Opti
     if not isinstance(event, dict):
         return 0
     said_c, told = _confirm_post(event, root, folder, record)
+    confirmed_here = told is not None  # ASAG-454: the person allowed the record at this very call
     said = [said_c] if said_c else []
     try:
         _mark_ran(event, root, record)
@@ -886,7 +888,7 @@ def _post(stdin: str, root: str, folder: str, record: Optional[str], found: Opti
         pass
     block: List[str] = []
     try:
-        said_w, block = _written(event, root, folder, record, found)
+        said_w, block = _written(event, root, folder, record, found, confirmed_here=confirmed_here)
         said += said_w
     except Exception:  # noqa: BLE001 (the call has run; a check after it that fails changes nothing)
         pass
@@ -1140,14 +1142,16 @@ def _bound_files(steps: List[Any], root: str) -> List[Tuple[str, int, Dict[str, 
     return out
 
 
-def _written(event: Dict[str, Any], root: str, folder: str, record: Optional[str], found: Optional[Located]
-             ) -> Tuple[List[str], List[str]]:
+def _written(event: Dict[str, Any], root: str, folder: str, record: Optional[str], found: Optional[Located],
+             confirmed_here: bool = False) -> Tuple[List[str], List[str]]:
     """ASAG-323: after every call, each bound result file whose content is new since it was last checked, and changed
     since the confirm, is checked as the Write step that names it, with the same check, receipt and ledger rows a
     Write gets before it runs. Its receipt line says `noticed_after`: the call after which the change was found (a
     shell copy, a script, a subagent's hand-back, or any call after a change the hook did not see), not who made it.
-    A file tool's own write was checked before it ran: its content is only noted. (messages, reasons to tell the
-    agent)."""
+    A file tool's own write was checked before it ran: its content is only noted — except at the call the person
+    allowed the record at (ASAG-454): there the check before the run was the confirm's own screen, its rows were
+    nobody's, and the person has said yes to exactly this write, so it is checked as its step now, with the rows,
+    the receipt and the Board a kept write gets. (messages, reasons to tell the agent)."""
     import hashlib
     from . import band
     from .band import _Run, _own_file, _replace
@@ -1192,9 +1196,10 @@ def _written(event: Dict[str, Any], root: str, folder: str, record: Optional[str
         if seen.get(path) == sha:
             continue
         seen[path], changed = sha, True
-        if tool in WRITE_TOOLS and own == path:
+        just_confirmed = confirmed_here and tool in WRITE_TOOLS and own == path
+        if tool in WRITE_TOOLS and own == path and not just_confirmed:
             continue  # checked before it ran, as its step
-        if since is not None and os.path.getmtime(path) + 1 < since:
+        if not just_confirmed and since is not None and os.path.getmtime(path) + 1 < since:
             continue  # there before the confirm: not this task's write
         try:
             text = raw.decode("utf-8")
@@ -1214,7 +1219,9 @@ def _written(event: Dict[str, Any], root: str, folder: str, record: Optional[str
         verdict_ms = round((time.monotonic() - started) * 1000, 1)
         rel = os.path.relpath(path, root)
         name = info.get("step") or secure.step_name(step, index)
-        head = f"as-agreed: {rel} changed outside a file tool; checked after {tool or 'a call'}, as {name}"
+        head = (f"as-agreed: {rel} was allowed with the person's confirm, so it is checked as {name} now"
+                if just_confirmed else
+                f"as-agreed: {rel} changed outside a file tool; checked after {tool or 'a call'}, as {name}")
         said.append(f"{head}: {lines[0] if lines else decision}")
         if decision in ("hold", "ask"):
             block.append(f"{head}. It has taken effect and breaks the agreed record: " + "; ".join(held or lines[:1])

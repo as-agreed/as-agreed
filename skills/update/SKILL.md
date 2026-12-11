@@ -10,7 +10,7 @@ To update As-Agreed:
 1. In a terminal: python3 -m pip install -U as-agreed
 2. In a terminal: claude plugin marketplace update as-agreed, then claude plugin update as-agreed
 3. Close Claude Code and open a new session. Until you do, the old version keeps checking.
-4. Check: as-agreed --version in a terminal and the version on the band read the same.
+4. Check: python3 <installPath>/bin/as-agreed --version in a terminal (`<installPath>` from `claude plugin list --json`) and the version on the band read the same.
 
 Auto-update is off by default for plugins from a marketplace other than Anthropic's, so new versions wait for you.
 To turn it on: type /plugin, open Marketplaces, pick as-agreed, and choose Turn on auto-update.

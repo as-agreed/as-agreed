@@ -191,8 +191,10 @@ class TheSkillForms(unittest.TestCase):
         self.assertTrue([ln for ln in rules if "`in` and `not_in` take a list" in ln], rules)
         self.assertTrue([ln for ln in rules if "date limit" in ln and "`until`" in ln and "`from`" in ln], rules)
 
-    def test_the_confirm_step_names_python3_m_as_agreed_confirm(self):
-        self.assertRegex(self.section_3(), r"does not find `as-agreed`[^\n]*`python3 -m as_agreed confirm`")
+    def test_the_confirm_step_names_the_plugin_bin_command(self):
+        # ASAG-454 Security round 1, finding 2: the old `python3 -m as_agreed confirm` form put the project
+        # folder first on the path, so a planted json.py ran; the skill now names the plugin's own command
+        self.assertRegex(self.section_3(), r"does not find `as-agreed`[^\n]*`python3 <installPath>/bin/as-agreed confirm`")
 
     def test_the_skill_names_every_kind_of_mark_that_show_gives(self):
         from as_agreed import capture
