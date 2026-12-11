@@ -1,0 +1,7 @@
+#!/bin/sh
+# As-Agreed's command, from the plugin alone (ASAG-454). Claude Code puts a plugin's bin/ on the Bash tool's
+# PATH while the plugin is enabled, so `as-agreed show` and `as-agreed confirm` run with no pip copy. The library
+# is read from this plugin's own src folder; the working folder stays whatever the caller was in, so `confirm`
+# finds the record of the project the person or the agent is in.
+r=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd) || exit 2
+PYTHONPATH="$r/src${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m as_agreed "$@"

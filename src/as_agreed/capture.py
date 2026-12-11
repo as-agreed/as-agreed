@@ -174,7 +174,8 @@ def runs_show(tool_input: Any) -> bool:
 
 
 _SHOW_ALONE = re.compile(r"[ \t]*(?:cd[ \t]+(?:'[^'\n]*'|\"[^\"\n$`\\]*\"|[^\s;&|<>`$()]+)[ \t]*&&[ \t]*)?"
-                         r"(?:[\w./-]*python3?(?:\.\d+)?[ \t]+-m[ \t]+as_agreed(?:\.__main__)?|[\w./-]*as-agreed)"
+                         r"(?:[A-Za-z_][A-Za-z_0-9]*=[^\s;&|<>`$()]*[ \t]+)*"  # NAME=value env: the guide's
+                         r"(?:[\w./-]*python3?(?:\.\d+)?[ \t]+-m[ \t]+as_agreed(?:\.__main__)?|[\w./-]*as-agreed)"  # PYTHONPATH form
                          r"(?:[ \t]+-[\w-]+)*[ \t]+show(?:[ \t]+(?:'[^'\n]*'|\"[^\"\n$`\\]*\"|[^\s;&|<>`$()]+))*[ \t]*\n?")
 
 
@@ -620,6 +621,51 @@ def changed_lines(folder: str, rec: Dict[str, Any], binding: Any) -> List[str]:
 
 ORDER_SHOWN = 200  # characters of the order the confirm dialog shows; `as-agreed show` prints it whole
 DIALOG_TERMS = 5  # terms the confirm dialog lists; the rest are counted and read behind `as-agreed show` (ASAG-367)
+TERM_LINE = 80  # columns of one term line at 80: the walk showed nine lines before the expand (ASAG-454)
+
+
+def _route_cut(route: str, cut: int) -> str:
+    """The proof's text cut to `cut` columns so its head still reads: whole at a clause boundary ("you decide, at
+    the end"), else at a word end with an ellipsis — the rest is behind `as-agreed show`."""
+    if cut >= len(route):
+        return route
+    stop = max(route.rfind(m, 0, cut) for m in ";:.")
+    if stop >= 10:  # a clause ends here: the head reads whole, what follows is behind show
+        return route[:stop]
+    head = route[:cut].rstrip()
+    if " " in head:
+        trimmed = head[:head.rfind(" ")].rstrip()
+        if len(trimmed) >= 10:
+            head = trimmed
+    return head + ("…" if route[len(head):len(head) + 1] not in ("", " ", ";", ",", ":", ".") else "")
+
+
+def _term_line(i: int, c: Dict[str, Any], b: Any) -> str:
+    """ASAG-454: one term of the confirm dialog, cut to the visible width. The value code compares comes whole
+    (its field named without its `limit.` lead), then `owed by` and `proven by`, as the dialog has always named
+    them; when the whole does not fit one row, the proof is cut to its head — "code compares" or "you decide"
+    still reads — and only then the value gives way. The whole term, with the person's words, prints behind
+    `as-agreed show`."""
+    modality = _safe(secure._modality(c))
+    lead = "" if modality in ("MUST", "") else f"{modality} "
+    values = [f"{_safe(p.rsplit('.', 1)[-1])} {_safe(_value_text(p, v))}" for p, v in terms(c)
+              if p not in ("act", "obligor", "obligee", "modality") and not p.startswith("acceptance_criteria.")]
+    body = "; ".join(values)
+    if not body:
+        body = _safe(str(c.get("act") or c.get("commitment_id") or "?"))
+    owed = _safe(secure.owed_text(c, b))
+    route = _safe(secure.plain_route(c) or "NONE: no proof route")
+    owed_part = f" · owed by {owed} · proven by "
+    for cut in (len(route), 26, 14):  # the value whole; the proof cut only as far as reading still allows
+        tail = owed_part + _route_cut(route, cut)
+        line = f" {i}. {lead}{body}{tail}"
+        if len(line) <= TERM_LINE:
+            return line
+    tail = owed_part + _route_cut(route, 26)
+    room = 2 * TERM_LINE - len(f" {i}. {lead}") - len(tail) - 2
+    if len(body) > room:  # even two rows cannot hold the value: it is cut, the proof's head stays
+        body = body[:max(room - 1, 1)].rstrip() + "…"
+    return f" {i}. {lead}{body}{tail}"
 
 
 def _update_cache(folder: str) -> Any:
@@ -670,31 +716,30 @@ def confirm_text(folder: str) -> Tuple[int, str]:
     order_head = _norm(clean(rec.get("order") or ""))  # the person's words without tool scaffolding (ASAG-327)
     cut_order = len(order_head) > ORDER_SHOWN
     lines = [head] + ([newer] if newer else []) + ([align] if align else [])
+    changed = changed_lines(f, rec, binding)
+    if changed:  # a re-confirm: what changed since the person's last confirm, first of all (ASAG-318)
+        lines += changed
     lines += [f'You will get: "{_safe(order_head[:ORDER_SHOWN])}{"..." if cut_order else ""}"'
               if order_head else f"You will get what the {plural(len(cs), 'term')} of this record promise.",
-              "It stops for nothing else, sends nothing anywhere, and stays within a fixed budget.",
-              "Approve?",
-              f"The exact promises ({plural(len(cs), 'term')}, each with its value, proof and mark): run "
+              "It stops for nothing else, sends nothing anywhere, within a fixed budget.",
+              "Approve?"]
+    # ASAG-454 (the walk of the published 0.4.1): the terms come next, before everything that waits behind the
+    # expand — at 80 columns the dialog shows about nine lines, and the walk cut every term off. One line each,
+    # cut to the visible width; the whole term, with the person's words, prints behind `as-agreed show`.
+    b = None if binding is None else binding
+    for i, c in enumerate(cs[:DIALOG_TERMS], 1):
+        lines.append(_term_line(i, c, b))
+    if len(cs) > DIALOG_TERMS:  # behind the expand: `as-agreed show` lists every term (ASAG-367)
+        lines.append(f" - and {len(cs) - DIALOG_TERMS} more terms: `as-agreed show` prints every term, its value "
+                     f"and its proof")
+    lines += [f"The exact promises ({plural(len(cs), 'term')}, each with its value, proof and mark): run "
               f"`as-agreed show`. Allow confirms and starts the work; deny — or say \"change it\" — sends the "
               f"plan back to draft, and nothing starts.", ""]
     top, quoted = approved_lines(rec, _safe, project_dir(), dialog=True)
     if top:
         lines += top + [""]
-    changed = changed_lines(f, rec, binding)
-    if changed:  # a re-confirm: what changed since the person's last confirm, first of all (ASAG-318)
-        lines += changed + [""]
     if filled:  # after what was approved and not recorded, which stays first (ASAG-316)
         lines += secure.filled_lines(filled, esc=_safe) + [""]
-    b = None if binding is None else binding
-    for i, c in enumerate(cs[:DIALOG_TERMS], 1):
-        values = [f"{_safe(p)} {_safe(_value_text(p, v))}" for p, v in terms(c)
-                  if p not in ("act", "obligor", "obligee", "modality") and not p.startswith("acceptance_criteria.")]
-        lines.append(f" {i}. {_safe(secure._modality(c))} {_safe(c.get('act') or c.get('commitment_id') or '?')}: "
-                     f"{'; '.join(values) or 'no value'} · owed by {_safe(secure.owed_text(c, b))} · proven by "
-                     f"{_safe(secure.plain_route(c) or 'NONE: no proof route')}")
-    if len(cs) > DIALOG_TERMS:  # behind the expand: `as-agreed show` lists every term (ASAG-367)
-        lines.append(f" - and {len(cs) - DIALOG_TERMS} more terms: `as-agreed show` prints every term, its value "
-                     f"and its proof")
     if quoted:
         lines += [""] + quoted
     if found:

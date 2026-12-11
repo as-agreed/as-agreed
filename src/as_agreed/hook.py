@@ -879,6 +879,7 @@ def _post(stdin: str, root: str, folder: str, record: Optional[str], found: Opti
     if not isinstance(event, dict):
         return 0
     said_c, told = _confirm_post(event, root, folder, record)
+    confirmed_here = told is not None  # ASAG-454: the person allowed the record at this very call
     said = [said_c] if said_c else []
     try:
         _mark_ran(event, root, record)
@@ -886,7 +887,7 @@ def _post(stdin: str, root: str, folder: str, record: Optional[str], found: Opti
         pass
     block: List[str] = []
     try:
-        said_w, block = _written(event, root, folder, record, found)
+        said_w, block = _written(event, root, folder, record, found, confirmed_here=confirmed_here)
         said += said_w
     except Exception:  # noqa: BLE001 (the call has run; a check after it that fails changes nothing)
         pass
@@ -1140,14 +1141,16 @@ def _bound_files(steps: List[Any], root: str) -> List[Tuple[str, int, Dict[str, 
     return out
 
 
-def _written(event: Dict[str, Any], root: str, folder: str, record: Optional[str], found: Optional[Located]
-             ) -> Tuple[List[str], List[str]]:
+def _written(event: Dict[str, Any], root: str, folder: str, record: Optional[str], found: Optional[Located],
+             confirmed_here: bool = False) -> Tuple[List[str], List[str]]:
     """ASAG-323: after every call, each bound result file whose content is new since it was last checked, and changed
     since the confirm, is checked as the Write step that names it, with the same check, receipt and ledger rows a
     Write gets before it runs. Its receipt line says `noticed_after`: the call after which the change was found (a
     shell copy, a script, a subagent's hand-back, or any call after a change the hook did not see), not who made it.
-    A file tool's own write was checked before it ran: its content is only noted. (messages, reasons to tell the
-    agent)."""
+    A file tool's own write was checked before it ran: its content is only noted — except at the call the person
+    allowed the record at (ASAG-454): there the check before the run was the confirm's own screen, its rows were
+    nobody's, and the person has said yes to exactly this write, so it is checked as its step now, with the rows,
+    the receipt and the Board a kept write gets. (messages, reasons to tell the agent)."""
     import hashlib
     from . import band
     from .band import _Run, _own_file, _replace
@@ -1192,9 +1195,10 @@ def _written(event: Dict[str, Any], root: str, folder: str, record: Optional[str
         if seen.get(path) == sha:
             continue
         seen[path], changed = sha, True
-        if tool in WRITE_TOOLS and own == path:
+        just_confirmed = confirmed_here and tool in WRITE_TOOLS and own == path
+        if tool in WRITE_TOOLS and own == path and not just_confirmed:
             continue  # checked before it ran, as its step
-        if since is not None and os.path.getmtime(path) + 1 < since:
+        if not just_confirmed and since is not None and os.path.getmtime(path) + 1 < since:
             continue  # there before the confirm: not this task's write
         try:
             text = raw.decode("utf-8")
@@ -1214,7 +1218,9 @@ def _written(event: Dict[str, Any], root: str, folder: str, record: Optional[str
         verdict_ms = round((time.monotonic() - started) * 1000, 1)
         rel = os.path.relpath(path, root)
         name = info.get("step") or secure.step_name(step, index)
-        head = f"as-agreed: {rel} changed outside a file tool; checked after {tool or 'a call'}, as {name}"
+        head = (f"as-agreed: {rel} was allowed with the person's confirm, so it is checked as {name} now"
+                if just_confirmed else
+                f"as-agreed: {rel} changed outside a file tool; checked after {tool or 'a call'}, as {name}")
         said.append(f"{head}: {lines[0] if lines else decision}")
         if decision in ("hold", "ask"):
             block.append(f"{head}. It has taken effect and breaks the agreed record: " + "; ".join(held or lines[:1])

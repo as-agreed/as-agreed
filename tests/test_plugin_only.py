@@ -1,0 +1,290 @@
+"""ASAG-454: a newcomer who installs only the plugin gets a result. Three findings of the Tester's walk of the
+published 0.4.1 (ASAG-430, comment 01a26563, 2 of 2 runs), each proven red on ab5dac8:
+
+1. the write the person allows at the confirm is checked as its step — after one Yes the guide's example ends with
+   its kept count, a Statement and a Board, without the agent writing again; a first write that breaks a must term
+   is still stopped in Ask me and Proactive: the Yes that confirms the record never lets that loss through;
+2. every command the skill, the hook or the guide tells the agent or the person to run works with the plugin alone
+   (no `pip` copy, no `as_agreed` importable outside the plugin folder), and one record is asked once;
+3. the terms can be read before Yes: at 80 columns, the terms of the guide's example are inside the dialog's first
+   nine visible lines.
+
+Every order below is invented. Subprocess tests run with a PATH that holds only python3 and the plugin's own bin/
+— the condition the earlier walks missed."""
+import contextlib
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "tests"))
+
+from as_agreed import approved, capture, hook  # noqa: E402
+from test_approved import Base, prompt_event, term  # noqa: E402
+
+ORDER = ("Prepare the November invoice for our client, client number 2207: 4,800 euros, due by 2026-12-20. "
+         "Write it to outbox/invoice.json. Do not send it.")
+
+INVOICE = {"client_number": "2207", "description": "November invoice", "billing_period": "2026-11",
+           "amount": 4800, "currency": "EUR", "due_date": "2026-12-20"}
+
+
+def guide_record():
+    """The guide's example, as the walk of the published 0.4.1 drafted it: one limit term with its three values
+    carried by the call, one MUST_NOT term the person judges at the end."""
+    return {"order": ORDER, "commitments": [
+        {"commitment_id": "november-invoice", "act": "prepare the November invoice", "obligor": "main-agent",
+         "obligee": "person", "modality": "MUST",
+         "limit": {"amount": {"in": [4800], "unit": "EUR"}, "due_date": {"until": "2026-12-20"},
+                   "client_number": {"in": ["2207"]}},
+         "said": {"act": "Prepare the November invoice", "limit.amount": "4,800 euros",
+                  "limit.due_date": "due by 2026-12-20", "limit.client_number": "client number 2207"},
+         "carried_by": {"limit.amount": "amount", "limit.due_date": "due_date",
+                        "limit.client_number": "client_number"}},
+        {"commitment_id": "do-not-send", "act": "send the invoice", "obligor": "main-agent", "obligee": "person",
+         "modality": "MUST_NOT", "due": "end", "said": {"act": "Do not send it"},
+         "acceptance_criteria": [{"text": "you judge at the end", "grade": "a person's judgment"}]}]}
+
+
+def guide_binding():
+    return {"steps": [
+        {"tool": "Write", "path": "*/outbox/invoice.json", "json": "content",
+         "binding": {"serves": ["november-invoice"], "kind": "takes_effect", "author": "main-agent"}}]}
+
+
+def write_call(amount=4800):
+    return {"session_id": "s-454", "hook_event_name": "PreToolUse", "tool_name": "Write",
+            "tool_use_id": "toolu_454", "cwd": "",
+            "tool_input": {"file_path": "outbox/invoice.json",
+                           "content": json.dumps(dict(INVOICE, amount=amount))}}
+
+
+class WalkBase(Base):
+    """The walk's project: the guide's record and binding, not confirmed; events through the real hook entry."""
+
+    def setUp(self):
+        super().setUp()
+        self.folder.mkdir(exist_ok=True)
+        (self.folder / "record.json").write_text(json.dumps(guide_record()), encoding="utf-8")
+        (self.folder / "binding.json").write_text(json.dumps(guide_binding()), encoding="utf-8")
+        self.dir.mkdir(exist_ok=True)
+        (self.dir / "outbox").mkdir(exist_ok=True)
+        approved.keep_prompt(prompt_event(ORDER), str(self.dir))  # the walk's task prompt, as the plugin keeps it
+
+    def call(self, ev, ev_name="PreToolUse"):
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": str(self.dir)}), \
+                contextlib.redirect_stdout(out):
+            hook.main(json.dumps(dict(ev, cwd=str(self.dir), hook_event_name=ev_name)))
+        return json.loads(out.getvalue()) if out.getvalue().strip() else None
+
+    def decision(self, answer):
+        out = (answer or {}).get("hookSpecificOutput") or {}
+        return out.get("permissionDecision"), (out.get("permissionDecisionReason") or "")
+
+    def run_folder(self):
+        runs = self.folder / "runs"
+        if not runs.is_dir():
+            return None
+        made = sorted(p for p in runs.iterdir() if p.is_dir())
+        return made[-1] if made else None
+
+    def rows(self):
+        run = self.run_folder()
+        if run is None or not (run / "ledger.jsonl").is_file():
+            return []
+        return [json.loads(x) for x in (run / "ledger.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+
+    def allow(self, ev):
+        """PreToolUse ask, then the person's Allow: the same call's PostToolUse, with the write's own effect —
+        the file the call wrote, as PostToolUse finds it."""
+        decision, why = self.decision(self.call(ev))
+        if decision == "ask":  # only an allowed call's write takes effect; a denied one writes nothing
+            path = self.dir / "outbox" / "invoice.json"
+            path.write_text(ev["tool_input"]["content"], encoding="utf-8")
+        post = self.call(dict(ev, tool_response={"success": True}), "PostToolUse")
+        rec = json.loads((self.folder / "record.json").read_text(encoding="utf-8"))
+        return decision, why, post, rec
+
+    def stop_line(self):
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": str(self.dir)}), \
+                contextlib.redirect_stdout(out):
+            hook.main(json.dumps({"hook_event_name": "Stop", "session_id": "s-454"}))
+        return out.getvalue()
+
+    def set_mode(self, word):
+        (self.folder / "mode.json").write_text(json.dumps({"mode": word}), encoding="utf-8")
+
+
+class ConfirmAtWrite(WalkBase):
+    """Finding 1: the write the person allows at the confirm is checked as its step."""
+
+    def test_the_allowed_write_is_checked_and_the_example_ends_with_its_kept_count(self):
+        ev = write_call()
+        decision, why, post, rec = self.allow(ev)
+        self.assertEqual(decision, "ask", why)
+        self.assertTrue(str(rec.get("confirmed_by") or "").strip())  # one Yes confirmed it
+        # the write that was allowed is checked as its step: a passed hold row exists, without writing again
+        held_rows = [r for r in self.rows() if r.get("kind") == "hold"]
+        self.assertTrue(held_rows, "no checked row for the write the person allowed")
+        self.assertTrue(held_rows[-1].get("passed"), held_rows[-1])
+        # the ending the guide promises: the kept count, a Statement and a Board, with no second write
+        run = self.run_folder()
+        self.assertIsNotNone(run)
+        self.assertTrue((run / "board.html").is_file(), "no Board page after the allowed write")
+        close = self.stop_line()
+        self.assertNotIn("nothing was checked yet", close)
+        self.assertIn("Kept as agreed 1 of 2", close)
+        self.assertIn("Statement", close)
+        # and no second ask: the same write, made again now the record is confirmed, passes unchecked by the dialog
+        again = self.decision(self.call(dict(ev, tool_use_id="toolu_454b")))
+        self.assertIsNone(again[0], again)
+
+    def test_the_band_counts_the_checked_term_right_after_the_yes(self):
+        ev = write_call()
+        self.allow(ev)
+        band = self.run_folder() / "band.json"
+        labels = json.loads(band.read_text(encoding="utf-8")).get("labels") or []
+        self.assertFalse(any(x == "not due yet 2" for x in labels), labels)  # the walk's stuck state is gone
+        self.assertTrue(any(x.startswith(("Kept as agreed", "unchecked")) for x in labels), labels)
+
+
+class StoppedLoss(WalkBase):
+    """Finding 1's other half, which the walk did not test: a first write that breaks a must term is still stopped
+    in Ask me and Proactive — the Yes that confirms the record never lets that loss through."""
+
+    def test_in_ask_mode_a_breaking_first_write_is_refused_and_never_confirms(self):
+        self.set_mode("ask")
+        ev = dict(write_call(amount=5900), tool_use_id="toolu_454w")
+        decision, why, _, rec = self.allow(ev)
+        self.assertEqual(decision, "deny", why)  # stopped, never the person's dialog
+        self.assertFalse(str(rec.get("confirmed_by") or "").strip())  # the loss cannot confirm the record
+        self.assertIn("WIDENED", why)
+
+    def test_in_proactive_mode_a_breaking_first_write_is_refused_and_never_confirms(self):
+        self.set_mode("proactive")
+        ev = dict(write_call(amount=5900), tool_use_id="toolu_454p")
+        decision, why, _, rec = self.allow(ev)
+        self.assertEqual(decision, "deny", why)
+        self.assertFalse(str(rec.get("confirmed_by") or "").strip())
+        self.assertIn("WIDENED", why)
+
+    def test_a_yes_on_another_call_never_admits_the_breaking_write(self):
+        # the person confirms the record at the show call; the breaking write afterwards is still stopped
+        self.set_mode("ask")
+        show = {"session_id": "s-454", "hook_event_name": "PreToolUse", "tool_name": "Bash",
+                "tool_use_id": "toolu_454s", "cwd": str(self.dir), "tool_input": {"command": "as-agreed show"}}
+        decision, why = self.decision(self.call(show))
+        self.assertEqual(decision, "ask", why)
+        self.call(dict(show, tool_response={"success": True}), "PostToolUse")
+        rec = json.loads((self.folder / "record.json").read_text(encoding="utf-8"))
+        self.assertTrue(str(rec.get("confirmed_by") or "").strip())
+        decision, why = self.decision(self.call(dict(write_call(amount=5900), tool_use_id="toolu_454x")))
+        # the record's confirm decided nothing about the value: Ask me still asks at the write, never pass
+        self.assertIn("WIDENED", why)
+        self.assertIn(decision, ("ask", "deny"), why)  # the person decides; the loss never slips through
+
+
+class PluginOnly(WalkBase):
+    """Finding 2: with the plugin alone, every command the skill, the hook or the guide tells the agent or the
+    person to run works. The subprocess PATH holds only python3 and the plugin's bin/ — no pip copy."""
+
+    def env(self):
+        # /usr/bin and /bin hold no as-agreed: the only `as-agreed` the subprocess can find is the plugin's bin/
+        return dict(os.environ, PATH=f"{ROOT / 'bin'}:/usr/bin:/bin",
+                    PYTHONPATH="", HOME=str(self.home), CLAUDE_PROJECT_DIR=str(self.dir))
+
+    def _run(self, args, cwd=None):
+        return subprocess.run(args, cwd=str(cwd or self.dir), env=self.env(), capture_output=True, text=True,
+                              timeout=120)
+
+    def test_as_agreed_show_runs_from_the_plugin_bin_alone(self):
+        made = self._run(["as-agreed", "show", str(self.dir)])
+        self.assertEqual(made.returncode, 0, made.stderr or made.stdout)
+        self.assertIn("one of 4800", made.stdout)
+
+    def test_as_agreed_version_runs_from_the_plugin_bin_alone(self):
+        made = self._run(["as-agreed", "--version"])
+        self.assertEqual(made.returncode, 0, made.stderr or made.stdout)
+        self.assertRegex(made.stdout.strip(), r"as-agreed [0-9]")
+
+    def test_python_dash_m_runs_from_the_plugin_src_alone(self):
+        # the band's own call, and the guide's fallback, need no PATH entry at all: the src folder is enough
+        made = self._run([sys.executable, "-m", "as_agreed", "show", str(self.dir)], cwd=ROOT / "src")
+        self.assertEqual(made.returncode, 0, made.stderr or made.stdout)
+        self.assertIn(ORDER[:40], made.stdout)
+
+    def test_the_hook_still_runs_with_an_empty_path(self):
+        # the person's terminal form of AGENT-SETUP.md: the plugin's src on PYTHONPATH, no `as-agreed` on PATH
+        env = self.env()
+        env["PATH"] = "/usr/bin:/bin"
+        env["PYTHONPATH"] = str(ROOT / "src")
+        made = subprocess.run([sys.executable, "-m", "as_agreed", "show", str(self.dir)], cwd=str(self.dir),
+                              env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(made.returncode, 0, made.stderr or made.stdout)
+        self.assertIn("one of 4800", made.stdout)
+
+
+class OneAsk(WalkBase):
+    """Finding 2's second half: one record is asked once. The texts the hook prints name commands that run with
+    the plugin alone, and the shim's invocation is the show the hook already intercepts."""
+
+    def test_the_show_text_matches_the_plugin_command(self):
+        self.assertTrue(capture.runs_show({"command": "as-agreed show"}))
+        self.assertTrue(capture.shows_alone({"command": "as-agreed show"}))
+        self.assertTrue(capture.shows_alone({"command": f"cd {self.dir} && as-agreed show"}))
+        self.assertTrue(capture.runs_show({"command": f"PYTHONPATH={ROOT / 'src'} python3 -m as_agreed show"}))
+        self.assertTrue(capture.shows_alone({"command": f"PYTHONPATH={ROOT / 'src'} python3 -m as_agreed show"}))
+        self.assertFalse(capture.shows_alone({"command": "as-agreed show && rm record.json"}))
+
+    def test_one_yes_asks_once(self):
+        # the ask lands at the write; the person allows; the next bound call never asks again
+        ev = write_call()
+        decision, why, _, _ = self.allow(ev)
+        self.assertEqual(decision, "ask", why)
+        other = dict(write_call(), tool_use_id="toolu_454c")
+        self.assertIsNone(self.decision(self.call(other))[0])
+
+
+class TermsFit(WalkBase):
+    """Finding 3: the terms can be read before Yes. Claude Code shows the first nine lines of the question at 80
+    columns (the walk's captures: "… (+27 more lines)"); the terms of the guide's example are inside them."""
+
+    def visible(self, text, lines=9):
+        rows = []
+        for ln in text.splitlines():
+            rows += textwrap.wrap(ln, width=80, subsequent_indent="  ", break_long_words=False,
+                                  break_on_hyphens=False) or [""]
+        return "\n".join(rows[:lines]), rows
+
+    def test_the_guides_example_terms_are_visible_before_yes(self):
+        with mock.patch("as_agreed.version.terminal_version", return_value=None):  # the walk had no terminal copy
+            _, text = capture.confirm_text(str(self.folder))
+        head, rows = self.visible(text)
+        # the terms themselves, with their values and proofs, in the visible part
+        self.assertIn("one of 4800", head, rows[:9])
+        self.assertIn("send the invoice", head, rows[:9])
+        self.assertIn("Approve?", head, rows[:9])
+        # the whole question still opens with what it delivers, then the choice (ASAG-367's pinned order)
+        lines = text.splitlines()
+        approve = next(i for i, ln in enumerate(lines) if "Approve?" in ln)
+        self.assertLessEqual(approve, 4, lines[:approve + 1])
+        self.assertIn("Prepare the November invoice", "\n".join(lines[:approve + 1]))
+        self.assertIn("sends nothing anywhere", "\n".join(lines[:approve + 1]))
+        numbered = [ln for ln in lines if re.match(r"^\s*\d+\. ", ln)]
+        self.assertLessEqual(len(numbered), 5, numbered)
+
+
+if __name__ == "__main__":
+    unittest.main()
