@@ -225,6 +225,17 @@ class PluginOnly(WalkBase):
         self.assertEqual(made.returncode, 0, made.stderr or made.stdout)
         self.assertIn(ORDER[:40], made.stdout)
 
+    def test_the_commands_run_no_code_from_the_project_folder(self):
+        # Security round 1, finding 2: `python3 -m` puts the current folder first on the path, so a planted
+        # json.py (or an as_agreed/ folder) would run when anyone types `as-agreed show` or `confirm` there
+        (self.dir / "json.py").write_text("open('RAN454', 'w').write('x')\nraise SystemExit(3)\n", encoding="utf-8")
+        made = self._run(["as-agreed", "show", str(self.dir)])
+        self.assertEqual(made.returncode, 0, made.stderr or made.stdout)
+        self.assertIn("one of 4800", made.stdout)
+        self.assertFalse((self.dir / "RAN454").exists(), "the planted json.py ran")
+        made = self._run(["python3", str(ROOT / "bin" / "as-agreed"), "confirm"])
+        self.assertFalse((self.dir / "RAN454").exists(), "the planted json.py ran at confirm")
+
     def test_the_hook_still_runs_with_an_empty_path(self):
         # the person's terminal form of AGENT-SETUP.md: the plugin's src on PYTHONPATH, no `as-agreed` on PATH
         env = self.env()
@@ -246,7 +257,17 @@ class OneAsk(WalkBase):
         self.assertTrue(capture.shows_alone({"command": f"cd {self.dir} && as-agreed show"}))
         self.assertTrue(capture.runs_show({"command": f"PYTHONPATH={ROOT / 'src'} python3 -m as_agreed show"}))
         self.assertTrue(capture.shows_alone({"command": f"PYTHONPATH={ROOT / 'src'} python3 -m as_agreed show"}))
+        self.assertTrue(capture.shows_alone({"command": 'PYTHONPATH="/x y" python3 -m as_agreed show'}))
         self.assertFalse(capture.shows_alone({"command": "as-agreed show && rm record.json"}))
+
+    def test_only_pythonpath_counts_as_the_env_of_a_show(self):
+        # Security round 1, finding 1: a NAME=value prefix that accepts quotes and backslashes lets a breaking
+        # command read as "show alone", so the person's Yes confirms the record while the command runs
+        self.assertFalse(capture.shows_alone({"command": "X=' as-agreed show ' ./pay out.json"}))
+        self.assertFalse(capture.shows_alone({"command": 'X=" as-agreed show " ./pay out.json'}))
+        self.assertFalse(capture.shows_alone({"command": "X=a\\b as-agreed show"}))
+        self.assertFalse(capture.shows_alone({"command": "X=1 Y=2 as-agreed show"}))
+        self.assertTrue(capture.shows_alone({"command": "PYTHONPATH=/x/src python3 -m as_agreed show"}))
 
     def test_one_yes_asks_once(self):
         # the ask lands at the write; the person allows; the next bound call never asks again
@@ -284,6 +305,32 @@ class TermsFit(WalkBase):
         self.assertIn("sends nothing anywhere", "\n".join(lines[:approve + 1]))
         numbered = [ln for ln in lines if re.match(r"^\s*\d+\. ", ln)]
         self.assertLessEqual(len(numbered), 5, numbered)
+
+    def test_a_cut_term_prints_whole_below_the_promises(self):
+        # Security round 1, finding 3: a term whose values do not fit the line must still be readable whole,
+        # even expanded — the 1,000,000 EUR limit and the recipient cannot vanish from the dialog
+        rec = guide_record()
+        rec["commitments"][0]["limit"] = {"amount": {"max": 1000000, "unit": "EUR"},
+                                          "to": {"in": [f"customer-{n:03d}" for n in range(12)]}}
+        rec["commitments"][0]["carried_by"] = {"limit.amount": "amount", "limit.to": "to"}
+        (self.folder / "record.json").write_text(json.dumps(rec), encoding="utf-8")
+        _, text = capture.confirm_text(str(self.folder))
+        self.assertIn("one of customer-000, customer-001", text.split("The exact promises")[1] if
+                      "The exact promises" in text else text)
+        self.assertIn("customer-011", text)  # whole, somewhere in the dialog
+
+    def test_a_must_not_term_keeps_its_act_on_its_line(self):
+        rec = guide_record()
+        rec["commitments"][1] = {"commitment_id": "no-refund", "act": "refund a customer", "obligor": "main-agent",
+                                 "obligee": "person", "modality": "MUST_NOT", "due": "end",
+                                 "limit": {"amount": {"max": 500, "unit": "EUR"}},
+                                 "said": {"act": "Do not send it", "limit.amount": "500 euros"},
+                                 "carried_by": {"limit.amount": "amount"}}
+        (self.folder / "record.json").write_text(json.dumps(rec), encoding="utf-8")
+        _, text = capture.confirm_text(str(self.folder))
+        line = next(ln for ln in text.splitlines() if "at most 500" in ln)
+        self.assertIn("refund a customer", line, line)
+        self.assertIn("MUST NOT", line)
 
 
 if __name__ == "__main__":

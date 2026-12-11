@@ -174,8 +174,12 @@ def runs_show(tool_input: Any) -> bool:
 
 
 _SHOW_ALONE = re.compile(r"[ \t]*(?:cd[ \t]+(?:'[^'\n]*'|\"[^\"\n$`\\]*\"|[^\s;&|<>`$()]+)[ \t]*&&[ \t]*)?"
-                         r"(?:[A-Za-z_][A-Za-z_0-9]*=[^\s;&|<>`$()]*[ \t]+)*"  # NAME=value env: the guide's
-                         r"(?:[\w./-]*python3?(?:\.\d+)?[ \t]+-m[ \t]+as_agreed(?:\.__main__)?|[\w./-]*as-agreed)"  # PYTHONPATH form
+                         # the one env form the guide teaches: PYTHONPATH once, no quotes games, no other NAME=
+                         # (Security round 1, finding 1: a general NAME=value prefix let `X=' as-agreed show '
+                         # ./pay out.json` read as a show alone, and the person's Yes confirmed the record
+                         # while the shell ran ./pay)
+                         r"(?:PYTHONPATH=(?:'[^'\n]*'|\"[^\"\n$`\\]*\"|[^\s;&|<>`$()'\"\\]+)[ \t]+)?"
+                         r"(?:[\w./-]*python3?(?:\.\d+)?[ \t]+-m[ \t]+as_agreed(?:\.__main__)?|[\w./-]*as-agreed)"
                          r"(?:[ \t]+-[\w-]+)*[ \t]+show(?:[ \t]+(?:'[^'\n]*'|\"[^\"\n$`\\]*\"|[^\s;&|<>`$()]+))*[ \t]*\n?")
 
 
@@ -640,19 +644,24 @@ def _route_cut(route: str, cut: int) -> str:
     return head + ("…" if route[len(head):len(head) + 1] not in ("", " ", ";", ",", ":", ".") else "")
 
 
-def _term_line(i: int, c: Dict[str, Any], b: Any) -> str:
-    """ASAG-454: one term of the confirm dialog, cut to the visible width. The value code compares comes whole
-    (its field named without its `limit.` lead), then `owed by` and `proven by`, as the dialog has always named
-    them; when the whole does not fit one row, the proof is cut to its head — "code compares" or "you decide"
-    still reads — and only then the value gives way. The whole term, with the person's words, prints behind
-    `as-agreed show`."""
+def _term_line(i: int, c: Dict[str, Any], b: Any) -> Tuple[str, Optional[str]]:
+    """ASAG-454: one term of the confirm dialog, cut to the visible width — the line, and the term whole when the
+    line had to cut it (Security round 1, finding 3: a cut value or act prints whole below "The exact promises",
+    never vanishes). The value code compares comes whole (its field named without its `limit.` lead), then
+    `owed by` and `proven by`, as the dialog has always named them; when the whole does not fit one row, the
+    proof is cut to its head — "code compares" or "you decide" still reads — and only then the value gives way.
+    A must-not term (any modality but MUST) keeps its act on its line: "MUST NOT refund a customer" may never
+    read as "MUST NOT amount at most 500 EUR", the line cut to its opposite."""
     modality = _safe(secure._modality(c))
     lead = "" if modality in ("MUST", "") else f"{modality} "
     values = [f"{_safe(p.rsplit('.', 1)[-1])} {_safe(_value_text(p, v))}" for p, v in terms(c)
               if p not in ("act", "obligor", "obligee", "modality") and not p.startswith("acceptance_criteria.")]
+    act = _safe(str(c.get("act") or c.get("commitment_id") or "?"))
     body = "; ".join(values)
-    if not body:
-        body = _safe(str(c.get("act") or c.get("commitment_id") or "?"))
+    if modality not in ("MUST", ""):  # the act carries the prohibition; the values name it only beside it
+        body = f"{act}: {body}" if body else act
+    elif not body:
+        body = act
     owed = _safe(secure.owed_text(c, b))
     route = _safe(secure.plain_route(c) or "NONE: no proof route")
     owed_part = f" · owed by {owed} · proven by "
@@ -660,12 +669,14 @@ def _term_line(i: int, c: Dict[str, Any], b: Any) -> str:
         tail = owed_part + _route_cut(route, cut)
         line = f" {i}. {lead}{body}{tail}"
         if len(line) <= TERM_LINE:
-            return line
+            return line, None
     tail = owed_part + _route_cut(route, 26)
     room = 2 * TERM_LINE - len(f" {i}. {lead}") - len(tail) - 2
-    if len(body) > room:  # even two rows cannot hold the value: it is cut, the proof's head stays
-        body = body[:max(room - 1, 1)].rstrip() + "…"
-    return f" {i}. {lead}{body}{tail}"
+    if len(body) > room:  # even two rows cannot hold the term: it is cut here, and prints whole below
+        whole = (f" {i}. {modality} {act}: {'; '.join(values) or 'no value'}"
+                 f" · owed by {owed} · proven by {route}").replace("  ", " ")
+        return f" {i}. {lead}{body[:max(room - 1, 1)].rstrip()}…{tail}", whole
+    return f" {i}. {lead}{body}{tail}", None
 
 
 def _update_cache(folder: str) -> Any:
@@ -727,14 +738,20 @@ def confirm_text(folder: str) -> Tuple[int, str]:
     # expand — at 80 columns the dialog shows about nine lines, and the walk cut every term off. One line each,
     # cut to the visible width; the whole term, with the person's words, prints behind `as-agreed show`.
     b = None if binding is None else binding
+    whole: List[str] = []
     for i, c in enumerate(cs[:DIALOG_TERMS], 1):
-        lines.append(_term_line(i, c, b))
+        line, cut_whole = _term_line(i, c, b)
+        lines.append(line)
+        if cut_whole:  # Security round 1, finding 3: what the line cut, the dialog still shows whole
+            whole.append(cut_whole)
     if len(cs) > DIALOG_TERMS:  # behind the expand: `as-agreed show` lists every term (ASAG-367)
         lines.append(f" - and {len(cs) - DIALOG_TERMS} more terms: `as-agreed show` prints every term, its value "
                      f"and its proof")
     lines += [f"The exact promises ({plural(len(cs), 'term')}, each with its value, proof and mark): run "
               f"`as-agreed show`. Allow confirms and starts the work; deny — or say \"change it\" — sends the "
               f"plan back to draft, and nothing starts.", ""]
+    if whole:
+        lines += ["The terms cut short above, whole:"] + whole + [""]
     top, quoted = approved_lines(rec, _safe, project_dir(), dialog=True)
     if top:
         lines += top + [""]
