@@ -516,13 +516,16 @@ class TheBoard(unittest.TestCase):
             p.call(event("held", "walk-8"))
             p.call(event("kept", "walk-8"))
             rs = band.read_rows(os.path.join(p.folder("walk-8"), "ledger.jsonl"))
+        # 0.4.3: the hold that sent the step back comes first, so the page agrees with the run's own printout
         lead = re.search(r'<p class="lead">(.*?)</p>', band.board_html(rs)).group(1)
-        self.assertEqual(lead, "No term of 2 was lost that code can show. 2 of 2 terms wait for you, because code "
-                               "could not compare them: act; amount. Read them yourself in what the agent delivered.")
+        self.assertEqual(lead, "An earlier try of amount was stopped, and the step ran again. No term of 2 was lost "
+                               "that code can show. 2 of 2 terms wait for you, because code could not compare them: "
+                               "act; amount. Read them yourself in what the agent delivered.")
         one = re.search(r'<p class="lead">(.*?)</p>', band.board_html(self.one_term(rs))).group(1)
         self.assertNotRegex(one, r"\b1 terms\b")
-        self.assertEqual(one, "No term of 1 was lost that code can show. 1 of 1 term waits for you, because code "
-                              "could not compare it: amount. Read it yourself in what the agent delivered.")
+        self.assertEqual(one, "An earlier try of amount was stopped, and the step ran again. No term of 1 was lost "
+                              "that code can show. 1 of 1 term waits for you, because code could not compare it: "
+                              "amount. Read it yourself in what the agent delivered.")
 
     def test_walk_8_one_term_reads_term_not_terms(self):
         for name in MOCK:

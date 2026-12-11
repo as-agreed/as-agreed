@@ -982,7 +982,11 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
     elif s["unchecked"]:  # ASAG-350: name the term that waits, and what the person does about it
         waits = [k for k in terms if id(t.last[k]) in open_ids]
         one = len(waits) == 1
-        stake = (f"No term of {n} was lost that code can show. {of(len(waits))} wait{'s' if one else ''} for "
+        # a hold that sent a step back is the run's story: say it first, so the page agrees with the console; the
+        # retried values stay unproven (ASAG-427), so the waiting sentence follows unchanged
+        retried = [k for k in terms if k in t.retried]
+        again = f"An earlier try of {names(retried)} was stopped, and the step ran again. " if retried else ""
+        stake = again + (f"No term of {n} was lost that code can show. {of(len(waits))} wait{'s' if one else ''} for "
                  f"you, because code could not compare {'it' if one else 'them'}: {names(waits)}. Read "
                  f"{'it' if one else 'them'} yourself in what the agent delivered.")
     elif s["no_result"]:

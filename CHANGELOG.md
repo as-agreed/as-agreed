@@ -1,5 +1,10 @@
 # Changes
 
+## Next patch, not released
+
+- A LangGraph node that leaves a carried key out of its update no longer holds a good commit. A node returns only the keys it changes, so an intermediate node now reads a missing key as not addressed. The commit node still reads it as dropped, since its payload is what takes effect. Pass `on_missing_key` to choose otherwise. `as-agreed conformance langgraph` passes 81 of 82, with A6 skipped (Temporal only); in 0.4.2, A5 and A8 failed.
+- When a hold sent a step back, the Board now says so first, in its headline. The terms that code could not prove still wait for your read. Before, the Board named only the waiting terms, while the demo's printout said the step was sent back.
+
 ## 0.4.2, 2026-12-11
 
 - The write you allow at the confirm is now checked (ASAG-454). After one Yes, the guide's example ends with its kept count, a Statement and a Board. Before, the hook checked nothing at that write.

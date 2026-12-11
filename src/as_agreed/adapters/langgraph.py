@@ -236,8 +236,15 @@ class LangGraphAdapter(Adapter):
         return graph
 
     def step(self, name: str, agreed: Any = None, **kw: Any) -> Callable:
-        """The decorator of SPEC §3 for a node callable; a prebuilt `Runnable` is refused (A4)."""
+        """The decorator of SPEC §3 for a node callable; a prebuilt `Runnable` is refused (A4).
+
+        A node returns a partial update: a key it leaves out keeps its value in the state, it is not removed. So an
+        intermediate node reads a carried key it does not return as not addressed (`on_missing_key="undeclared"`,
+        SPEC §1.2), not as dropped; the commit node keeps "dropped", since its payload is what takes effect. Pass
+        `on_missing_key` to choose otherwise (A5, A8)."""
         from .. import sdk
+        if kw.get("commit") is None:
+            kw.setdefault("on_missing_key", "undeclared")
         inner = sdk.step(name, agreed, adapter=self, **kw)
 
         def deco(fn: Callable) -> Callable:

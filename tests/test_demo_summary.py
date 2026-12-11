@@ -72,6 +72,18 @@ class DemoSummary(unittest.TestCase):
         r = self.cli("--no-retry", "--out", self.tmp)
         self.assertIn("gate: hold", r.stdout)
 
+    def test_the_board_tells_the_sent_back_step_as_the_printout_does(self):
+        """0.4.3: the printout says the step was sent back; the Board's headline says so first, for each fixture,
+        before the terms that wait for a read (the retried values stay the agent's own words)."""
+        for fixture, term in (("done", "deadline"), ("widened", "amount")):
+            out = os.path.join(self.tmp, fixture)
+            r = self.cli("--fixture", fixture, "--out", out)
+            self.assertIn("sent the step back once", r.stdout)
+            html = Path(self.open_path(self.lines(r))).read_text(encoding="utf-8")
+            lead = re.search(r'<p class="lead">(.*?)</p>', html).group(1)
+            self.assertTrue(lead.startswith(f"An earlier try of {term} was stopped, and the step ran again. "), lead)
+            self.assertIn("wait", lead)
+
     def test_the_file_to_open_is_the_demo_board(self):
         r = self.cli("--no-retry", "--out", self.tmp)
         path = self.open_path(self.lines(r))

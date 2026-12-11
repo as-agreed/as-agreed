@@ -263,6 +263,7 @@ class Tally:
     unrestated: List[Dict[str, Any]] = field(default_factory=list)  # untyped terms, any modality: unit, modality, act, held
     passed: List[Tuple[str, str]] = field(default_factory=list)   # passed on as agreed in a brief (never kept by that)
     waiting: List[Tuple[str, str]] = field(default_factory=list)  # passed on, and no result checked yet
+    retried: List[Tuple[str, str]] = field(default_factory=list)  # a hold stopped it, then its step passed (proven or not)
 
 
 # Code decides these fields only where a link declares them; the lab's chains never do, and 672 of 816 terms per set
@@ -374,6 +375,7 @@ def tally(rows: Iterable[Mapping[str, Any]]) -> Tally:
     open_ = [r for r in last.values() if _rank(r) == 1]
     where = " and ".join(sorted({"delivery" if r.get("state") == "as_delivered" else "a brief" for r in last.values()}))
     saved = [k for k in kept if k in caught and last[k].get("link") in passed]
+    retried = [k for k in last if k in caught and last[k].get("link") in passed]
     stake: Dict[str, float] = {}
     for unit, fld in saved:
         limit = (commitments.get(unit) or {}).get("limit") or {}
@@ -393,7 +395,8 @@ def tally(rows: Iterable[Mapping[str, Any]]) -> Tally:
                      and (gate[-1].get("policy") or {}).get("on_undecided") == "hold")
         unrestated.append({"unit": unit, "modality": end.get("unit_class"), "held": held_here,
                            "act": (commitments.get(unit) or {}).get("act") or end.get("subject") or ""})
-    return Tally(last, kept, held, through, open_, saved, stake, where, list(untyped), unrestated, passed_on, waiting)
+    return Tally(last, kept, held, through, open_, saved, stake, where, list(untyped), unrestated, passed_on, waiting,
+                 retried)
 
 
 def _untyped_lines(t: Tally) -> List[str]:

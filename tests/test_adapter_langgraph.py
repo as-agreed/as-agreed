@@ -29,6 +29,43 @@ class LangGraphImport(unittest.TestCase):
                 lgmod.LangGraphAdapter()
             self.assertIn("pip install langgraph", str(cm.exception))
 
+    def test_an_intermediate_node_reads_a_missing_key_as_not_addressed(self):
+        """A node returns a partial update: a carried key it leaves out is not addressed, not dropped (A5, A8). The
+        commit node keeps the default, since its payload is what takes effect; an explicit choice wins."""
+        from unittest import mock
+        from as_agreed import sdk
+        from as_agreed.adapters.langgraph import LangGraphAdapter
+        ad = object.__new__(LangGraphAdapter)  # the defaults need no graph, so this runs without langgraph
+        seen = []
+
+        def fake_step(name, agreed=None, **kw):
+            seen.append((name, kw.get("on_missing_key")))
+            return lambda fn: fn
+        with mock.patch.object(sdk, "step", fake_step):
+            ad.step("research")(lambda state: {})
+            ad.step("commit", commit=lambda outputs, idempotency_key: None)(lambda state: {})
+            ad.step("check", on_missing_key="dropped")(lambda state: {})
+        self.assertEqual(seen, [("research", "undeclared"), ("commit", None), ("check", "dropped")])
+
+    def test_a_partial_update_upstream_does_not_hold_a_good_commit(self):
+        """The same reading on the plain adapter: a mapping that leaves the carried keys out, then a commit that
+        delivers them as agreed. Read as dropped, the commit holds; read as not addressed, it commits."""
+        import tempfile
+        from as_agreed import conformance as C, sdk
+        from as_agreed.adapters.plain import PlainAdapter
+        for mode, committed in (("dropped", 0), ("undeclared", 1)):
+            ad = PlainAdapter(run_dir=tempfile.mkdtemp())
+            agreed = sdk.register(C.ORDER, C.commitments(), adapter=ad, source="order")
+
+            @sdk.step("research", agreed, on_missing_key=mode)
+            def research(inputs, reason=None):
+                return {"note": C.RESEARCH}
+            research(C.ORDER)
+            _, sub, _ = C.commit(agreed, dict(C.COMMIT_GOOD))
+            self.assertEqual(len(sub.calls), committed, mode)
+            _, bad, _ = C.commit(agreed, dict(C.COMMIT_BAD))
+            self.assertEqual(bad.calls, [], f"{mode}: a changed amount committed")
+
 
 @unittest.skipUnless(HAVE_LANGGRAPH, "langgraph is not installed: pip install langgraph")
 class LangGraphConformance(unittest.TestCase):
