@@ -208,7 +208,7 @@ class TheShowCommand(unittest.TestCase):
         self.assertIn("MARK " + MISMATCH, out)
         self.assertIn("4 commitments", out)
         self.assertIn("1 mark", out)
-        self.assertIn("as-agreed confirm", out)
+        self.assertIn('bin/as-agreed" confirm', out)
 
     def test_show_finds_the_record_in_the_start_folder(self):
         with tempfile.TemporaryDirectory() as d:
@@ -336,7 +336,7 @@ class TheHookAfterCapture(Project):
         decision, lines, _ = self.call(booking())
         self.assertEqual(decision, "refused")
         self.assertIn("not confirmed by a person", lines[0])
-        self.assertIn("as-agreed confirm", lines[0])
+        self.assertIn('bin/as-agreed" confirm', lines[0])
 
     def test_a_file_tool_that_writes_a_confirm_field_is_refused_before_and_after_a_confirm(self):
         for stage in ("before", "after"):

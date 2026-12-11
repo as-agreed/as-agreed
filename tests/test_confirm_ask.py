@@ -173,7 +173,7 @@ class ConfirmInClaudeCode(unittest.TestCase):
     def test_an_event_with_no_id_is_refused_as_before(self):
         decision, why = self.decision(self.call(event("faithful")))
         self.assertEqual(decision, "deny")
-        self.assertIn("as-agreed confirm", why)
+        self.assertIn('bin/as-agreed" confirm', why)
 
     def test_an_unsecured_record_is_refused_with_what_it_lacks(self):
         rec = self.rec()

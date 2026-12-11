@@ -103,6 +103,18 @@ def hint(have: str, cache: Optional[Mapping[str, Any]]) -> str:
            f"all in a terminal."
 
 
+def terminal_command(args: str) -> str:
+    """The command the person runs in their own terminal (Review of ASAG-454, finding 1): a plugin's `bin/` is on
+    the Bash tool's path only inside Claude Code, so where the running code ships `bin/as-agreed` the line names
+    that file, run by python3 with its real path; a pip copy keeps the plain name, which its install puts on the
+    path. No process starts: the plugin root is read from this file's own location."""
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    shim = os.path.join(root, "bin", "as-agreed")
+    if os.path.isfile(shim):
+        return f'python3 "{shim}" {args}'.strip()
+    return f"as-agreed {args}".strip()
+
+
 def terminal_version() -> Optional[str]:
     """The version of the as-agreed copy first on PATH, read from its own files (ASAG-360 must 2: two copies on
     one Mac are never silent). The console script names its interpreter on the shebang line; the interpreter's

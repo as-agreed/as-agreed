@@ -43,6 +43,7 @@ from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 from . import headless, secure
 from . import version as version_mod  # ASAG-368: the confirm question's version line and the update hint
+from .version import terminal_command
 from .quantity import figures
 
 CONFIRM_FIELDS = ("confirmed_by", "confirmed_at", "confirmed_sha256", "binding_sha256")
@@ -566,8 +567,8 @@ def show_lines(rec: Dict[str, Any], where: str = "record.json", binding: Any = _
     elif headless.is_headless(None):  # ASAG-423 fix run 4c (walk moment 12): no confirm is offered where nobody
         lines.append(headless.SHOW_LINE)  # can give one — the walk's `claude -p` session relayed "! as-agreed confirm"
     else:
-        lines.append("Not confirmed. The person reads each term and mark, then runs `as-agreed confirm` in their own "
-                     "terminal.")
+        lines.append(f"Not confirmed. The person reads each term and mark, then runs `{terminal_command('confirm')}` "
+                     f"in their own terminal.")
     return lines
 
 
@@ -950,7 +951,7 @@ def confirm(folder: Optional[str] = None, tty: str = TTY) -> Tuple[int, str]:
     try:
         fd = os.open(tty, os.O_RDWR | getattr(os, "O_NOCTTY", 0))
     except OSError as e:
-        return 2, (f"confirm: no terminal ({tty} cannot be opened: {e.strerror}). The person runs `as-agreed confirm` "
+        return 2, (f"confirm: no terminal ({tty} cannot be opened: {e.strerror}). The person runs `{terminal_command('confirm')}` "
                    f"in their own terminal; nothing was written")
     try:
         binding = json.loads(raw[1].decode("utf-8"))

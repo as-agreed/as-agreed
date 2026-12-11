@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tests"))
 
-from as_agreed import approved, capture, hook  # noqa: E402
+from as_agreed import approved, capture, hook, version  # noqa: E402
 from test_approved import Base, prompt_event, term  # noqa: E402
 
 ORDER = ("Prepare the November invoice for our client, client number 2207: 4,800 euros, due by 2026-12-20. "
@@ -276,6 +276,32 @@ class OneAsk(WalkBase):
         self.assertEqual(decision, "ask", why)
         other = dict(write_call(), tool_use_id="toolu_454c")
         self.assertIsNone(self.decision(self.call(other))[0])
+
+
+class PersonTerminal(WalkBase):
+    """Review of ASAG-454, finding 1: a plugin's bin/ is only on the path inside Claude Code, so the commands the
+    hook, show and the help name for the person's own terminal must run there, where `as-agreed` is not found."""
+
+    def test_the_dialog_command_runs_in_the_persons_terminal(self):
+        ev = write_call()
+        decision, why = self.decision(self.call(ev))
+        self.assertEqual(decision, "ask", why)
+        made = re.search(r"You can also run `([^`]+)`", why)
+        self.assertTrue(made, why)
+        env = dict(os.environ, PATH="/usr/bin:/bin", PYTHONPATH="", HOME=str(self.home))
+        ran = subprocess.run(made.group(1), shell=True, cwd=str(self.dir), env=env, capture_output=True,
+                             text=True, timeout=120)
+        # the plugin's own code ran (it stops for a terminal, never "command not found" and no missing module)
+        self.assertNotEqual(ran.returncode, 127, ran.stderr or ran.stdout)
+        self.assertNotIn("command not found", (ran.stderr or "") + (ran.stdout or ""))
+        self.assertNotIn("No module named as_agreed", (ran.stderr or "") + (ran.stdout or ""))
+
+    def test_the_helper_names_the_file_from_a_plugin_and_the_name_from_pip(self):
+        cmd = version.terminal_command("confirm")
+        self.assertTrue(cmd.startswith("python3 "), cmd)
+        self.assertIn('bin/as-agreed" confirm', cmd)
+        with mock.patch.object(version.os.path, "isfile", return_value=False):
+            self.assertEqual(version.terminal_command("confirm"), "as-agreed confirm")
 
 
 class TermsFit(WalkBase):
