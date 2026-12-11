@@ -51,10 +51,11 @@ class ThirtyTerms(Base):
         self.assertEqual(code, 0)
         lines = text.splitlines()
         approve = next(i for i, ln in enumerate(lines) if "Approve?" in ln)
-        # the three sentences of the question: what is delivered, what it will not do, then Approve?
+        # ASAG-454 (Mika's decision, 2026-12-11): the question opens with the head, "Approve?" and the term
+        # lines; the order's words and "It stops" follow them, still in the dialog (the order pins lifted)
         self.assertLessEqual(approve, 4, lines[:approve + 1])
-        self.assertIn("Deliver the monthly report pack", "\n".join(lines[:approve + 1]))
-        self.assertIn("sends nothing anywhere", "\n".join(lines[:approve + 1]))
+        self.assertIn("Deliver the monthly report pack", text)
+        self.assertIn("sends nothing anywhere", text)
         # the full list is behind the expand: at most 5 numbered terms, the rest counted, `show` named
         numbered = [ln for ln in lines if re.match(r"^\s*\d+\. ", ln)]
         self.assertLessEqual(len(numbered), 5, numbered)

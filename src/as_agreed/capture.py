@@ -722,22 +722,16 @@ def confirm_text(folder: str) -> Tuple[int, str]:
         head += f" (the terminal's as-agreed is {terminal_version()})"
     newer = update_hint(have, _update_cache(f))
     # The question in business words next (ASAG-367, the Experience designer's verdict): what is delivered, what
-    # it will not do, one choice. The exact promises stay behind `as-agreed show`. The version and the update hint
-    # sit first in the question's block (ASAG-368 kept above ASAG-367), and the question shares the header's block,
-    # so the lists the person must read keep their places.
+    # ASAG-454 (Mika's decision of 2026-12-11, after the walk-042 boxes at ~70 columns): the dialog opens with
+    # what changed on a re-confirm (ASAG-318), then the head line, "Approve?" and the term lines — the must-not
+    # the person says yes to may never sit behind "+N more lines". Everything else comes after: the quoted
+    # order, "It stops for nothing else", the two-copies line, the marks. The order pins of ASAG-367/368 are
+    # lifted for this order by the card; the words, the cap of 5 terms and "a cut term prints whole" stay.
     order_head = _norm(clean(rec.get("order") or ""))  # the person's words without tool scaffolding (ASAG-327)
     cut_order = len(order_head) > ORDER_SHOWN
-    lines = [head] + ([newer] if newer else []) + ([align] if align else [])
     changed = changed_lines(f, rec, binding)
-    if changed:  # a re-confirm: what changed since the person's last confirm, first of all (ASAG-318)
-        lines += changed
-    lines += [f'You will get: "{_safe(order_head[:ORDER_SHOWN])}{"..." if cut_order else ""}"'
-              if order_head else f"You will get what the {plural(len(cs), 'term')} of this record promise.",
-              "It stops for nothing else, sends nothing anywhere, within a fixed budget.",
-              "Approve?"]
-    # ASAG-454 (the walk of the published 0.4.1): the terms come next, before everything that waits behind the
-    # expand — at 80 columns the dialog shows about nine lines, and the walk cut every term off. One line each,
-    # cut to the visible width; the whole term, with the person's words, prints behind `as-agreed show`.
+    lines = ([] if not changed else changed) + [head, "Approve?"]
+    # one line each, cut to the visible width; the whole term, with the person's words, prints below the promises
     b = None if binding is None else binding
     whole: List[str] = []
     for i, c in enumerate(cs[:DIALOG_TERMS], 1):
@@ -748,11 +742,15 @@ def confirm_text(folder: str) -> Tuple[int, str]:
     if len(cs) > DIALOG_TERMS:  # behind the expand: `as-agreed show` lists every term (ASAG-367)
         lines.append(f" - and {len(cs) - DIALOG_TERMS} more terms: `as-agreed show` prints every term, its value "
                      f"and its proof")
-    lines += [f"The exact promises ({plural(len(cs), 'term')}, each with its value, proof and mark): run "
+    lines += [f'You will get: "{_safe(order_head[:ORDER_SHOWN])}{"..." if cut_order else ""}"'
+              if order_head else f"You will get what the {plural(len(cs), 'term')} of this record promise.",
+              "It stops for nothing else, sends nothing anywhere, within a fixed budget.",
+              f"The exact promises ({plural(len(cs), 'term')}, each with its value, proof and mark): run "
               f"`as-agreed show`. Allow confirms and starts the work; deny — or say \"change it\" — sends the "
               f"plan back to draft, and nothing starts.", ""]
     if whole:
         lines += ["The terms cut short above, whole:"] + whole + [""]
+    lines += ([newer] if newer else []) + ([align] if align else [])  # ASAG-368's hint and the two-copies line
     top, quoted = approved_lines(rec, _safe, project_dir(), dialog=True)
     if top:
         lines += top + [""]

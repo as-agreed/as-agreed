@@ -6,7 +6,7 @@
 - A first write that breaks a must term is still stopped, in Ask me and Proactive. The Yes that confirms the record does not let it through.
 - The plugin alone is enough (ASAG-454). It brings its own `as-agreed` command, so `as-agreed show` runs in Claude Code with no `pip` copy.
 - The confirm dialog names a command that works in your own terminal. With the plugin alone, it gives the full path of the plugin's file.
-- The confirm dialog puts the terms first, right after "Approve?". Each line gives the value, who owes it and its proof.
+- The confirm dialog opens with the terms, right after "Approve?". Your quoted order and the other lines come below. Each term line gives the value, who owes it and its proof.
 - The band shows the terms not due yet, and the terms kept after a hold (ASAG-446).
 
 ## 0.4.1, 2026-12-10

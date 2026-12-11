@@ -232,12 +232,13 @@ class Confirm(Temp):
         self.cache(**{"latest": "9.9.9", "fixes": "a glued unit is read"})
         code, shown = capture.confirm_text(str(self.folder))
         lines = shown.splitlines()
-        self.assertEqual(lines[1], f"You have {version.installed()}. 9.9.9 is out; it fixes a glued unit is read. To update: "
-                                   "python3 -m pip install -U as-agreed, then "
-                                   "claude plugin marketplace update as-agreed, then claude plugin update as-agreed, "
-                                   "all in a terminal.")
-        # ASAG-367: the hint sits first in the question's block, so the question follows it directly
-        self.assertTrue(lines[2].strip() == "" or lines[2].startswith((" ", "1.", "You will get")), lines[2])
+        hint = next(ln for ln in lines if ln.startswith(f"You have {version.installed()}."))
+        self.assertEqual(hint, f"You have {version.installed()}. 9.9.9 is out; it fixes a glued unit is read. To update: "
+                               "python3 -m pip install -U as-agreed, then "
+                               "claude plugin marketplace update as-agreed, then claude plugin update as-agreed, "
+                               "all in a terminal.")
+        # ASAG-454 (Mika's decision, 2026-12-11): the hint follows the terms, never ahead of them
+        self.assertLess(lines.index("Approve?"), lines.index(hint))
 
     def test_2_confirm_without_a_cache_has_no_update_line(self):  # counterexample 2
         code, shown = capture.confirm_text(str(self.folder))
