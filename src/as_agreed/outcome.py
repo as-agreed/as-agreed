@@ -357,14 +357,26 @@ def _on_disk(binding: Any, steps: Sequence[str], lines: Sequence[Dict[str, Any]]
 
 
 def _agreed_own_words(c: Mapping[str, Any]) -> bool:
-    """True when the record names the agent's own words as a criterion's agreed grade (0.4.2, ASAG-427):
-    the parties agreed the least evidence that counts, so the close honors it, as `hold._proven` does."""
+    """True when the record names the agent's own words as a criterion's agreed grade and no criterion of
+    the term agreed a stronger one (0.4.2, ASAG-427): the parties agreed the least evidence that counts, so
+    the close honors it, as `hold._proven` does. A term that also agreed machine evidence (a tool's result,
+    a system entry, the system of record — by any of its wordings) must meet that stronger grade: own words
+    alone does not keep it. A person's judgment is its own kind and waits for the person either way."""
     from .grades import OWN_WORDS, grade_in_text  # noqa: PLC0415 (loaded late, like the band's helpers)
+    person = ("a person's judgment", "your judgment")
+    own = stronger = False
     for a in c.get("acceptance_criteria") or []:
-        if isinstance(a, Mapping) and (a.get("grade") == OWN_WORDS
-                                       or grade_in_text(str(a.get("text") or "")) == OWN_WORDS):
-            return True
-    return False
+        if not isinstance(a, Mapping):
+            continue
+        agreed = (a.get("grade") or grade_in_text(str(a.get("text") or "")) or "")
+        agreed = str(agreed).strip()
+        if not agreed:
+            continue
+        if agreed == OWN_WORDS:
+            own = True
+        elif agreed not in person:
+            stronger = True
+    return own and not stronger
 
 
 def _self_graded(c: Mapping[str, Any], row: Mapping[str, Any]) -> bool:

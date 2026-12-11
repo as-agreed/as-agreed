@@ -1554,14 +1554,21 @@ def receipt_rows(rows: Sequence[Mapping[str, Any]], record: Optional[Mapping[str
             unproven = verdict == "not_proven"
             grade = _END_GRADES.get(str(x.get("grade") or "").strip()) or _route_grade(c, unproven)
             after = bool(x.get("after_hold"))
+            agreed = False
             if verdict == "kept" and str(x.get("grade") or "").strip() == OWN_WORDS:
-                grade = OWN_WORDS  # 0.4.2 (ASAG-427): the close honors the record's agreed grade; the row shows it
+                # 0.4.2 (ASAG-427): the close honors the record's agreed grade; the grade stays the page's
+                # short key "self" (the page words it "the agent's own words"), marked so the guards let it
+                # through: the guards still turn an UNMARKED kept self row into not proven
+                grade = "self"
+                agreed = True
             elif verdict == "kept" and grade == "self":  # engine fix 3: an ungraded self-report never yields kept
                 verdict, unproven, after = "not_proven", True, False
                 grade = _route_grade(c, True)
             row = {"verdict": verdict, "held": held, "grade": grade,
                    "agreed": str(x.get("agreed") or ""), "arrived": str(x.get("arrived") or ""),
                    "after_hold": after}
+            if agreed:
+                row["agreed_own_words"] = True
         else:
             mine = [r for (u, _f), r in t.last.items() if str(u) == cid]
             if any(id(r) in held_ids for r in mine):
@@ -1681,7 +1688,8 @@ def _guarded_end(end: Optional[Sequence[Mapping[str, Any]]],
     out = []
     for x in end or ():
         r = by_cid.get(str(x.get("commitment_id")))
-        if r is not None and x.get("status") == KEPT and r.get("verdict") == "not_proven":
+        if r is not None and x.get("status") == KEPT and r.get("verdict") == "not_proven" \
+                and not r.get("agreed_own_words"):
             x = dict(x, status=NOT_PROVEN, held=False, after_hold=False,
                      reason="only the agent's own words say it arrived, and nothing has measured it yet")
         out.append(x)
@@ -1690,8 +1698,9 @@ def _guarded_end(end: Optional[Sequence[Mapping[str, Any]]],
 
 def _receipt_row_guarded(r: Mapping[str, Any]) -> Dict[str, Any]:
     """Engine fix 3 on the page: a kept verdict whose only proof is the agent's own words reads not proven —
-    the page never shows a kept that rests on an ungraded self-report (H-A's failure bar)."""
-    if r.get("verdict") == "kept" and r.get("grade") == "self":
+    the page never shows a kept that rests on an ungraded self-report (H-A's failure bar). A row marked
+    `agreed_own_words` (the record names that grade; 0.4.2) reads kept, with the grade the page words."""
+    if r.get("verdict") == "kept" and r.get("grade") == "self" and not r.get("agreed_own_words"):
         return dict(r, verdict="not_proven", held=False, after_hold=False)
     return dict(r)
 

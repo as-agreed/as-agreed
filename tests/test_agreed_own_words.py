@@ -49,16 +49,50 @@ BINDING = {"steps": [{"binding": {"serves": ["draft-note"]}, "kind": "takes_effe
 class AgreedOwnWordsHonored(unittest.TestCase):
 
     def test_with_the_agreed_grade_the_close_reads_kept_and_shows_the_grade(self):
-        terms = outcome.classify(record(OWN_WORDS), receipts(), binding=BINDING)
+        rec = record(OWN_WORDS)
+        terms = outcome.classify(rec, receipts(), binding=BINDING)
         row = terms[0]
         self.assertEqual(row["status"], outcome.KEPT,
                          "the record agrees the agent's own words, so the close honors it")
         self.assertEqual(row.get("grade"), OWN_WORDS, "the row shows the agreed grade")
         self.assertIn("Kept as agreed 1 of 1", outcome.close_line(terms))
-        # the receipt page's rows read the same verdict and show the same grade
-        rr = band.receipt_rows([], record(OWN_WORDS), end=terms)
+        # the receipt page's rows read the same verdict; the grade stays the page's short key for
+        # "the agent's own words", marked as the agreed case
+        rr = band.receipt_rows([], rec, end=terms)
         self.assertEqual(rr[0]["verdict"], "kept")
-        self.assertEqual(rr[0]["grade"], OWN_WORDS)
+        self.assertEqual(rr[0]["grade"], "self")
+        self.assertTrue(rr[0].get("agreed_own_words"))
+        # the counts and the page people share render without raising, and read the same count
+        k = band.receipt_counts(rr)
+        self.assertEqual(k["kept"], 1)
+        ledger = [
+            {"kind": "commitment", "commitment_id": "draft-note", "act": "draft the note for the supplier",
+             "modality": "MUST", "must": True,
+             "acceptance_criteria": rec["commitments"][0]["acceptance_criteria"]},
+            {"kind": "verdict", "unit": "draft-note", "unit_kind": "commitment", "unit_class": "MUST",
+             "must": True, "field": "acceptance_criteria.draft-readable", "tier": 1, "link": "Write#1@1",
+             "state": "as_delivered", "drift_class": "PRESERVED", "evidence_grade": OWN_WORDS,
+             "agreed_grade": OWN_WORDS, "reason": "the delivery carries the draft", "as_agreed": "aa",
+             "version": "1", "ts": "t", "run_id": "r", "format": "as-agreed/1", "pipeline": "default"},
+        ]
+        page = band.board_html(ledger, record=rec, binding=BINDING, end=terms)
+        self.assertIn("All 1 agreed terms arrived as agreed", page)
+        self.assertIn("Kept as agreed 1", page)  # the drawing's End marker tells the same count
+        self.assertIn("the agent's own words", page)  # the row shows the agreed grade
+        blocks = band.receipt_blocks({"rows": rr, "order": "", "confirmed": "", "confirmed_by": "",
+                                      "built": "", "version": "", "calls": 1, "fingerprint": "",
+                                      "example": False}, share=True)
+        self.assertIn("All 1 agreed terms arrived as agreed", blocks)
+        self.assertIn("own words", blocks)  # the proof strip names the agreed grade
+
+    def test_two_criteria_the_stronger_grade_is_honored(self):
+        rec = record(OWN_WORDS)
+        rec["commitments"][0]["acceptance_criteria"].append({
+            "criterion_id": "amount-true", "grade": "a tool's result",
+            "text": "agreed grade: a tool's result. the amount is checked by the tool"})
+        terms = outcome.classify(rec, receipts(), binding=BINDING)
+        self.assertEqual(terms[0]["status"], outcome.NOT_PROVEN,
+                         "a criterion agreed a stronger grade: own words alone does not keep the term")
 
     def test_without_the_agreed_grade_the_self_report_still_reads_not_proven(self):
         terms = outcome.classify(record(None), receipts(), binding=BINDING)
