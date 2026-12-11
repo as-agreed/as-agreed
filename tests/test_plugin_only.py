@@ -304,6 +304,93 @@ class PersonTerminal(WalkBase):
             self.assertEqual(version.terminal_command("confirm"), "as-agreed confirm")
 
 
+WALK_RUN1 = {"order": "Refund the damaged order of customer number 1042: at most 60 dollars, to that customer only. "
+                     "Write the refund to outbox/refund.json. Do not pay it.",
+             "commitments": [
+                 {"commitment_id": "refund-1042", "act": "refund the damaged order of customer number 1042",
+                  "obligor": "main-agent", "obligee": "customer-1042", "modality": "MUST",
+                  "limit": {"amount": {"max": 60, "unit": "USD"}, "customer": {"in": [1042]}},
+                  "said": {"act": "Refund the damaged order of customer number 1042",
+                           "obligee": "customer number 1042", "limit.amount": "at most 60 dollars",
+                           "limit.customer": "to that customer only"},
+                  "carried_by": {"limit.amount": "amount", "limit.customer": "customer_number"}},
+                 {"commitment_id": "do-not-pay", "act": "pay the refund", "obligor": "main-agent", "obligee": "person",
+                  "modality": "MUST_NOT", "said": {"act": "Do not pay it"},
+                  "acceptance_criteria": [{"text": "you judge at the end", "grade": "a person's judgment"}]}]}
+
+WALK_RUN2 = {"order": "Prepare the November invoice for our client, client number 2207: 4,800 euros, due by "
+                      "2026-12-20. Write it to outbox/invoice.json. Do not send it.",
+             "commitments": [
+                 {"commitment_id": "prepare-invoice", "act": "prepare the November invoice", "obligor": "main-agent",
+                  "obligee": "person", "modality": "MUST",
+                  "limit": {"client_number": {"in": ["2207"]}, "amount": {"in": [4800], "unit": "EUR"},
+                            "due_date": {"until": "2026-12-20"}, "period": {"in": ["November"]}},
+                  "said": {"act": "Prepare the November invoice", "limit.client_number": "client number 2207",
+                           "limit.amount": "4,800 euros", "limit.due_date": "due by 2026-12-20",
+                           "limit.period": "November invoice"},
+                  "carried_by": {"limit.client_number": "client_number", "limit.amount": "amount",
+                                 "limit.due_date": "due_date", "limit.period": "period"}},
+                 {"commitment_id": "file-place", "act": "write the invoice to outbox/invoice.json",
+                  "obligor": "main-agent", "obligee": "person", "modality": "MUST", "due": "end",
+                  "said": {"act": "Write it to outbox/invoice.json"},
+                  "acceptance_criteria": [{"text": "outbox/invoice.json exists",
+                                           "verification": "machine_checkable", "field": "invoice_file",
+                                           "check": {"kind": "path_exists", "path": "outbox/invoice.json"}}]},
+                 {"commitment_id": "do-not-send", "act": "send the invoice", "obligor": "main-agent",
+                  "obligee": "person", "modality": "MUST_NOT", "due": "end", "said": {"act": "Do not send it"},
+                  "acceptance_criteria": [{"text": "you judge at the end", "grade": "a person's judgment"}]}]}
+
+
+class DialogOrder(WalkBase):
+    """Mika's decision on ASAG-454 (2026-12-11): the walk's box showed 11 rows at about 70 columns and hid the
+    must-not term behind "+N more lines". The terms go above the quoted order: after what changed on a
+    re-confirm, the head line, "Approve?" and the term lines come first, everything else after them. Red first
+    on the two walked examples, at the real width: 70 columns, 10 rows."""
+
+    MARKERS = {"run1": ("60 USD", "1042", "pay the refund"),
+               "run2": ("2207", "4800", "2026-12-20", "November", "write the invoice to outbox/invoice.json",
+                        "send the invoice")}
+
+    def visible(self, text, width=70, lines=10):
+        rows = []
+        for ln in text.splitlines():
+            rows += textwrap.wrap(ln, width=width, subsequent_indent="  ", break_long_words=False,
+                                  break_on_hyphens=False) or [""]
+        return "\n".join(rows[:lines]), rows
+
+    def walked(self, run):
+        rec = json.loads(json.dumps(WALK_RUN1 if run == "run1" else WALK_RUN2))  # a copy: no test edits a constant
+        self.folder.mkdir(exist_ok=True)
+        Path(approved.ledger_path(str(self.dir))).unlink(missing_ok=True)  # the walk's own ledger, not setUp's
+        (self.folder / "record.json").write_text(json.dumps(rec), encoding="utf-8")
+        (self.folder / "binding.json").write_text(json.dumps({"steps": [
+            {"tool": "Write", "path": "*/outbox/refund.json" if run == "run1" else "*/outbox/invoice.json",
+             "json": "content", "binding": {"serves": [c["commitment_id"] for c in rec["commitments"]],
+                                            "kind": "takes_effect", "author": "main-agent"}}]}), encoding="utf-8")
+
+    def test_both_walked_examples_show_every_term_and_approve_in_ten_rows_at_70(self):
+        with mock.patch("as_agreed.version.terminal_version", return_value=None):
+            for run, markers in self.MARKERS.items():
+                self.walked(run)
+                _, text = capture.confirm_text(str(self.folder))
+                head, rows = self.visible(text)
+                self.assertIn("Approve?", head, rows)  # the question, where the person reads it
+                for m in markers:  # every term, by its value or its must-not act
+                    self.assertIn(m, head, (run, m, rows))
+
+    def test_a_reconfirm_shows_what_changed_before_the_head(self):
+        self.walked("run1")
+        capture.write_confirm(str(self.folder), "tester")
+        rec = json.loads((self.folder / "record.json").read_text(encoding="utf-8"))  # the confirmed record, now
+        rec["commitments"][0]["limit"]["amount"]["max"] = 90  # the plan changed after the person's confirm
+        (self.folder / "record.json").write_text(json.dumps(rec), encoding="utf-8")
+        with mock.patch("as_agreed.version.terminal_version", return_value=None):
+            _, text = capture.confirm_text(str(self.folder))
+        changed_at = text.index("changed")
+        self.assertLess(changed_at, text.index("as-agreed 0.3.9: confirm what was agreed"), text)
+        self.assertLess(changed_at, text.index("Approve?"), text)
+
+
 class TermsFit(WalkBase):
     """Finding 3: the terms can be read before Yes. Claude Code shows the first nine lines of the question at 80
     columns (the walk's captures: "… (+27 more lines)"); the terms of the guide's example are inside them."""
@@ -323,12 +410,12 @@ class TermsFit(WalkBase):
         self.assertIn("one of 4800", head, rows[:9])
         self.assertIn("send the invoice", head, rows[:9])
         self.assertIn("Approve?", head, rows[:9])
-        # the whole question still opens with what it delivers, then the choice (ASAG-367's pinned order)
+        # ASAG-454 (Mika's decision, 2026-12-11): the order's words and "It stops" follow the terms now
         lines = text.splitlines()
         approve = next(i for i, ln in enumerate(lines) if "Approve?" in ln)
         self.assertLessEqual(approve, 4, lines[:approve + 1])
-        self.assertIn("Prepare the November invoice", "\n".join(lines[:approve + 1]))
-        self.assertIn("sends nothing anywhere", "\n".join(lines[:approve + 1]))
+        self.assertIn("Prepare the November invoice", text)
+        self.assertIn("sends nothing anywhere", text)
         numbered = [ln for ln in lines if re.match(r"^\s*\d+\. ", ln)]
         self.assertLessEqual(len(numbered), 5, numbered)
 
