@@ -20,7 +20,8 @@ As-Agreed checks every hand-off in your multi-agent workflow against what you ag
 ## Try it in Claude Code
 
 ```
-claude plugin marketplace add as-agreed/as-agreed && claude plugin install as-agreed@as-agreed
+claude plugin marketplace add as-agreed/as-agreed
+claude plugin install as-agreed@as-agreed
 ```
 
 Open a new session and give your agent a task with a limit, such as "at most 60 dollars". The full guide, with three example tasks: [asagreed.dev/agent](https://asagreed.dev/agent/).
