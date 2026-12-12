@@ -1,5 +1,8 @@
 # Changes
 
+## 0.4.4, 2026-12-12
+
+
 ## 0.4.3, 2026-12-11
 
 - A LangGraph node that leaves a carried key out of its update no longer holds a good commit. A node returns only the keys it changes, so an intermediate node now reads a missing key as not addressed. The commit node still reads it as dropped, since its payload is what takes effect. Pass `on_missing_key` to choose otherwise. `as-agreed conformance langgraph` passes 81 of 82, with A6 skipped (Temporal only); in 0.4.2, A5 and A8 failed.
