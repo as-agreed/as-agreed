@@ -2,6 +2,12 @@
 
 ## 0.4.4, 2026-12-12
 
+- Where your record names the agent's own words as the agreed proof of a term, the close now reads kept. The row shows the grade you agreed.
+- The receipt page and the band read the same term the same way. Before 0.4.4, the close said "not proven" on the same run where the band said kept.
+- A term with no agreed grade and no record check still reads not proven. What only the agent's own words say is not counted as kept.
+- Where your record also names a stronger proof for the term, that stronger proof is what counts.
+
+
 
 ## 0.4.3, 2026-12-11
 
