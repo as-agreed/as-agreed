@@ -37,6 +37,8 @@ as-agreed demo --no-retry
 
 If the shell does not find `as-agreed`, use `python3 -m as_agreed` in place of `as-agreed`.
 
+You need Python 3.10 or later. From 0.4.5 the package asks for it (before: 3.9), so upgrade Python before you update.
+
 ## Works with what you run
 
 Your stack stays. As-Agreed adds one check it does not make: did each agreed term arrive? Every row was tested on the published version; [docs/CONNECTORS.md](docs/CONNECTORS.md) holds the table with dates.

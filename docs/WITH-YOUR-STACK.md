@@ -30,7 +30,7 @@ LangChain agent middleware, CrewAI and the OpenAI Agents SDK have no adapter yet
 
 ## 1. Check traces you already have
 
-You need Python 3.9 or later.
+You need Python 3.10 or later. From 0.4.5 the package asks for it (before: 3.9), so upgrade Python before you update.
 
 ```text
 python3 -m pip install as-agreed

@@ -70,6 +70,7 @@ On 0.4.4 it prints `78 of 82 pass, 4 skipped (named above), 0 failed`. The skipp
 
 ## Its limits
 
+- You need Python 3.10 or later. From 0.4.5 the package asks for it (before: 3.9), so upgrade Python before you update.
 - It checks only the fields you declare in the terms, under `carried_by`. It does not read a value from prose.
 - The record is a file on your disk. You use no account, and nothing leaves your machine. The test `tests/test_no_network.py` fails the build if the code imports a known network module.
 - The commit callable is a plain function. An async one is refused.

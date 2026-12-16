@@ -18,6 +18,8 @@ Status says one of three things. **works**: a changed must term is caught before
 
 Every row above was tested on as-agreed 0.4.4 installed from PyPI. Each connector got one run that keeps the terms and one run that changes a must term. The changed term was caught in every break run.
 
+You need Python 3.10 or later. From 0.4.5 the package asks for it (before: 3.9), so upgrade Python before you update.
+
 One known behaviour on LangSmith: its runs declare their fields link by link. A link whose outputs lack the field reads the condition as removed. A clean trace is held until every link's outputs carry the field.
 
 A connector you do not see here: [WITH-YOUR-STACK.md](WITH-YOUR-STACK.md) says what connects today and what does not. The plain-Python library checks any pipeline you can write a step for.
