@@ -51,7 +51,13 @@ for label, amount in (("kept", 18400.0), ("changed", 19800.0)):
         print(label, "raised", type(e).__name__)
 ```
 
-<!-- Output block pending: it prints what a run on the published 0.4.4 prints, filled from the test table before this page ships. -->
+It prints:
+
+```text
+kept passed= True code= 0 pay_calls= 1
+changed passed= False code= 1 pay_calls= 1
+changed raised ApplicationError
+```
 
 The kept run called `pay`. The changed run did not: `passed` is `False`, the code is 1. `raise_if_held` raised, so the activity fails the way Temporal expects. Your retry policy or the workflow takes over.
 

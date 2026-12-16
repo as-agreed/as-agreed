@@ -43,7 +43,12 @@ for quote in (18400.0, 19800.0):
 print(paid)                   # the payments that ran
 ```
 
-<!-- Output block pending: it prints what a run on the published 0.4.4 prints, filled from the test table before this page ships. -->
+It prints:
+
+```text
+DANGER commitment pay limit.amount WIDENED (tier 1) at pay#2@2 against 3c64169831a5 v1: 19800 where at most 18400 USD was agreed; finance to northwind-freight, MUST: pay the October invoice
+[18400.0]
+```
 
 The first payment ran. The second was held: `pay` was not called, and the exception carries the reason.
 
@@ -61,7 +66,7 @@ The first payment ran. The second was held: `pay` was not called, and the except
 as-agreed conformance plain
 ```
 
-<!-- Result line pending: the counts a run on the published 0.4.4 prints, filled from the test table before this page ships. -->
+On 0.4.4 it prints `78 of 82 pass, 4 skipped (named above), 0 failed`. The skipped checks name Temporal or LangGraph, not plain Python.
 
 ## Its limits
 
