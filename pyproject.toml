@@ -4,14 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "as-agreed"
-version = "0.4.4"
+version = "0.4.5"
 description = "Checks each step of a pipeline against what was agreed, and stops the last step if a declared field changed."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "BizBuilder, Inc." }]
-keywords = ["ai-agents", "multi-agent-systems", "agent-reliability", "provenance", "handoff", "llm", "local-first"]
+keywords = ["ai-agents", "multi-agent-systems", "agent-reliability", "provenance", "handoff", "llm", "local-first", "claude-code", "langgraph", "temporal", "langfuse", "opentelemetry"]
 classifiers = [
   "Development Status :: 2 - Pre-Alpha",
   "Intended Audience :: Developers",
@@ -34,7 +34,10 @@ temporal = ["temporalio>=1.35"]
 as-agreed = "as_agreed.__main__:main"
 
 [project.urls]
-Homepage = "https://github.com/as-agreed/as-agreed"
+Homepage = "https://asagreed.dev"
+Documentation = "https://asagreed.dev/agent/"
+Changelog = "https://asagreed.dev/changelog/"
+Source = "https://github.com/as-agreed/as-agreed"
 Issues = "https://github.com/as-agreed/as-agreed/issues"
 
 [tool.setuptools.packages.find]

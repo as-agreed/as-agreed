@@ -1,6 +1,6 @@
 # Changes
 
-## 0.4.5 (not released)
+## 0.4.5, 2026-12-16
 
 - As-Agreed now needs Python 3.10 or later (before: 3.9). The LangGraph and Temporal extras publish only for Python 3.10 and later, so on 2026-12-16 the floor moved with them. Upgrade Python before you update.
 
