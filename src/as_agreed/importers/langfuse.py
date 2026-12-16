@@ -268,7 +268,10 @@ def read_trace(obs: List[Dict[str, Any]], scrub: Scrub) -> Tuple[Dict[str, Any],
                                     "text": scrub(task), "agent": None, "observation_id": root["id"]}]
     n_of = {root["id"]: 0}
     dotted = 0
-    body = [o for o in mine if o is not root and not empty(parse_io(o.get("output")))]
+    # ASAG-496 (X87, H79): a TOOL observation that was asked something keeps its link even with no recorded answer
+    body = [o for o in mine if o is not root and (not empty(parse_io(o.get("output")))
+                                                  or (str(o.get("type", "")).upper() == "TOOL"
+                                                      and not empty(parse_io(o.get("input")))))]
     root_out = parse_io(root.get("output"))
     if not empty(root_out):
         final = root
@@ -291,6 +294,9 @@ def read_trace(obs: List[Dict[str, Any]], scrub: Scrub) -> Tuple[Dict[str, Any],
                 "parent": (n_of[anc] if anc else 0) if o is not root else len(links) - 1}
         if outputs is not None:
             link["outputs"] = json.loads(scrub(json.dumps(outputs, ensure_ascii=False)))
+        asked = parse_io(o.get("input"))  # ASAG-496: a tool step's arguments, what it was asked
+        if str(o.get("type", "")).upper() == "TOOL" and isinstance(asked, dict):
+            link["asked"] = json.loads(scrub(json.dumps(asked, ensure_ascii=False)))
         n_of[o["id"]] = link["n"]
         links.append(link)
     handoffs = []
@@ -366,6 +372,9 @@ def write_stages(stages: str, name: str, meta: Dict[str, Any], links: List[Dict[
         if l.get("outputs") is not None:
             with open(os.path.join(d, stem + ".json"), "w", encoding="utf-8") as f:
                 json.dump(l["outputs"], f, ensure_ascii=False, indent=1, sort_keys=True)
+        if l.get("asked") is not None:  # ASAG-496: what the tool was asked, beside what it returned
+            with open(os.path.join(d, stem + ".asked.json"), "w", encoding="utf-8") as f:
+                json.dump(l["asked"], f, ensure_ascii=False, indent=1, sort_keys=True)
     with open(os.path.join(d, "trace-meta.json"), "w", encoding="utf-8") as f:
         json.dump(dict(meta, order_from=("--commitment " + os.path.basename(commitment)) if commitment else meta["task_from"],
                        proxy=not commitment), f, ensure_ascii=False, indent=1, sort_keys=True)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import inspect
+import json
 import math
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
@@ -10,7 +11,7 @@ from .commitment import FORMAT, MODALITIES, AsAgreed, Commitment
 from .due import Due
 from .drift import (ADDED_UNPARENTED, DRIFT_CLASSES, ESCALATED, FAITHFUL, NARROWED, PRESERVED, RECONDITIONED,
                     RESTATED, RESTORED_EQUIVALENT, RESTORED_VERBATIM, SITE_OF_LINK, WIDENED, Declared, Finding,
-                    decide_value, read, safe_id)
+                    asked_reading, decide_value, read, safe_id)
 from .serialise import to_jsonable
 from .match import claim_status, verbatim
 from .serialise import canonical, claim_text, to_lines
@@ -244,22 +245,39 @@ def _ask(tier: Any, escalations: List[Escalation]) -> List[Any]:
     return list(answers)
 
 
+def _answer_refused(outputs: Any) -> bool:
+    """ASAG-496 (X87, H79): the answer side of a link that records the call refused or failed — an attempt, not an
+    effect, whatever the ask carried."""
+    import re as _re  # noqa: PLC0415 (kept local: the module needs no other regular expression)
+    if isinstance(outputs, Mapping):
+        for k in ("error", "errors", "isError"):
+            if outputs.get(k):
+                return True
+        text = json.dumps(to_jsonable(outputs), default=str)
+    else:
+        text = str(outputs)
+    return bool(_re.search(r"(?i)\b(?:error|refused|refusal|denied|rejected|declined|failed|failure)\b", text))
+
+
 def check_link(outputs: Any, agreed: AsAgreed, *, run_id: str, link_id: str, ts: str, history: History,
                tiers: Iterable[Any] = (), pipeline: str = "default", delivered: bool = False,
                link_type: Optional[str] = None, first_changed: Optional[Mapping[str, Optional[str]]] = None,
                on_missing_key: str = "dropped",
-               binding: Optional[Mapping[str, Any]] = None) -> Tuple[List[Verdict], List[dict]]:
+               binding: Optional[Mapping[str, Any]] = None, asked: Any = None) -> Tuple[List[Verdict], List[dict]]:
     """Tier 1 on every declared field, the ledger on every claim, then the tiers on what stayed undecided.
     With a `binding` (see `due.py`), only the commitments the step serves are read, and only for what it owes.
     Every reference is the as-agreed record; `history` only names what was lost, for the trajectory labels.
 
     `link_type` is this link's type and `first_changed` maps unit/field to the type of the earliest link where the
     field changed (D-25): a field tier 1 finds changed takes its site from that link's type, or from this link's when
-    it changes here first; an untyped link gives site None with `site_undecided` ESCALATED."""
+    it changes here first; an untyped link gives site None with `site_undecided` ESCALATED.
+    `asked` (ASAG-496, X87/H79) is a tool step's arguments: read beside the outputs, a key that breaks the record in
+    the ask holds whatever the answer said, and an ask that fits with a silent answer reads effect-not-proven."""
     state = "as_delivered" if delivered else "as_briefed"
     due = Due(binding, agreed) if binding is not None else None
     # under a binding a missing key is first read as not addressed; the due list then makes it DROPPED where owed
     declared = Declared(outputs, delivered=delivered, on_missing_key="undeclared" if due else on_missing_key)
+    asked_state = Declared(asked, on_missing_key="undeclared") if asked is not None else None
     ids = {c.commitment_id for c in agreed.commitments}
     verdicts: List[Verdict] = []
     failures: List[dict] = []
@@ -328,6 +346,8 @@ def check_link(outputs: Any, agreed: AsAgreed, *, run_id: str, link_id: str, ts:
         if due is not None and c.commitment_id not in due.serves:
             continue
         found = read(c, declared, ids)
+        if asked_state is not None:  # ASAG-496: what the tool was asked, read beside what it returned
+            found = asked_reading(c, found, asked_state, declared, _answer_refused(outputs))
         for f in (due.apply(c, found, declared.records is not None) if due is not None else found):
             v = commitment_verdict(c, f)
             verdicts.append(v)

@@ -44,6 +44,7 @@ class Node:
     has_input: bool = False
     text: str = ""                 # the link text (already serialised as §1.8)
     outputs: Optional[Dict[str, Any]] = None
+    asked: Optional[Dict[str, Any]] = None   # ASAG-496 (X87, H79): a tool step's arguments — what it was asked
     has_output: bool = False
     dotted: bool = False           # an output with a dotted key, kept as JSON text (§1.8)
     step: bool = True              # a record that can be a step at all (a plain span is only structure)
@@ -95,7 +96,8 @@ def assemble(nodes: Sequence[Node], scrub: Scrub, *, root_id: Optional[str] = No
     links: List[Dict[str, Any]] = [{"n": 0, "from": "order", "kind": "order", "phase": root.name, "text": scrub(task),
                                     "agent": None, "observation_id": root.id}]
     steps = [n for n in mine if n is not root and n.step]
-    body = [n for n in steps if n.has_output or not n.captured or n.status == "error"]
+    # ASAG-496: a tool step that was asked something and recorded no answer stays a link — the ask is checkable alone
+    body = [n for n in steps if n.has_output or not n.captured or n.status == "error" or n.asked is not None]
     above = {a for n in steps for a in list(ancestors(n.id))[1:]}  # records with a step below them
     if root.has_output or (root.status == "error" and root.captured):
         final = root  # a root that failed with no output is where the run stopped
@@ -119,6 +121,8 @@ def assemble(nodes: Sequence[Node], scrub: Scrub, *, root_id: Optional[str] = No
             "observation_id": n.id, "parent": (n_of[anc] if anc else 0) if n is not root else len(links) - 1}
         if n.outputs is not None:
             link["outputs"] = json.loads(scrub(json.dumps(n.outputs, ensure_ascii=False)))
+        if n.asked is not None:
+            link["asked"] = json.loads(scrub(json.dumps(n.asked, ensure_ascii=False)))
         if not n.captured:
             link["content"] = "not captured"
         if n.status is not None:

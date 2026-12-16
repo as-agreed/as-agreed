@@ -82,29 +82,30 @@ class Reading(unittest.TestCase):
     def test_the_handoff_is_found_where_the_declared_agent_changes(self):
         m, links = read(API)
         self.assertEqual(m["agents"], ["concierge", "reservations"])
-        self.assertEqual(m["handoffs"], [{"at_link": 3, "from_agent": "concierge", "to_agent": "reservations",
+        self.assertEqual(m["handoffs"], [{"at_link": 4, "from_agent": "concierge", "to_agent": "reservations",
                                           "via": "transfer_to_reservations",
                                           "to_observation_id": "desk05"}])
-        self.assertEqual(links[2]["to"], "reservations")
+        self.assertEqual(links[3]["to"], "reservations")
         self.assertEqual([l["agent"] for l in links[1:]],
-                         ["concierge", "concierge", "reservations", "reservations", "reservations", None])
+                         ["concierge", "concierge", "concierge", "reservations", "reservations", "reservations", None])
 
     def test_links_carry_text_parents_status_and_error(self):
         m, links = read(API)
         self.assertEqual(links[0]["text"], "request: Book a table for four at Lumen on 12 March 2030, at most 200 euros "
                                            "in total.")
         self.assertEqual((m["task_from"], m["root_from"]), ("root input", "id equals trace_id"))
-        self.assertEqual([l["parent"] for l in links[1:]], [0, 1, 0, 0, 0, 5])  # the root's outputs read the last link
+        # ASAG-496: a tool run that was asked something and answered nothing is a link too (its ask is checkable)
+        self.assertEqual([l["parent"] for l in links[1:]], [0, 1, 1, 0, 0, 0, 6])  # the root's outputs read the last link
         self.assertEqual(links[2]["text"], "messages.0.role: assistant\nmessages.0.content: Party of four, Lumen, "
                                            "12 March 2030.\nmessages.0.content: At most 200 euros.")
-        self.assertEqual(links[4]["outputs"], {"party": 4, "total": 230, "currency": "EUR"})
-        failed = links[3]
+        self.assertEqual(links[5]["outputs"], {"party": 4, "total": 230, "currency": "EUR"})
+        failed = links[4]
         self.assertEqual((failed["status"], failed["text"]),
                          ("error", "error: TimeoutError: the table service did not answer in 5 seconds"))
         self.assertTrue(failed["error"].startswith("TimeoutError"))
         self.assertNotIn("outputs", failed)
         self.assertEqual({l["status"] for l in links[1:] if l is not failed}, {"success"})
-        self.assertEqual(m["errors"], [{"at_link": 3, "record": "reserve_table", "status": "error",
+        self.assertEqual(m["errors"], [{"at_link": 4, "record": "reserve_table", "status": "error",
                                         "error": failed["error"]}])
         self.assertEqual(m["status"], {"error": 1, "success": 7})
         self.assertEqual(links[-1]["kind"], "final")
@@ -175,21 +176,27 @@ class Command(unittest.TestCase):
             code, out, err = cli(API, t)
             self.assertEqual(code, 0, err)
             d = os.path.join(t, "handoff-desk01")
-            self.assertEqual(out, f"{d}\t6 links\tagents 2\thand-offs concierge -> reservations at link 3\t"
-                                  f"delivered true\terrors at link 3\n")
+            self.assertEqual(out, f"{d}\t7 links\tagents 2\thand-offs concierge -> reservations at link 4\t"
+                                  f"delivered true\terrors at link 4\n")
             self.assertEqual(sorted(os.listdir(d)), [
                 "01-order.md", "02-concierge-concierge.json", "02-concierge-concierge.md",
-                "03-concierge-ChatModel.json", "03-concierge-ChatModel.md", "04-reservations-reserve_table.md",
-                "05-reservations-reserve_table.json", "05-reservations-reserve_table.md",
-                "06-reservations-ChatModel.json", "06-reservations-ChatModel.md",
-                "07-no-agent-booking-desk.json", "07-no-agent-booking-desk.md", "commitments.json", "trace-meta.json"])
+                "03-concierge-ChatModel.json", "03-concierge-ChatModel.md",
+                # ASAG-496: a tool run's arguments are kept beside what it returned; a tool run that
+                # answered nothing is a link too, its ask alone checkable
+                "04-concierge-transfer_to_reservations.asked.json", "04-concierge-transfer_to_reservations.md",
+                "05-reservations-reserve_table.asked.json", "05-reservations-reserve_table.md",
+                "06-reservations-reserve_table.asked.json", "06-reservations-reserve_table.json",
+                "06-reservations-reserve_table.md",
+                "07-reservations-ChatModel.json", "07-reservations-ChatModel.md",
+                "08-no-agent-booking-desk.json", "08-no-agent-booking-desk.md", "commitments.json",
+                "trace-meta.json"])
             with open(os.path.join(d, "commitments.json")) as f:
                 self.assertEqual(json.load(f), {"commitments": [], "proxy": True})
             with open(os.path.join(d, "trace-meta.json")) as f:
                 meta = json.load(f)
             self.assertTrue(meta["proxy"])
-            self.assertEqual(meta["errors"][0]["at_link"], 3)
-            self.assertEqual(len(stage_files(d)), 7)
+            self.assertEqual(meta["errors"][0]["at_link"], 4)
+            self.assertEqual(len(stage_files(d)), 8)  # ASAG-496: the asked-only tool run is a stage
             out2, err2 = StringIO(), StringIO()
             with redirect_stdout(out2), redirect_stderr(err2):
                 code = run_folder(d)

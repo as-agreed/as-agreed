@@ -210,13 +210,14 @@ class _Execution:
                  adapter: Optional[Adapter], commit_fn: Optional[Callable], schema: Optional[Dict[str, Any]],
                  policy: Policy, tiers: Tuple[Any, ...], hold_to: Optional[str], reads: Tuple[str, ...],
                  writes: Tuple[str, ...], link_type: Optional[str] = None, on_missing_key: str = "dropped",
-                 binding: Optional[Dict[str, Any]] = None):
+                 binding: Optional[Dict[str, Any]] = None, asked: Any = None):
         self.fn, self.args, self.kwargs = fn, args, kwargs
         self.name, self.schema, self.policy, self.tiers = name, schema, policy, tiers
         self.commit_fn, self.hold_to, self.reads, self.writes = commit_fn, hold_to, reads, writes
         self.link_type = link_type
         self.on_missing_key = on_missing_key
         self.binding = binding
+        self.asked = asked
         cur = current_as_agreed()
         record = cur if cur is not None else agreed  # inside ab.run(), the run's as-agreed record wins
         ad = adapter or (getattr(record, "adapter", None) if record is not None else None)
@@ -269,7 +270,7 @@ class _Execution:
         verdicts, failures = check_link(outputs, agreed, run_id=ctx.run_id, link_id=lid, ts=ts, history=history,
                                         tiers=self.tiers, pipeline=ctx.pipeline, delivered=delivered,
                                         link_type=self.link_type, first_changed=self.ad.first_changed(ctx.run_id),
-                                        on_missing_key=self.on_missing_key, binding=self.binding)
+                                        on_missing_key=self.on_missing_key, binding=self.binding, asked=self.asked)
         for v in verdicts:
             self.rec(v.record())
         for f in failures:
@@ -334,13 +335,15 @@ def step(name: str, agreed: Optional[AsAgreed] = None, *, commit: Any = None, sc
          on_undecided: Optional[str] = None, tiers: Iterable[Any] = (), hold_to: Optional[str] = None,
          reads: Iterable[str] = (), writes: Iterable[str] = (), adapter: Optional[Adapter] = None,
          link_type: Optional[str] = None, on_missing_key: str = "dropped",
-         binding: Optional[Dict[str, Any]] = None) -> Callable:
+         binding: Optional[Dict[str, Any]] = None, asked: Any = None) -> Callable:
     """Wrap one step: compare what it declares with the as-agreed record, hold a commit where a field drifted, retry
     with the reason. `link_type` (schema-write, step, compression, delivery) names the site of a change first seen
     here (D-25); an untyped step leaves the site to a reader. `on_missing_key="undeclared"` reads a carried key the
     step's outputs do not hold as not addressed (UNDECLARED) rather than DROPPED (SPEC §1.2, draft 8). `binding`
     ({"serves": [...], "kind": "sets_terms" | "takes_effect" | "mentions", "author", "recipient"}) names what the
-    step owes: only the commitments it serves are read, and an owed key it does not deliver is DROPPED (0.1.0)."""
+    step owes: only the commitments it serves are read, and an owed key it does not deliver is DROPPED (0.1.0).
+    `asked` (ASAG-496, X87/H79) is a tool step's arguments: checked beside the outputs, so a tool asked a value that
+    breaks the record holds whatever it answered, and an ask that fits with a silent answer reads effect-not-proven."""
     if link_type is not None and link_type not in LINK_TYPES:
         raise ValueError(f"link_type {link_type!r} is not one of {', '.join(LINK_TYPES)}")
     if on_missing_key not in MISSING_KEY_MODES:
@@ -370,7 +373,7 @@ def step(name: str, agreed: Optional[AsAgreed] = None, *, commit: Any = None, sc
                     on_undecided or ("hold" if is_commit else "record"))
     opts = dict(name=name, agreed=agreed, adapter=adapter, commit_fn=commit_fn, schema=schema, policy=policy,
                 tiers=tiers, hold_to=hold_to, reads=tuple(reads), writes=tuple(writes), link_type=link_type,
-                on_missing_key=on_missing_key, binding=binding)
+                on_missing_key=on_missing_key, binding=binding, asked=asked)
 
     def deco(fn: Callable) -> Callable:
         if inspect.iscoroutinefunction(fn):
