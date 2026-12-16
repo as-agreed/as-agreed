@@ -122,7 +122,7 @@ def empty(v: Any) -> bool:
 
 def when(v: Any) -> str:
     """A sortable UTC time from either spelling ('2025-12-04T14:51:22.049Z' or '2025-12-04 14:51:22.049000'); the
-    fraction is cut or padded to six digits first, so Python 3.9 reads what 3.11 and later read."""
+    fraction is cut or padded to six digits first, so Python 3.10 reads what 3.11 and later read."""
     if not isinstance(v, str) or not v:
         return ""
     s = v.strip().replace(" ", "T", 1).rstrip("Z").split("+")[0]

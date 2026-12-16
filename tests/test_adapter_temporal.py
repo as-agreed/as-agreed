@@ -4,6 +4,7 @@ time-skipping test server (`WorkflowEnvironment.start_time_skipping()`, which do
 Before the suite, three workflows give the engine parts the sentences assert on (`engine=`): a decorated body called
 in workflow code (A4), a held Outcome turned into a non-retryable error by `raise_if_held` (T5), and a crash after
 the commit callable ran, retried by Temporal (A6). Skipped where temporalio is not installed."""
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -21,6 +22,20 @@ except ImportError:
     HAVE_TEMPORAL = False
 
 EXPECTED_SKIPS = {"A5", "A8"}
+
+ADAPTERS_REQUIRED = os.environ.get("AS_AGREED_ADAPTERS_REQUIRED") == "1"
+
+
+class TemporalPresence(unittest.TestCase):
+    """ASAG-480: when the adapter check runs (bin/check-adapters, the tests workflow), a missing temporalio
+    fails the suite instead of skipping it. The silent skip is why A5 and A8 lived hidden since 0.2.0: no
+    automatic check ever installed temporalio, so `OK (skipped=7)` read as green."""
+
+    def test_temporalio_is_installed_when_the_adapter_check_runs(self):
+        if not ADAPTERS_REQUIRED:
+            self.skipTest("set AS_AGREED_ADAPTERS_REQUIRED=1 (bin/check-adapters) to require temporalio")
+        self.assertTrue(HAVE_TEMPORAL,
+                        "AS_AGREED_ADAPTERS_REQUIRED=1 but temporalio is not installed: pip install temporalio")
 
 
 class TemporalImport(unittest.TestCase):

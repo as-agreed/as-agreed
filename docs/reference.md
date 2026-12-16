@@ -35,7 +35,7 @@ cd as-agreed
 PYTHONPATH=src python3 -m as_agreed demo --no-retry
 ```
 
-You must have Python 3.9 or higher. You do not use an account. With `--verbose`, the demo prints every link, and its last line shows how much time it used.
+You must have Python 3.10 or higher. You do not use an account. With `--verbose`, the demo prints every link, and its last line shows how much time it used.
 
 `as-agreed demo --capture` shows the confirm in one step. The record has a wrong date, and `show` marks it before the confirm.
 
@@ -151,7 +151,7 @@ The plugin adds a skill and a hook. The skill tells the agent to write the agree
 
 After the confirm, the hook stops every call while the record or the binding differs from its hash. Confirm again to go on. It does not stop a program that writes the hashes again, or removes both. A record confirmed by hand, as in 0.1.2, still works.
 
-The hook runs before each tool call. It checks only the calls in `.as-agreed/binding.json`. It stops a call if a term changed, or if a must term is missing. It also stops a file tool that changes the record after the confirm. Each checked call writes one line to `hook.jsonl`, without the values of the call. That file is next to the record that the hook found. The hook uses `python3`, version 3.9 or higher. It uses the `src/` folder of the plugin, and it does not use the network.
+The hook runs before each tool call. It checks only the calls in `.as-agreed/binding.json`. It stops a call if a term changed, or if a must term is missing. It also stops a file tool that changes the record after the confirm. Each checked call writes one line to `hook.jsonl`, without the values of the call. That file is next to the record that the hook found. The hook uses `python3`, version 3.10 or higher. It uses the `src/` folder of the plugin, and it does not use the network.
 
 The hook has three modes. Watch is the default. It stops nothing, a payment or a push included, and counts each change on the band. Ask me asks you at each break. Proactive stops the call with its reason, and the agent redoes the step. After 2 tries, Claude Code asks you. A term with its own setting keeps it. Only you change the mode, not the agent. Click the mode on the band, or type one of these lines in Claude Code:
 
@@ -236,6 +236,21 @@ To use the As-Agreed service, you will change one value in your code: `destinati
 ```
 python3 -m unittest discover -s tests
 ```
+
+The LangGraph and Temporal adapter tests skip when those packages are not installed. The check that
+runs them instead of skipping them quietly (a throwaway venv per interpreter, `langgraph` and
+`temporalio` installed from PyPI, the suite run with the adapters required):
+
+```
+bin/check-adapters python3.14 python3
+```
+
+GitHub runs the same check on every push and pull request (`.github/workflows/tests.yml`), on Python
+3.10 and 3.14. With the adapters required, a missing package fails the suite instead of skipping it.
+The library floor is Python 3.10 (moved from 3.9 on 2026-12-16). The adapter extras langgraph
+1.2+ and temporalio 1.35+ publish for Python 3.10 and up. Their newest releases need 3.11
+(checked 2026-12-16). Every interpreter the library supports can install them, so the adapter
+tests run everywhere.
 
 ## Licence
 
