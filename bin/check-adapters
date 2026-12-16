@@ -10,9 +10,9 @@ with it set, a missing langgraph or temporalio fails the suite (tests/test_adapt
 tests/test_adapter_temporal.py) instead of skipping it.
 
 Python floors, checked on PyPI 2026-12-16: langgraph 1.2+ publishes for Python >=3.10 (1.3+ for
->=3.11) and temporalio 1.35+ for >=3.10 (1.36+ for >=3.11), while the package promises >=3.9. On an
-interpreter the pinned extras cannot reach (3.9 today) the suite still runs, adapterless, and this
-script prints a notice naming the floors — the skip stays visible; it never becomes a quiet OK.
+>=3.11) and temporalio 1.35+ for >=3.10 (1.36+ for >=3.11). The package floor is >=3.10 (ASAG-487,
+moved from >=3.9), so every interpreter the package supports can install both extras; a pip failure
+of any kind fails the check — the never-skip pattern has no adapterless side door any more.
 
 What it does, per interpreter named on the command line (default: python3): make a throwaway venv in
 the system temp, pip install the adapter extras the package declares (keep EXTRAS in step with
@@ -34,7 +34,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 EXTRAS = ["langgraph>=1.2", "temporalio>=1.35"]  # pyproject.toml [project.optional-dependencies]
-NO_RELEASE = "No matching distribution found"
 
 
 def run(cmd, **kw):
@@ -49,30 +48,24 @@ def check(python):
     run([python, "-m", "venv", venv], check=True)
     installed = run([venv / "bin" / "pip", "install", "--quiet", *EXTRAS],
                     capture_output=True, text=True)
-    env = dict(os.environ)
-    if installed.returncode == 0:
-        shown = run([py, "-c", "from importlib import metadata as m;"
-                              "print(', '.join(f'{n} {m.version(n)}' for n in ('langgraph', 'temporalio')))"],
-                    capture_output=True, text=True)
-        print(f"{python}: adapters required — {shown.stdout.strip()}", flush=True)
-        env["AS_AGREED_ADAPTERS_REQUIRED"] = "1"
-        note = "adapters required"
-    elif NO_RELEASE in installed.stderr:
-        print(f"{python}: NO RELEASE of the pinned adapter extras for this interpreter "
-              f"(langgraph>=1.2 and temporalio>=1.35 publish for Python >=3.10; checked 2026-12-16).\n"
-              f"{python}: the adapter tests cannot run here; the suite below runs without them. "
-              f"This notice is the record — it is not a green light for the adapters.", flush=True)
-        note = "adapters unavailable on this interpreter (notice above)"
-    else:
+    if installed.returncode != 0:
         sys.exit(fpip_fail(python, installed))
+    env = dict(os.environ)
+    shown = run([py, "-c", "from importlib import metadata as m;"
+                          "print(', '.join(f'{n} {m.version(n)}' for n in ('langgraph', 'temporalio')))"],
+                capture_output=True, text=True)
+    print(f"{python}: adapters required — {shown.stdout.strip()}", flush=True)
+    env["AS_AGREED_ADAPTERS_REQUIRED"] = "1"
+    note = "adapters required"
     code = run([py, "-m", "unittest", "discover", "-s", "tests"], cwd=ROOT, env=env).returncode
     print(f"{python}: exit {code} ({note})", flush=True)
     return code
 
 
 def fpip_fail(python, res):
-    return (f"{python}: pip failed for reasons other than the interpreter's Python floor "
-            f"(no '{NO_RELEASE}' in its output); not downgrading the check.\n{res.stderr}")
+    return (f"{python}: pip could not install the pinned adapter extras "
+            f"(langgraph>=1.2 and temporalio>=1.35 publish for Python >=3.10; checked 2026-12-16); "
+            f"not downgrading the check.\n{res.stderr}")
 
 
 def main(argv):

@@ -10,7 +10,7 @@ python3 -m pip install as-agreed
 
 If the shell does not find `as-agreed`, use `python3 -m as_agreed` in place of `as-agreed`.
 
-You must have Python 3.9 or higher. You do not use an account. The code does not use the network.
+You must have Python 3.10 or higher. You do not use an account. The code does not use the network.
 
 ## 2. Run the example
 

@@ -2,7 +2,7 @@
 
 This page has five steps. They start with the install and end on the Board.
 
-You must have Python 3.9 or higher and Claude Code. You do not use an account. The band and the Board need version 0.1.1 or later of the plugin, and Claude Code 2.1.290 or later.
+You must have Python 3.10 or higher and Claude Code. You do not use an account. The band and the Board need version 0.1.1 or later of the plugin, and Claude Code 2.1.290 or later.
 
 ## 1. Install the library and see one hold
 
