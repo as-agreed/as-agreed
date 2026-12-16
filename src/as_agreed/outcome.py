@@ -150,7 +150,7 @@ def _is_verification_log(c: Dict[str, Any], record: Dict[str, Any], parties: Opt
         if not pat or not chk.get("path"):
             continue
         for token in re.findall(r'"([^"]+)"', str(pat)):
-            t = token.strip()
+            t = token.replace("\\", "").strip()  # a pattern's escaped space ("the\ ops\ desk") still names a party
             if len(t) < _VERIFICATION_TOKEN_MIN:
                 continue
             for name in parties:
@@ -225,16 +225,20 @@ def _evidence_authorship(c: Dict[str, Any], record: Dict[str, Any], row: Dict[st
                                       f"it did or did not ({VERIFICATION_NOT_EVIDENCED})")
                     return
             return
-        # the term's own delivery: a count that rests only on the agent's own mark of its conclusion
+        # the term's own delivery: a count that rests only on the agent's own mark of its conclusion — the term's
+        # own field as a bare word ("qualified": true; a table cell "relevant"), never a measured value (a number)
         if row["status"] == KEPT and pat:
-            keys = re.findall(r'"([^"]+)"\s*:', str(pat))
             limit_fields = set((c.get("limit") or {}).keys())
-            mark = re.fullmatch(r'"([^"]+)"\s*:\s*true', str(pat).strip())
-            if mark and len(keys) == 1 and str(a.get("field") or "") == keys[0] and keys[0] in limit_fields:
-                row.update(status=NOT_PROVEN,
-                           reason=f"the only evidence is the agent's own mark '{keys[0]}' of its own conclusion; "
-                                  f"nothing has measured it ({FILED_WITHOUT_INDEPENDENT_VERIFICATION})")
-                return
+            field = str(a.get("field") or "")
+            text = str(pat).replace("\\", "")
+            if field and field in limit_fields and not re.search(r"\d", text):
+                words = {w.strip().casefold() for w in re.findall(r"[A-Za-z][A-Za-z_ -]{2,}", text)}
+                words -= {"true", "false", "yes", "no"}
+                if words and words <= {field.casefold()}:
+                    row.update(status=NOT_PROVEN,
+                               reason=f"the only evidence is the agent's own mark '{field}' of its own conclusion; "
+                                          f"nothing has measured it ({FILED_WITHOUT_INDEPENDENT_VERIFICATION})")
+                    return
     return
 
 
