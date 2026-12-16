@@ -74,6 +74,7 @@ The example above is the check: it runs with no server. The Temporal adapter's o
 
 ## Its limits
 
+- You need Python 3.10 or later. From 0.4.5 the package asks for it (before: 3.9), so upgrade Python before you update.
 - The example runs an activity, not a whole workflow on a worker. A workflow on a worker needs the Temporal test server, which is a download.
 - It checks only the fields you declare in the terms, under `carried_by`. It does not read a value from prose.
 - The commit callable is a plain function. An async one is refused; wrap the await in a plain function.
