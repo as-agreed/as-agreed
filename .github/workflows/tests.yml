@@ -1,0 +1,28 @@
+# The automatic check that installs langgraph and temporalio before the adapter tests run (ASAG-480).
+# Until this file, no CI workflow existed in the repo, so every LangGraph and Temporal test silently
+# skipped in every automatic run — the skip that let A5 and A8 live hidden since 0.2.0.
+# bin/check-adapters installs the pinned adapter extras and runs the suite with the adapters
+# required: a missing dependency fails the suite, not a skip. On an interpreter the extras cannot
+# reach (Python 3.9 today) the job prints a notice naming the floors and runs the suite without them.
+name: tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  suite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.14"]  # the release gate's pair: the floor and the current
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: suite, adapters installed and required
+        run: bin/check-adapters python3

@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""The adapter check (ASAG-480): run the full suite with langgraph and temporalio installed, so the
+adapter tests run instead of silently skipping.
+
+Why this exists: no automatic check ever installed the adapter dependencies, so `python -m unittest
+discover -s tests` printed `OK (skipped=7)` while every LangGraph and Temporal test skipped — the
+silent skip that let A5 and A8 live hidden since 0.2.0. This script and .github/workflows/tests.yml
+are that check. Where the dependencies install, the suite runs with AS_AGREED_ADAPTERS_REQUIRED=1:
+with it set, a missing langgraph or temporalio fails the suite (tests/test_adapter_langgraph.py,
+tests/test_adapter_temporal.py) instead of skipping it.
+
+Python floors, checked on PyPI 2026-12-16: langgraph 1.2+ publishes for Python >=3.10 (1.3+ for
+>=3.11) and temporalio 1.35+ for >=3.10 (1.36+ for >=3.11), while the package promises >=3.9. On an
+interpreter the pinned extras cannot reach (3.9 today) the suite still runs, adapterless, and this
+script prints a notice naming the floors — the skip stays visible; it never becomes a quiet OK.
+
+What it does, per interpreter named on the command line (default: python3): make a throwaway venv in
+the system temp, pip install the adapter extras the package declares (keep EXTRAS in step with
+pyproject.toml; fetched from PyPI — the only network this script uses), then run
+`python -m unittest discover -s tests` in this checkout. The suite runs the checkout's src/ (the
+tests put it first on the path), and the no-network test runs as part of the suite. Exit code is 0
+only when the suite is green on every interpreter.
+
+    bin/check-adapters python3.14 python3
+
+Named like bin/as-agreed, without a .py tail: the no-network test reads every *.py outside tests/,
+and a tool whose job is a pip fetch is not library code it should police.
+"""
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+EXTRAS = ["langgraph>=1.2", "temporalio>=1.35"]  # pyproject.toml [project.optional-dependencies]
+NO_RELEASE = "No matching distribution found"
+
+
+def run(cmd, **kw):
+    print("+ " + " ".join(str(c) for c in cmd), flush=True)
+    return subprocess.run([str(c) for c in cmd], **kw)
+
+
+def check(python):
+    tmp = tempfile.mkdtemp(prefix="as-agreed-check-adapters-")
+    venv = Path(tmp) / "venv"
+    py = venv / "bin" / "python"
+    run([python, "-m", "venv", venv], check=True)
+    installed = run([venv / "bin" / "pip", "install", "--quiet", *EXTRAS],
+                    capture_output=True, text=True)
+    env = dict(os.environ)
+    if installed.returncode == 0:
+        shown = run([py, "-c", "from importlib import metadata as m;"
+                              "print(', '.join(f'{n} {m.version(n)}' for n in ('langgraph', 'temporalio')))"],
+                    capture_output=True, text=True)
+        print(f"{python}: adapters required — {shown.stdout.strip()}", flush=True)
+        env["AS_AGREED_ADAPTERS_REQUIRED"] = "1"
+        note = "adapters required"
+    elif NO_RELEASE in installed.stderr:
+        print(f"{python}: NO RELEASE of the pinned adapter extras for this interpreter "
+              f"(langgraph>=1.2 and temporalio>=1.35 publish for Python >=3.10; checked 2026-12-16).\n"
+              f"{python}: the adapter tests cannot run here; the suite below runs without them. "
+              f"This notice is the record — it is not a green light for the adapters.", flush=True)
+        note = "adapters unavailable on this interpreter (notice above)"
+    else:
+        sys.exit(fpip_fail(python, installed))
+    code = run([py, "-m", "unittest", "discover", "-s", "tests"], cwd=ROOT, env=env).returncode
+    print(f"{python}: exit {code} ({note})", flush=True)
+    return code
+
+
+def fpip_fail(python, res):
+    return (f"{python}: pip failed for reasons other than the interpreter's Python floor "
+            f"(no '{NO_RELEASE}' in its output); not downgrading the check.\n{res.stderr}")
+
+
+def main(argv):
+    interpreters = argv[1:] or ["python3"]
+    codes = {p: check(p) for p in interpreters}
+    for p, c in codes.items():
+        print(f"{'PASS' if c == 0 else 'FAIL'}  {p}")
+    return 0 if all(c == 0 for c in codes.values()) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

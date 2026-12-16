@@ -1,5 +1,6 @@
 """The conformance suite of SPEC §10 against the LangGraph adapter (§5.2), under the socket guard; A5 and A8 run a
 compiled graph on an in-memory checkpointer. Skipped where langgraph is not installed; the import test always runs."""
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -17,6 +18,20 @@ except ImportError:
     HAVE_LANGGRAPH = False
 
 EXPECTED_SKIPS = {"A6"}
+
+ADAPTERS_REQUIRED = os.environ.get("AS_AGREED_ADAPTERS_REQUIRED") == "1"
+
+
+class LangGraphPresence(unittest.TestCase):
+    """ASAG-480: when the adapter check runs (bin/check-adapters, the tests workflow), a missing langgraph
+    fails the suite instead of skipping it. The silent skip is why A5 and A8 lived hidden since 0.2.0: no
+    automatic check ever installed langgraph, so `OK (skipped=7)` read as green."""
+
+    def test_langgraph_is_installed_when_the_adapter_check_runs(self):
+        if not ADAPTERS_REQUIRED:
+            self.skipTest("set AS_AGREED_ADAPTERS_REQUIRED=1 (bin/check-adapters) to require langgraph")
+        self.assertTrue(HAVE_LANGGRAPH,
+                        "AS_AGREED_ADAPTERS_REQUIRED=1 but langgraph is not installed: pip install langgraph")
 
 
 class LangGraphImport(unittest.TestCase):

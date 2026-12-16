@@ -233,6 +233,20 @@ To use the As-Agreed service, you will change one value in your code: `destinati
 python3 -m unittest discover -s tests
 ```
 
+The LangGraph and Temporal adapter tests skip when those packages are not installed. The check that
+runs them instead of skipping them quietly (a throwaway venv per interpreter, `langgraph` and
+`temporalio` installed from PyPI, the suite run with the adapters required):
+
+```
+bin/check-adapters python3.14 python3
+```
+
+GitHub runs the same check on every push and pull request (`.github/workflows/tests.yml`), on Python
+3.9 and 3.14. With the adapters required, a missing package fails the suite instead of skipping it.
+One floor to know: the adapter packages themselves need a newer Python than the library — langgraph
+1.2+ and temporalio 1.35+ publish for Python 3.10 and up (their newest releases for 3.11 and up),
+checked 2026-12-16 — so on 3.9 the check prints a notice and the adapter tests skip there.
+
 ## Licence
 
 The code is under the Apache-2.0 licence ([LICENSE](https://github.com/as-agreed/as-agreed/blob/main/LICENSE), [NOTICE](https://github.com/as-agreed/as-agreed/blob/main/NOTICE)), copyright BizBuilder, Inc. The files in `readings/` are under CC BY 4.0. A change that you send must have a DCO sign-off (`git commit -s`).
