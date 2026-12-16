@@ -80,3 +80,50 @@ The example above is the check: it runs with no server. The Temporal adapter's o
 - The record is a file on your disk. You use no account, and nothing leaves your machine.
 
 For traces you already have from LangSmith, Langfuse or OTLP, see [WITH-YOUR-STACK.md](WITH-YOUR-STACK.md). For LangGraph and plain Python, see [LANGGRAPH.md](LANGGRAPH.md) and [PYTHON.md](PYTHON.md).
+
+## The prompt for your agent
+
+Copy this into Claude Code, Cursor or Codex, in your project folder. Write what was agreed where it says so.
+
+```text
+Add As-Agreed to my Temporal activity, and show me one hold.
+As-Agreed is an open library. Its adapter checks the output of my activity against what was agreed.
+When a must term changed, the commit does not run, and the hold raises before the effect.
+It runs on this machine and sends nothing.
+Do these steps in this sequence. Do not skip a step.
+
+WHAT WAS AGREED:
+<the task as it was given, in its own words: limits, dates, recipients, must-nots>
+
+MY WORKFLOW:
+<the file that defines my activity>
+
+1. Install. Run `python3 -m pip install "as-agreed[temporal]"`, then `as-agreed --version`.
+   Tell me the version.
+
+2. Break WHAT WAS AGREED into terms.
+- A term is one value that must hold: an amount, a date, a count, a recipient.
+- Show me the terms, numbered, each in my words. If a term has no clear value, ask me.
+  Do not add a value. Do not add a term I did not write.
+
+3. Find where each value lives in my activity.
+- For each term, find the output key that carries its value, for example `amount`.
+- If no key carries a term, tell me. That term cannot be checked by code; I judge it myself.
+
+4. Add the check with the smallest change, in the form of this page, "An example you can run".
+- Register the terms once, mark the step that takes effect with `commit=<the call that does the work>`,
+  and give the step a `schema` for its output keys.
+- Change nothing else. Keep my workflow, my worker and my task queue.
+
+5. Show me the diff, and the terms as code. Wait for my yes.
+
+6. Show me one hold, with no effect, inside `temporalio.testing.ActivityEnvironment`
+   (it needs no Temporal server).
+- If the commit call reaches a system outside this machine, use a copy of that call, or my test input.
+  Ask me which. Do not call the real one for this show-me.
+- Run the activity twice: once with values that keep the terms, once with a value that breaks one must term.
+- Tell me, in plain words: the kept run, and for the break: the term, the value agreed,
+  the value that arrived, and that the commit call did not run.
+
+Do not change my workflow beyond the check. Do not send anything anywhere.
+```

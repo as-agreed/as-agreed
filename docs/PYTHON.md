@@ -74,3 +74,51 @@ On 0.4.4 it prints `78 of 82 pass, 4 skipped (named above), 0 failed`. The skipp
 - The record is a file on your disk. You use no account, and nothing leaves your machine. The test `tests/test_no_network.py` fails the build if the code imports a known network module.
 - The commit callable is a plain function. An async one is refused.
 - One process, one run: the record of a run is written by the run. For traces you already have from LangSmith, Langfuse or OTLP, see [WITH-YOUR-STACK.md](WITH-YOUR-STACK.md). For LangGraph and Temporal, see [LANGGRAPH.md](LANGGRAPH.md) and [TEMPORAL.md](TEMPORAL.md).
+
+## The prompt for your agent
+
+Copy this into Claude Code, Cursor or Codex, in your project folder. Write what was agreed where it says so.
+
+```text
+Add As-Agreed to my Python code, and show me one hold.
+As-Agreed is an open library. It checks each step of my code against what was agreed,
+and stops the step that takes effect when a must term changed. It runs on this machine and sends nothing.
+Do these steps in this sequence. Do not skip a step.
+
+WHAT WAS AGREED:
+<the task as it was given, in its own words: limits, dates, recipients, must-nots>
+
+MY CODE:
+<the file or folder that does the work>
+
+1. Install. Run `python3 -m pip install "as-agreed>=0.4.4"`, then `as-agreed --version`.
+   Tell me the version.
+
+2. Break WHAT WAS AGREED into terms.
+- A term is one value that must hold: an amount, a date, a count, a recipient.
+- Show me the terms, numbered, each in my words. If a term has no clear value, ask me.
+  Do not add a value. Do not add a term I did not write.
+
+3. Find where each value lives in my code.
+- For each term, find the output key of the step that carries its value, for example `amount`.
+- If no key carries a term, tell me. That term cannot be checked by code; I judge it myself.
+
+4. Add the check with the smallest change. Follow the form of this page, "An example you can run".
+- Register the terms once, with `from as_agreed import sdk` and `sdk.register(<my words>, <terms>)`.
+- Mark the step that takes effect with `@sdk.step(..., commit=<the call that does the work>)`.
+- Map each value to its key in `carried_by`, as in step 3.
+- Change nothing else. Keep my names, my flow and my tests.
+
+5. Show me the diff, and the terms as code. Wait for my yes.
+
+6. Show me one hold, with no effect.
+- If the commit call reaches a system outside this machine, use a copy of that call, or my test input.
+  Ask me which. Do not call the real one for this show-me.
+- Run the step twice: once with values that keep the terms, once with a value that breaks one must term.
+- Tell me, in plain words: the kept run, and for the break: the term, the value agreed,
+  the value that arrived, and that the commit call did not run.
+
+7. Tell me where the record is written (`ledger.jsonl`), and read me its last line.
+
+Do not change my pipeline beyond the check. Do not send anything anywhere.
+```

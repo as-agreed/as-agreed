@@ -4,6 +4,22 @@ You already trace your agents in Langfuse or LangSmith, or you score them in Bra
 
 Start with the traces you already have. You change nothing in your pipeline, your tracing or your evals. The check runs on your machine. In version 0.3.9, [`tests/test_no_network.py`](https://github.com/as-agreed/as-agreed/blob/main/tests/test_no_network.py) fails if the code imports a known network module.
 
+## Works with what you run
+
+Your stack stays. As-Agreed adds one check it does not make: did each agreed term arrive? Every row was tested on the published version; [CONNECTORS.md](CONNECTORS.md) holds the table with dates.
+
+| You run | As-Agreed there | Page |
+| --- | --- | --- |
+| Claude Code | As the plugin. The band counts each break, and the Board shows every term. | [AGENT-SETUP.md](AGENT-SETUP.md) |
+| Python | A decorator on each step. A changed must term stops the step before its effect. | [PYTHON.md](PYTHON.md) |
+| LangGraph | An adapter in your graph. A held step routes to the node you name. | [LANGGRAPH.md](LANGGRAPH.md) |
+| Temporal | An adapter in your activity. A hold raises before the effect. | [TEMPORAL.md](TEMPORAL.md) |
+| Langfuse | Export one trace. The check names the step where a term changed. | this page |
+| LangSmith | Export your runs. The same check, on every step. | this page |
+| OpenTelemetry | Your OTLP file. The same check, on every step. | this page |
+
+LangChain agent middleware, CrewAI and the OpenAI Agents SDK have no adapter yet.
+
 ## Where As-Agreed sits
 
 | You run | What it checks against | As-Agreed beside it |
@@ -92,21 +108,23 @@ A trace shows a change after the run. To stop the step before its effect, put As
 - Braintrust: no importer. If your pipeline also writes OTLP JSON, `import otlp` reads it. We have tested no vendor's OTLP export.
 - LangChain agent middleware, CrewAI, OpenAI Agents SDK: no adapter yet.
 
-## The prompt
+## The prompt for your agent
 
-Copy this prompt into Claude Code, Cursor or Codex, in your project folder. Write what was agreed where it says so.
+Copy the prompt for your trace source into Claude Code, Cursor or Codex, in your project folder. Write what was agreed where it says so. For the plugin inside Claude Code, the prompt is in [AGENT-SETUP.md](AGENT-SETUP.md).
+
+### Langfuse
 
 ```text
 Check my agent traces against what was agreed, with As-Agreed.
-As-Agreed is an open library. It reads a Langfuse, LangSmith or OpenTelemetry trace
-and checks each agreed term at each step. It runs on this machine and sends nothing.
+As-Agreed is an open library. It reads a Langfuse trace and checks each agreed term
+at each step. It runs on this machine and sends nothing.
 Do these steps in this sequence. Do not skip a step.
 
 WHAT WAS AGREED:
 <the task as it was given, in its own words: limits, dates, recipients, must-nots>
 
 TRACE FILE:
-<the path of one exported trace, or "help me export one">
+<the path of one exported Langfuse trace, or "help me export one">
 
 1. Install. Run `python3 -m pip install as-agreed`, then `as-agreed --help`.
    Go on only if the help lists `import` and `reconcile`.
@@ -120,27 +138,127 @@ TRACE FILE:
 3. Find where each value lives in the trace.
 - Open the trace file. For each term, find the output key that carries its value, for example `amount`.
 - If no key carries a term, tell me. That term cannot be checked by code; I judge it myself.
-- LangSmith only: check that every step's outputs carry that key. If a step lacks it, tell me. The check will hold at that step.
 
 4. Write `order/commitments.json`: one entry for each term, with `commitment_id`, `act`,
    `obligor`, `obligee`, `modality` (`MUST` or `MUST_NOT`), the value under `limit`, `deadline`
    or `condition`, and `carried_by`, which maps the field to the key from step 3.
    Show me the file. Wait for my yes.
 
-5. If I wrote "help me export one": tell me how to export one trace from my tool
-   (Langfuse: the observations with fields=core,basic,io; LangSmith: the runs as JSON).
+5. If I wrote "help me export one": tell me how to export one trace from Langfuse
+   (the observations of one trace, with fields=core,basic,io, or a file from its folder observations_v2/).
    Do not use my keys and do not fetch anything unless I tell you to.
 
-6. Run `as-agreed import <langfuse|langsmith|otlp> <trace file> stages --commitment order/order.md`.
+6. Run `as-agreed import langfuse <trace file> stages --commitment order/order.md`.
    The output line starts with the folder it wrote.
 
 7. Run `as-agreed reconcile <that folder>`.
    Tell me, in plain words, from the lines `gate:`, `Kept as agreed:` and `drift first seen:`:
    - each term: kept, changed, or not checked;
    - for a changed term: the value agreed, the value that arrived, and the first step where it went wrong.
-   - LangSmith only: a HOLD that says a condition was removed can come from a step whose outputs lack the key.
-     Open that step's outputs first. If the key is missing, tell me the term was not logged at that step.
-     Do not tell me it changed.
+   Do not paste the full output.
+
+8. Run `as-agreed statement <that folder> --reversible`, and give me the path of the page.
+
+Do not change my pipeline, my tracing setup, my evals or my keys.
+```
+
+### LangSmith
+
+```text
+Check my agent traces against what was agreed, with As-Agreed.
+As-Agreed is an open library. It reads a LangSmith trace and checks each agreed term
+at each step. It runs on this machine and sends nothing.
+Do these steps in this sequence. Do not skip a step.
+
+WHAT WAS AGREED:
+<the task as it was given, in its own words: limits, dates, recipients, must-nots>
+
+TRACE FILE:
+<the path of one exported LangSmith trace, or "help me export one">
+
+1. Install. Run `python3 -m pip install as-agreed`, then `as-agreed --help`.
+   Go on only if the help lists `import` and `reconcile`.
+
+2. Write the order.
+- Make a folder `order/`. Write `order/order.md` with WHAT WAS AGREED, exactly, word for word.
+- Break it into terms. A term is one value that must hold: an amount, a date, a count, a recipient.
+- Show me the terms, numbered, each in my words. If a term has no clear value, ask me.
+  Do not add a value. Do not add a term I did not write.
+
+3. Find where each value lives in the trace.
+- Open the trace file. For each term, find the output key that carries its value, for example `amount`.
+- If no key carries a term, tell me. That term cannot be checked by code; I judge it myself.
+- Check that every step's outputs carry that key. If a step lacks it, tell me. The check will hold at that step.
+
+4. Write `order/commitments.json`: one entry for each term, with `commitment_id`, `act`,
+   `obligor`, `obligee`, `modality` (`MUST` or `MUST_NOT`), the value under `limit`, `deadline`
+   or `condition`, and `carried_by`, which maps the field to the key from step 3.
+   Show me the file. Wait for my yes.
+
+5. If I wrote "help me export one": tell me how to export one trace from LangSmith
+   (the runs of one trace, as JSON, .jsonl or CSV).
+   Do not use my keys and do not fetch anything unless I tell you to.
+
+6. Run `as-agreed import langsmith <trace file> stages --commitment order/order.md`.
+   The output line starts with the folder it wrote.
+
+7. Run `as-agreed reconcile <that folder>`.
+   Tell me, in plain words, from the lines `gate:`, `Kept as agreed:` and `drift first seen:`:
+   - each term: kept, changed, or not checked;
+   - for a changed term: the value agreed, the value that arrived, and the first step where it went wrong.
+   A HOLD that says a condition was removed can come from a step whose outputs lack the key.
+   Open that step's outputs first. If the key is missing, tell me the term was not logged at that step.
+   Do not tell me it changed. Do not paste the full output.
+
+8. Run `as-agreed statement <that folder> --reversible`, and give me the path of the page.
+
+Do not change my pipeline, my tracing setup, my evals or my keys.
+```
+
+### OpenTelemetry
+
+```text
+Check my agent traces against what was agreed, with As-Agreed.
+As-Agreed is an open library. It reads an OpenTelemetry trace and checks each agreed term
+at each step. It runs on this machine and sends nothing.
+Do these steps in this sequence. Do not skip a step.
+
+WHAT WAS AGREED:
+<the task as it was given, in its own words: limits, dates, recipients, must-nots>
+
+TRACE FILE:
+<the path of one OTLP JSON file from my tool, or "help me export one">
+
+1. Install. Run `python3 -m pip install as-agreed`, then `as-agreed --help`.
+   Go on only if the help lists `import` and `reconcile`.
+
+2. Write the order.
+- Make a folder `order/`. Write `order/order.md` with WHAT WAS AGREED, exactly, word for word.
+- Break it into terms. A term is one value that must hold: an amount, a date, a count, a recipient.
+- Show me the terms, numbered, each in my words. If a term has no clear value, ask me.
+  Do not add a value. Do not add a term I did not write.
+
+3. Find where each value lives in the trace.
+- Open the trace file. For each term, find the output key that carries its value, for example `amount`.
+- If no key carries a term, tell me. That term cannot be checked by code; I judge it myself.
+- Count the steps that carry no text, and tell me the count.
+
+4. Write `order/commitments.json`: one entry for each term, with `commitment_id`, `act`,
+   `obligor`, `obligee`, `modality` (`MUST` or `MUST_NOT`), the value under `limit`, `deadline`
+   or `condition`, and `carried_by`, which maps the field to the key from step 3.
+   Show me the file. Wait for my yes.
+
+5. If I wrote "help me export one": tell me how to export one trace from my tool as an OTLP JSON file.
+   Where my tool reads OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT, tell me to set it to SPAN_ONLY,
+   or the steps carry no text. Do not use my keys and do not fetch anything unless I tell you to.
+
+6. Run `as-agreed import otlp <trace file> stages --commitment order/order.md`.
+   The output line starts with the folder it wrote.
+
+7. Run `as-agreed reconcile <that folder>`.
+   Tell me, in plain words, from the lines `gate:`, `Kept as agreed:` and `drift first seen:`:
+   - each term: kept, changed, or not checked;
+   - for a changed term: the value agreed, the value that arrived, and the first step where it went wrong.
    Do not paste the full output.
 
 8. Run `as-agreed statement <that folder> --reversible`, and give me the path of the page.

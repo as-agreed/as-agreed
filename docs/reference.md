@@ -81,6 +81,8 @@ Without `--no-retry`, the demo sends the reason back to the step one time. The n
 
 ## Use it in your code
 
+A full page for plain Python, with an example that runs and a prompt for your coding agent: [docs/PYTHON.md](https://github.com/as-agreed/as-agreed/blob/main/docs/PYTHON.md).
+
 ```python
 import as_agreed.sdk as aa
 
@@ -202,6 +204,8 @@ as-agreed reconcile stages/<folder>
 ```
 
 The import prints one line for each trace, and the line starts with the folder it wrote. Give that folder to `reconcile`. The steps from your first trace to the Statement page, and a prompt for your coding agent: [docs/WITH-YOUR-STACK.md](https://github.com/as-agreed/as-agreed/blob/main/docs/WITH-YOUR-STACK.md).
+
+Every connector, one table, with dates: [docs/CONNECTORS.md](https://github.com/as-agreed/as-agreed/blob/main/docs/CONNECTORS.md).
 
 Give `import langfuse` a file from Langfuse: the API data, with `fields=core,basic,io`, or a file from its folder `observations_v2/`. Give `import langsmith` the runs as JSON, `.jsonl` or CSV. Give `import otlp` an OTLP JSON file. With `--commitment`, the order is your file, and the `commitments.json` file next to it is copied with it. Without `--commitment`, the order is the input at the top of the trace. It is marked `proxy: true`, because that input is not an agreement. It finds an agent only where the trace declares one, and a hand-off where that agent changes.
 

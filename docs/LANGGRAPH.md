@@ -111,3 +111,56 @@ On 0.4.3 it prints `81 of 82 pass, 1 skipped (named above), 0 failed`. The skipp
 - The commit callable is a plain function. An async one is refused.
 
 For traces you already have from LangSmith or Langfuse, see `WITH-YOUR-STACK.md`.
+
+For plain Python and Temporal, see [PYTHON.md](PYTHON.md) and [TEMPORAL.md](TEMPORAL.md). Every connector, one table: [CONNECTORS.md](CONNECTORS.md).
+
+## The prompt for your agent
+
+Copy this into Claude Code, Cursor or Codex, in your project folder. Write what was agreed where it says so.
+
+```text
+Add As-Agreed to my LangGraph graph, and show me one hold.
+As-Agreed is an open library. Its adapter checks each node of my graph against what was agreed.
+When a must term changed, the node that takes effect does not run, and the graph goes to the node I name.
+It runs on this machine and sends nothing.
+Do these steps in this sequence. Do not skip a step.
+
+WHAT WAS AGREED:
+<the task as it was given, in its own words: limits, dates, recipients, must-nots>
+
+MY GRAPH:
+<the file that builds my graph>
+
+1. Install. Run `python3 -m pip install "as-agreed[langgraph]>=0.4.3"`, then `as-agreed --version`.
+   Tell me the version.
+
+2. Read this page and follow its form exactly: the `as_agreed` state key with `merge`,
+   `register` in the entry node, `@lg.step` on each node, and `commit` with `hold_to` on the node
+   that takes effect. Find it at
+   https://raw.githubusercontent.com/as-agreed/as-agreed/main/docs/LANGGRAPH.md
+
+3. Break WHAT WAS AGREED into terms.
+- A term is one value that must hold: an amount, a date, a count, a recipient.
+- Show me the terms, numbered, each in my words. If a term has no clear value, ask me.
+  Do not add a value. Do not add a term I did not write.
+
+4. Find where each value lives in my graph.
+- For each term, find the state key of the node that carries its value, for example `amount`.
+- If no key carries a term, tell me. That term cannot be checked by code; I judge it myself.
+
+5. Add the check with the smallest change. Name the node a held step goes to, and ask me to confirm it.
+- Change nothing else. Keep my nodes, my edges and my checkpointer.
+
+6. Show me the diff, and the terms as code. Wait for my yes.
+
+7. Show me one hold, with no effect.
+- If the commit callable reaches a system outside this machine, use a copy of it, or my test input.
+  Ask me which. Do not call the real one for this show-me.
+- Run the graph twice: once with input that keeps the terms, once with input that breaks one must term.
+- Tell me, in plain words: the kept run, and for the break: the term, the value agreed,
+  the value that arrived, the node that did not run, and the node the graph went to.
+
+8. Run `as-agreed conformance langgraph` and tell me its pass count.
+
+Do not change my graph beyond the check. Do not send anything anywhere.
+```

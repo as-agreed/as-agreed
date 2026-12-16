@@ -37,6 +37,22 @@ as-agreed demo --no-retry
 
 If the shell does not find `as-agreed`, use `python3 -m as_agreed` in place of `as-agreed`.
 
+## Works with what you run
+
+Your stack stays. As-Agreed adds one check it does not make: did each agreed term arrive? Every row was tested on the published version; [docs/CONNECTORS.md](docs/CONNECTORS.md) holds the table with dates.
+
+| You run | As-Agreed there |
+| --- | --- |
+| Claude Code | As the plugin. The band counts each break, and the Board shows every term. [Set-up](docs/AGENT-SETUP.md) |
+| Python | A decorator on each step. A changed must term stops the step before its effect. [Guide](docs/PYTHON.md) |
+| LangGraph | An adapter in your graph. A held step routes to the node you name. [Guide](docs/LANGGRAPH.md) |
+| Temporal | An adapter in your activity. A hold raises before the effect. [Guide](docs/TEMPORAL.md) |
+| Langfuse, LangSmith, OpenTelemetry | Export one trace. The check names the step where a term changed. [How](docs/WITH-YOUR-STACK.md) |
+
+LangChain agent middleware, CrewAI and the OpenAI Agents SDK have no adapter yet.
+
+The record is a file on your disk. The test [`tests/test_no_network.py`](tests/test_no_network.py) fails the build if the code imports a known network module.
+
 ## Updating
 
 - In a terminal: python3 -m pip install -U as-agreed
@@ -81,10 +97,6 @@ Statement: run `python3 <installPath>/bin/as-agreed statement <folder>` in your 
 3. **You see the result.** The band shows the mode and the count. The Board shows each term: kept, held or not checked.
 
 Most tools check what your agents' words say. As-Agreed checks what they oblige: the must, the must-not, the limit and the date.
-
-## Works with what you run
-
-Adapters for Python functions, [LangGraph](docs/LANGGRAPH.md) and Temporal. It reads traces from Langfuse, LangSmith and OpenTelemetry. The record is a file on your disk. Already on Langfuse, LangSmith or Braintrust? Check traces you already have, with nothing changed in your pipeline, and give the prompt to your coding agent: [docs/WITH-YOUR-STACK.md](docs/WITH-YOUR-STACK.md). [`tests/test_no_network.py`](tests/test_no_network.py) fails if the code imports a known network module.
 
 ## For a team
 
