@@ -728,7 +728,8 @@ def move_part(rows: Iterable[Mapping[str, Any]], record: Optional[Mapping[str, A
 def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional[str] = None, fold: int = FOLD,
                record: Optional[Mapping[str, Any]] = None, binding: Any = None,
                grades: Iterable[Mapping[str, Any]] = (), version: str = "", update: str = "",
-               align: str = "", end: Optional[Sequence[Mapping[str, Any]]] = None) -> str:
+               align: str = "", end: Optional[Sequence[Mapping[str, Any]]] = None,
+               unlisted: Sequence[str] = ()) -> str:
     """The Board page for one task (ASAG-298's design, Yuri's yes of 2026-12-02; ASAG-304 M3): a Sankey from each
     agreement through each hand-off to where each term ended, the counts of `tally` and `state`; pointing at a band
     shows what was agreed, what arrived and what As-Agreed did; above `fold` agreements the rest fold into one node;
@@ -1020,13 +1021,14 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
                       "confirmed": str((record or {}).get("confirmed_at") or "")[:16].replace("T", " "),
                       "confirmed_by": str((record or {}).get("confirmed_by") or ""),
                       "built": when, "version": version or LOCAL, "calls": len(calls_seen),
-                      "fingerprint": record_sha256(record)[:12] if record else "", "example": False}
+                      "fingerprint": record_sha256(record)[:12] if record else "", "example": False,
+                      "unlisted": list(unlisted)}
     if not terms:
         main_html = ("<h1>No step of this task has been checked yet</h1>\n<p class=\"lead\">The Board fills in when the "
                      "agent's first step that carries an agreed term is checked against your record. Until then there "
                      "is nothing to draw.</p>\n<p>Next: give the agent your task with its limit or its date, and let "
                      "it start. The band above your prompt counts each checked step; click Board again then.</p>\n"
-                     ) + move_part(rows, record=record, binding=binding, now=when)
+                     ) + (_board_unlisted_note(unlisted)) + move_part(rows, record=record, binding=binding, now=when)
     else:
         note = ""
         if unchecked_units:
@@ -1705,6 +1707,16 @@ def _receipt_row_guarded(r: Mapping[str, Any]) -> Dict[str, Any]:
     return dict(r)
 
 
+def _board_unlisted_note(unlisted: Sequence[str]) -> str:
+    """ASAG-496 (X88, H80): the Board's one note for calls that ran through tools no step lists."""
+    if not unlisted:
+        return ""
+    names = ", ".join(f"<code>{_esc(t)}</code>" for t in dict.fromkeys(unlisted))
+    n = len(unlisted)
+    return (f'\n<p class="note">Not checked: {n} call{"s" if n != 1 else ""} ran through tools no step lists — '
+            f"{names}. Code checks each step the owner lists; nothing shows what these did.</p>")
+
+
 def receipt_blocks(fx: Mapping[str, Any], k: Optional[Mapping[str, Any]] = None, share: bool = False,
                    show: Sequence[str] = ()) -> str:
     """The receipt page's own blocks (the design, ASAG-428): the headline, the chips, the two cards and the
@@ -1723,9 +1735,18 @@ def receipt_blocks(fx: Mapping[str, Any], k: Optional[Mapping[str, Any]] = None,
         controls = ('<p class="controls"><span>This copy was made to be shared. '
                     + ("It holds the values its sender chose to show." if show else
                        "Its values were left out by its sender.") + "</span></p>")
-    who = (f'Agreed by {_esc(fx["confirmed_by"])} at {_esc(fx["confirmed"])}, before the work started; checked '
-           "at every hand-off." if fx.get("confirmed_by") and fx.get("confirmed") else
-           (f"{_rplural(k['n'])} confirmed {_esc(fx['confirmed'])}." if fx.get("confirmed") else ""))
+    unlisted = list(fx.get("unlisted") or ())
+    head = (f'Agreed by {_esc(fx["confirmed_by"])} at {_esc(fx["confirmed"])}, before the work started'
+            if fx.get("confirmed_by") and fx.get("confirmed") else
+            (f"{_rplural(k['n'])} confirmed {_esc(fx['confirmed'])}" if fx.get("confirmed") else ""))
+    if unlisted:  # ASAG-496: while a call ran outside the list, the Board never says every hand-off was the
+        # whole story: the checked scope is named, and the outside calls with it
+        n = len(unlisted)
+        who = (f"{head}; checked at every listed hand-off — {n} call{'s' if n != 1 else ''} outside that list "
+               f"({', '.join(_esc(t) for t in dict.fromkeys(unlisted))}) were not checked.")
+    else:
+        who = head + ("; checked at every hand-off." if head.startswith("Agreed by") else
+                      ("." if head and not head.endswith(".") else ""))
     calls = (f" Checked at {_rplural(fx['calls'], 'call')}." if fx.get("calls") else "")
     return (f'{ex}<p class="order">{_esc(fx.get("order") or "")}</p><h1>{_esc(big)}</h1>'
             f'<p class="sub">{_esc(sub)}</p>'

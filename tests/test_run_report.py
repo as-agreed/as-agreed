@@ -352,7 +352,7 @@ class GeneratorReadsProofOnly(unittest.TestCase):
     def test_no_prose_parameter(self):
         import inspect
         params = set(inspect.signature(runreport.report_html).parameters)
-        self.assertEqual(params, {"record", "terms", "receipts", "ledger", "as_of", "root"})
+        self.assertEqual(params, {"record", "terms", "receipts", "ledger", "as_of", "root", "unlisted"})
 
 
 if __name__ == "__main__":

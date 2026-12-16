@@ -72,14 +72,18 @@ def _term_files(record: Mapping[str, Any], cid: Any) -> List[str]:
     return []
 
 
-def _headline(terms: Sequence[Mapping[str, Any]]) -> str:
+def _headline(terms: Sequence[Mapping[str, Any]], unlisted: Sequence[str] = ()) -> str:
     """The one-line answer to "what happened" — honest first (counterexample 2): it says everything arrived only
     when every classified row reads kept. Kept-after-a-hold promises carry the count, as the Board does
-    (ASAG-443 item 8: after a refusal, every surface names the hold)."""
+    (ASAG-443 item 8: after a refusal, every surface names the hold). ASAG-496 (X88, H80): while a call ran
+    through a tool no step lists, the page never says everything arrived — what was not checked is named instead."""
     n = len(terms)
     kept = sum(1 for t in terms if t["status"] == KEPT)
     after = sum(1 for t in terms if t["status"] == KEPT and t.get("after_hold"))
     hold = f" ({after} after a hold)" if after else ""
+    if n and kept == n and unlisted:
+        return (f"Done. {kept} of {_plural(n, 'promise')} arrived as agreed{hold} — and {len(unlisted)} call"
+                f"{'s' if len(unlisted) != 1 else ''} outside the checked list were not checked, each named below.")
     if n and kept == n:
         return f"✅ Everything arrived as agreed — {kept} of {n} promises, checked by code{hold}."
     if not n:
@@ -141,6 +145,14 @@ def _miss_line(t: Mapping[str, Any]) -> str:
     return f'<li class="{css}"><b>{_e(_short(act_words(t["act"], t.get("modality"))))}</b>: {_e(_short(why))}. {matters}</li>'
 
 
+def _unlisted_line(unlisted: Sequence[str]) -> str:
+    """ASAG-496: the report's own line for calls no step lists — the tools named, nothing claimed about them."""
+    names = ", ".join(f"<code>{_e(t)}</code>" for t in dict.fromkeys(unlisted))
+    n = len(unlisted)
+    return (f'<li class="np"><b>Unchecked calls:</b> {n} call{"s" if n != 1 else ""} ran outside the checked '
+            f"list — {names}. Code checks each step the owner lists; nothing shows what these did.</li>")
+
+
 def _held_line(terms: Sequence[Mapping[str, Any]]) -> str:
     """The mode's work (block 3): what a hold stopped before it took effect, from the classified rows. The
     Watch-counterfactual wording lands with the mode-visibility card (ASAG-375)."""
@@ -172,7 +184,7 @@ def _file_line(path: str) -> str:
 
 
 def _move(record: Mapping[str, Any], terms: Sequence[Mapping[str, Any]],
-          root: Optional[str]) -> List[str]:
+          root: Optional[str], unlisted: Sequence[str] = ()) -> List[str]:
     """Block 5: links first, then only the person-acts — a person reading only the report can answer: what
     happened, is anything waiting on me, what do I do next (counterexample 4). Sends stay his; the report never
     names an agent's next step."""
@@ -193,6 +205,10 @@ def _move(record: Mapping[str, Any], terms: Sequence[Mapping[str, Any]],
             waits.append(f"<li>Decide: <b>{_e(_short(act_words(t['act'], t.get('modality'))))}</b> — run the step again with the agreed value, "
                          f"or agree what arrived ({_e(_short(str(t.get('arrived') or 'the new value'), 60))}) and "
                          "update the record.</li>")
+    if unlisted:  # ASAG-496: what ran outside the list is the person's to read; code did not check it
+        names = ", ".join(f"<code>{_e(t)}</code>" for t in dict.fromkeys(unlisted))
+        waits.insert(0, f"<li>Read what these did: {names} ran outside the checked list — code did not check "
+                        "them.</li>")
     shown, more = waits[:7], len(waits) - 7
     out += shown
     if more > 0:
@@ -220,7 +236,8 @@ a{color:#0a6cff;text-decoration:none}code{background:#f5f5f7;border-radius:4px;p
 
 def report_html(record: Mapping[str, Any], terms: Sequence[Mapping[str, Any]],
                 receipts: Sequence[Mapping[str, Any]] = (), ledger: Sequence[Mapping[str, Any]] = (),
-                as_of: Optional[str] = None, root: Optional[str] = None) -> str:
+                as_of: Optional[str] = None, root: Optional[str] = None,
+                unlisted: Sequence[str] = ()) -> str:
     """The run report: one screen, five blocks, written from the checked data only (`terms` are the close's
     classified rows — the same rows the Statement, the band and the close line read, ASAG-373). `root`: the
     project folder, for the deliverable files' existence and links. `as_of`: the time the page carries."""
@@ -228,7 +245,7 @@ def report_html(record: Mapping[str, Any], terms: Sequence[Mapping[str, Any]],
     n = len(terms)
     counts = {k: sum(1 for t in terms if t["status"] == k)
               for k in (KEPT, HELD, CHANGED, LOST, NOT_PROVEN)}
-    headline = _headline(terms)
+    headline = _headline(terms, unlisted)
     misses = [t for t in terms if t["status"] in (HELD, LOST, CHANGED, NOT_PROVEN)]
     held = _held_line(terms)
     files = _existing_files(record, root)
@@ -244,14 +261,15 @@ def report_html(record: Mapping[str, Any], terms: Sequence[Mapping[str, Any]],
              + (f'<p class="sub">each count above is read off a receipt or counted from its file — '
                 f'{counts[KEPT]} of {n} proved.</p>' if n else "")
              + "</section>"]
-    if misses or held:
+    if misses or held or unlisted:
         parts.append('<section class="blocks"><h2>What didn\'t</h2><ul>' + held
+                     + (_unlisted_line(unlisted) if unlisted else "")
                      + "".join(_miss_line(t) for t in misses) + "</ul></section>")
     parts.append('<section class="blocks"><h2>Your files</h2><ul>'
                  + ("".join(_file_line(p) for p in files)
                     or "<li>The deliverables live where the Statement's table names them.</li>")
                  + "</ul></section>")
-    parts.append('<section class="blocks"><h2>Your move</h2><ul>' + "".join(_move(record, terms, root))
+    parts.append('<section class="blocks"><h2>Your move</h2><ul>' + "".join(_move(record, terms, root, unlisted))
                  + "</ul></section>")
     tally = " · ".join(f"{outcome.LABELS[k]}: {counts[k]}"
                        for k in (KEPT, HELD, CHANGED, LOST, NOT_PROVEN))
