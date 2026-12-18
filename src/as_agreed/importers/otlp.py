@@ -163,12 +163,15 @@ def to_node(s: Dict[str, Any], i: int) -> Node:
     user = user_text(at.get("gen_ai.input.messages"))
     agent = next(((str(at[k]).strip(), k) for k in AGENT_KEYS if isinstance(at.get(k), (str, int)) and str(at[k]).strip()), None)
     start, end = nanos(s, "startTimeUnixNano"), nanos(s, "endTimeUnixNano")
+    # ASAG-496 (X87, H79): a tool span's call arguments are what it was asked, kept beside what it returned
+    args = parse_io(at.get("gen_ai.tool.call.arguments"))
+    asked = args if isinstance(args, dict) else None
     return Node(id=str(s["spanId"]), parent=str(s["parentSpanId"]) if not empty(s.get("parentSpanId")) else None,
                 name=str(s.get("name") or ""), kind=str(op) if op else "span", start=start, end=end, line=iso(start),
                 order=(start, end, i), task=user, user=user,
                 has_input=any(not empty(parse_io(at.get(k))) for k in INPUT_KEYS), text=text, outputs=mapping,
                 has_output=out_key is not None, dotted=dotted, step=bool(op) or captured, captured=captured, agent=agent,
-                extra={"by_reference": any(k.startswith("gen_ai.") and k.endswith("_ref") for k in at)})
+                asked=asked, extra={"by_reference": any(k.startswith("gen_ai.") and k.endswith("_ref") for k in at)})
 
 
 def read_trace(spans: List[Dict[str, Any]], scrub: Scrub) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:

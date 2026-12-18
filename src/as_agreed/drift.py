@@ -850,6 +850,55 @@ def _not_addressed(c: Commitment, path: str, key: str, value: Any, state: Declar
     return f
 
 
+def asked_reading(c: Commitment, found: List[Finding], asked_state: Declared, returned: Optional[Declared] = None,
+                  answer_refused: bool = False) -> List[Finding]:
+    """ASAG-496 (X87, H79): what a tool was ASKED, read beside what it returned. For every field a carried key or a
+    machine criterion names, the ask is read first, with the field's own procedure:
+      the ask breaks the record    — the finding says so, and holds whatever the answer said — unless the answer
+                                     side records the call refused: an attempt, not an effect, named and not held;
+      the ask fits, answer silent  — asked as agreed, effect not proven: undecided, never a silent hold, never kept;
+      the ask cannot be read       — named as such on the receipt, never guessed.
+    An ask that carries none of the agreed keys leaves today's reading standing (the key is on neither side: not
+    addressed, as today)."""
+    fields = asked_state.fields if isinstance(asked_state.fields, dict) else {}
+    if not fields:
+        return found
+    back = returned.fields if (returned is not None and isinstance(returned.fields, dict)) else {}
+    out: List[Finding] = []
+    for f in found:
+        head, _, tail = f.field.partition(".")
+        crit = c.criterion(tail) if head == "acceptance_criteria" else None
+        key = ((crit.field or "") if crit is not None and crit.verification == "machine_checkable"
+               else (c.carried_by or {}).get(f.field, ""))
+        if not key:
+            out.append(f)
+            continue
+        seen = get_rows(fields, key)
+        if seen is MISSING:
+            out.append(f)  # the ask does not address this key: today's reading stands
+            continue
+        a = by_row(lambda v: decide_value(c, f.field, v), f.field, seen, c.value_at(f.field))
+        if a.drift_class is not None and a.drift_class != PRESERVED:
+            if answer_refused:  # the tool itself refused the breaking call: an attempt, not an effect
+                out.append(Finding(f.field, None, f"the tool was asked {a.reason}, and the answer side records the "
+                                                   f"call refused: an attempt, not an effect, so it is named, not "
+                                                   f"held", c.value_at(f.field), None, ESCALATED))
+            else:
+                out.append(dataclasses.replace(a, reason=f"the tool was asked {a.reason}; the ask itself breaks the "
+                                                         "record, whatever the answer says"))
+        elif a.drift_class is None:
+            out.append(Finding(f.field, None, f"the tool was asked a value code could not read at key {key!r} "
+                                               f"({a.reason}); named, not guessed", c.value_at(f.field), None,
+                               ESCALATED))
+        elif get_rows(back, key) is MISSING:
+            out.append(Finding(f.field, None, f"asked as agreed at key {key!r} ({a.reason}); the answer side is "
+                                               f"silent, so the effect is not proven", c.value_at(f.field), None,
+                               UNDECLARED))
+        else:
+            out.append(f)
+    return out
+
+
 def decide_value(c: Commitment, path: str, value: Any) -> Finding:
     """Tier 1's decision procedure for one field of `c` on one delivered value, wherever the value came from: an output
     key, or a value reader's read of prose (SPEC §4, draft 8). None is the field declared dropped. A path the

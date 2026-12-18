@@ -242,7 +242,7 @@ class MoveTracksState(_Invoice):
         self.assertNotIn('say: "run the step again with the agreed value', after_block)
         self.assertNotIn("stopped before the change took effect", after_block)
         # the amount resolved; the move now names the one term that still waits for the person's read
-        self.assertIn("could not be compared by code", after_block)
+        self.assertIn("No check measured 4 of 4 checked terms", after_block)
         self.assertIn('say: "I read every party in invoice.json is made up', after_block)
 
 

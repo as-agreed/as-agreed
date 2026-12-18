@@ -126,7 +126,7 @@ class FileCheckedOnDiskReadsKept(Surfaces, unittest.TestCase):
     def test_what_waits_on_you_names_do_not_pay(self):
         move = self.page[self.page.index('<h2 class="move">'):]
         self.assertIn("<b>do not pay the refund</b>", move)
-        self.assertIn("1 of 2 checked terms could not be compared by code", move)
+        self.assertIn("No check measured 1 of 2 checked terms", move)
         self.assertNotIn("Nothing waits on you.", move)
         self.assertIn("do not pay the refund", self.state["why"])
 

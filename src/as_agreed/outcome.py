@@ -29,6 +29,7 @@ from __future__ import annotations
 import html
 import json
 import os
+import re
 import time
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -110,6 +111,137 @@ def _end_check(c: Dict[str, Any], root: Optional[str]) -> Dict[str, Any]:
     return {"status": NOT_PROVEN, "where": None, "agreed": "", "arrived": "", "reason": why}
 
 
+# ASAG-496 (X89, X90; H81, H82): the two labels of an outside reader, suggested by Aleksei Khvostov; the credit and
+# the link stand on the docs page that defines them (docs/WITH-YOUR-STACK.md). Both texts live here, in one place,
+# so they can be renamed without touching another file; if the sense of a label changes, ask them first.
+FILED_WITHOUT_INDEPENDENT_VERIFICATION = "filed_without_independent_verification"
+VERIFICATION_NOT_EVIDENCED = "verification_not_evidenced"
+
+_VERIFICATION_TOKEN_MIN = 4  # a quoted token shorter than this cannot name a party ("by", "true")
+
+
+def _parties(record: Dict[str, Any], binding: Any) -> set:
+    """The names the run knows as parties: every commitment's obligor and every bound step's author."""
+    out = set()
+    for c in record.get("commitments") or []:
+        if isinstance(c, dict) and str(c.get("obligor") or "").strip():
+            out.add(str(c["obligor"]).strip())
+    steps = (binding or {}).get("steps") if isinstance(binding, dict) else None
+    for st in steps or []:
+        author = (st.get("binding") or {}).get("author") if isinstance(st, dict) else None
+        if author and str(author).strip():
+            out.add(str(author).strip())
+    return out
+
+
+def _is_verification_log(c: Dict[str, Any], record: Dict[str, Any], parties: Optional[set]) -> Optional[Dict[str, Any]]:
+    """The criterion whose counted file is a verification log, not the term's own delivery: a row-count check with
+    a pattern whose quoted literals name a party of the record (the checker, the desk that did the work) — a log
+    about who checked, not the content that was agreed. None when the term counts its own delivery (ASAG-496)."""
+    if parties is None:
+        parties = _parties(record, None)
+    for a in c.get("acceptance_criteria") or []:
+        if not isinstance(a, dict):
+            continue
+        chk = a.get("check")
+        if not isinstance(chk, dict) or chk.get("kind") not in ("row_count", "count_matches"):
+            continue
+        pat = chk.get("pattern")
+        if not pat or not chk.get("path"):
+            continue
+        for token in re.findall(r'"([^"]+)"', str(pat)):
+            t = token.replace("\\", "").strip()  # a pattern's escaped space ("the\ ops\ desk") still names a party
+            if len(t) < _VERIFICATION_TOKEN_MIN:
+                continue
+            for name in parties:
+                if t.casefold() == name.casefold() or t.casefold() in name.casefold() or name.casefold() in t.casefold():
+                    return a
+    return None
+
+
+def _log_rows(root: Optional[str], path: str) -> Optional[List[str]]:
+    """The rows of a counted file on disk, or None when they cannot be read (the reason stays with the check)."""
+    from .evidence import ROW_FORMATS, _rows_of  # noqa: PLC0415 (loaded late, like the close's other helpers)
+    if not root:
+        return None
+    fmt = ROW_FORMATS.get(os.path.splitext(path)[1].lower())
+    if fmt is None:
+        return None
+    try:
+        with open(os.path.join(root, path), "rb") as f:
+            data = f.read()
+    except OSError:
+        return None
+    try:
+        rows, _ = _rows_of(data.decode("utf-8", errors="replace"), fmt)
+    except Exception:  # noqa: BLE001 (a file that cannot be parsed is not evidence of anything)
+        return None
+    return rows
+
+
+def _evidence_authorship(c: Dict[str, Any], record: Dict[str, Any], row: Dict[str, Any], root: Optional[str],
+                         writes: Sequence[Mapping[str, Any]], binding_parties: Any = None) -> None:
+    """ASAG-496 (X89, X90; H81, H82), in place on a measured end row. A verification log written inside this run
+    by the session whose work it verifies is not independent evidence: not proven, never kept. A log that exists
+    but is empty or says nothing about the check is no evidence of a check: not proven, never lost; a log that
+    positively says the check did not happen still reads lost. A delivery whose only evidence is the agent's own
+    mark of its conclusion — the term's own field as a bare `true` — is not proven either. A record that agreed
+    the agent's own words as the grade (0.4.4) is honoured as agreed and never re-read here."""
+    if row.get("status") not in (KEPT, LOST) or not row.get("measured"):
+        return
+    if _agreed_own_words(c):
+        return
+    ver = _is_verification_log(c, record, binding_parties)
+    for a in c.get("acceptance_criteria") or []:
+        if not isinstance(a, dict) or not isinstance(a.get("check"), dict):
+            continue
+        chk = a["check"]
+        path = str(chk.get("path") or "")
+        pat = chk.get("pattern")
+        if chk.get("kind") not in ("row_count", "count_matches") or not path:
+            continue
+        if ver is not None and a is not ver:
+            continue
+        mine = [w for w in writes if str(w.get("path") or "").endswith(path)]
+        if ver is not None:  # the log of a check on work delivered elsewhere
+            own = [w for w in mine if w.get("own")]
+            if own:
+                row.update(status=NOT_PROVEN,
+                           reason=f"the evidence file {path} was written inside this run by the session whose work "
+                                  f"it verifies, so the check is not independent evidence "
+                                  f"({VERIFICATION_NOT_EVIDENCED})")
+                return
+            others = sorted({str(w.get("session")) for w in mine if not w.get("own")})
+            if others:  # an in-run writer this run cannot attribute to a party: said so; content still decides
+                row["reason"] = (f"{row.get('reason') or ''}; written in this run by session "
+                                 f"{', '.join(others)}, which this run cannot tell apart from a sub-agent of "
+                                 "the verified agent")
+            if row["status"] == LOST and pat:
+                keys = re.findall(r'"([^"]+)"', str(pat))
+                rows = _log_rows(root, path)
+                if rows is not None and (not rows or not any(any(k in r for k in keys) for r in rows)):
+                    row.update(status=NOT_PROVEN,
+                               reason=f"the log {path} exists but does not say the check happened; nothing shows "
+                                      f"it did or did not ({VERIFICATION_NOT_EVIDENCED})")
+                    return
+            return
+        # the term's own delivery: a count that rests only on the agent's own mark of its conclusion — the term's
+        # own field as a bare word ("qualified": true; a table cell "relevant"), never a measured value (a number)
+        if row["status"] == KEPT and pat:
+            limit_fields = set((c.get("limit") or {}).keys())
+            field = str(a.get("field") or "")
+            text = str(pat).replace("\\", "")
+            if field and field in limit_fields and not re.search(r"\d", text):
+                words = {w.strip().casefold() for w in re.findall(r"[A-Za-z][A-Za-z_ -]{2,}", text)}
+                words -= {"true", "false", "yes", "no"}
+                if words and words <= {field.casefold()}:
+                    row.update(status=NOT_PROVEN,
+                               reason=f"the only evidence is the agent's own mark '{field}' of its own conclusion; "
+                                          f"nothing has measured it ({FILED_WITHOUT_INDEPENDENT_VERIFICATION})")
+                    return
+    return
+
+
 def _bound(c: Dict[str, Any], a: Dict[str, Any]) -> Optional[Tuple[str, Any]]:
     """The term's one bound for the criterion's `field`, as ("min" | "max", n): "at least 50 rows" is
     `"limit": {"rows": {"min": 50}}` with a line_count or count_matches check whose field is `rows`."""
@@ -172,7 +304,8 @@ def _ts(x: Any) -> Any:
 
 
 def classify(record: Dict[str, Any], receipts: Sequence[Dict[str, Any]], *, root: Optional[str] = None,
-             binding: Any = None, amend: Optional[str] = None) -> List[Dict[str, Any]]:
+             binding: Any = None, amend: Optional[str] = None,
+             writes: Sequence[Mapping[str, Any]] = ()) -> List[Dict[str, Any]]:
     """One outcome per term of the record, in record order. `receipts`: the rows of receipts.jsonl, in order.
     `amend`: the person's approved amendment, when there was one (ASAG-373) — the receipt cursor the amend row
     carried (`at_receipt`), or, for amend rows written before that field, its time: a term that handed off after
@@ -203,6 +336,7 @@ def classify(record: Dict[str, Any], receipts: Sequence[Dict[str, Any]], *, root
     bound_briefs = {secure.step_name(st, i) for i, st in enumerate(steps_ or []) if isinstance(st, dict)
                     and (st.get("binding") or {}).get("kind") == "sets_terms"}  # receipts written before ASAG-318
     out = []
+    parties = _parties(record, binding)  # ASAG-496: whose writing of evidence the close can see
     for c in record.get("commitments") or []:
         if not isinstance(c, dict):
             continue
@@ -272,12 +406,14 @@ def classify(record: Dict[str, Any], receipts: Sequence[Dict[str, Any]], *, root
                        arrived=_value(x.get("field", ""), x.get("value")))
         elif steps and _measured_at_end(c):  # a record check left owed at its step is measured here (ASAG-341)
             row.update(_end_check(c, root))
+            _evidence_authorship(c, record, row, root, writes, parties)
         elif steps:
             x = next(finals[s][0] for s in steps if finals[s][0].get("status") == "unchecked")
             row.update(status=NOT_PROVEN, where=steps[0], reason=f"no proof came: {x.get('reason', '')}",
                        agreed=_value(x.get("field", ""), x.get("owed")), arrived="nothing proven")
         elif secure.due_step(c, binding)[0] in (None, secure.END):
             row.update(_end_check(c, root))
+            _evidence_authorship(c, record, row, root, writes, parties)
         else:
             row.update(status=NOT_PROVEN, where=None, reason=f"not reached: the step {c.get(secure.DUE_KEY)} never "
                                                              f"ran", not_reached=str(c.get(secure.DUE_KEY)))
@@ -472,7 +608,7 @@ def manager_line(record: Dict[str, Any], terms: Sequence[Dict[str, Any]]) -> Opt
     return f"{head} All {k} must and must-not terms it rests on arrived as agreed."
 
 
-def conclusions(terms: Sequence[Dict[str, Any]]) -> str:
+def conclusions(terms: Sequence[Dict[str, Any]], unlisted: Sequence[str] = ()) -> str:
     """Spec 2.3: the two blocks, What you got as agreed and What was lost between agents."""
     from .band import act_words  # noqa: PLC0415 (the one wording for an act; loaded late, imports stay acyclic)
     n = len(terms)
@@ -512,7 +648,11 @@ def conclusions(terms: Sequence[Dict[str, Any]]) -> str:
     more = len(lost_lines) - len(shown)
     lost = ['<section class="lost-h"><h2>What was lost between agents</h2><ul>']
     if not lost_lines and not open_lines:
-        lost.append("<li>Nothing was lost between agents.</li>")
+        if unlisted:  # ASAG-496: nothing shown lost among the listed steps is not "everything arrived"
+            lost.append(f"<li>Nothing was shown lost among the steps you listed; {_e(_unlisted_count(unlisted))} "
+                        "outside that list were not checked.</li>")
+        else:
+            lost.append("<li>Nothing was lost between agents.</li>")
     elif not lost_lines:
         lost.append(f"<li>Nothing was shown lost. {_plural(len(open_lines))} could not be proven:</li>")
     lost += shown
@@ -713,9 +853,22 @@ def _title(record: Dict[str, Any]) -> str:
     return first if len(first) <= 90 else first[:87].rstrip() + "..."
 
 
+def _unlisted_count(unlisted: Sequence[str]) -> str:
+    """ASAG-496 (X88, H80): the one count phrase for calls no step lists; the tools themselves are named beside it."""
+    n = len(unlisted)
+    return f"{n} call{'s' if n != 1 else ''}"
+
+
+def _unlisted_line(unlisted: Sequence[str]) -> str:
+    names = ", ".join(dict.fromkeys(unlisted))
+    return (f"{_unlisted_count(unlisted)} ran through tools no step lists ({names}), so code did not check "
+            f"them. Code checks each step the owner lists against that record.")
+
+
 def render(record: Dict[str, Any], terms: Sequence[Dict[str, Any]], receipts: Sequence[Dict[str, Any]] = (),
-           as_of: Optional[str] = None) -> str:
-    return page(f"What arrived as agreed: {_title(record)}", body(record, terms, receipts, as_of=as_of))
+           as_of: Optional[str] = None, unlisted: Sequence[str] = ()) -> str:
+    return page(f"What arrived as agreed: {_title(record)}", body(record, terms, receipts, as_of=as_of,
+                                                                  unlisted=unlisted))
 
 
 def page(title: str, parts: Sequence[str], style: str = "") -> str:
@@ -727,7 +880,7 @@ def page(title: str, parts: Sequence[str], style: str = "") -> str:
 
 
 def body(record: Dict[str, Any], terms: Sequence[Dict[str, Any]], receipts: Sequence[Dict[str, Any]] = (),
-         top: str = "h1", as_of: Optional[str] = None) -> List[str]:
+         top: str = "h1", as_of: Optional[str] = None, unlisted: Sequence[str] = ()) -> List[str]:
     """The outcome view's parts, its title in `top` (the Board's no-task page puts the demo's under its own).
     `as_of`: when the page was regenerated, carried on the page so a reopened one tells its own age (ASAG-373)."""
     n = len(terms)
@@ -745,7 +898,9 @@ def body(record: Dict[str, Any], terms: Sequence[Dict[str, Any]], receipts: Sequ
     if m:
         head, _, rest = m.partition(": ")
         body.append(f'<p class="manager"><b>{_e(head)}:</b> {_e(rest)}</p>')
-    body.append(conclusions(terms))
+    body.append(conclusions(terms, unlisted=unlisted))
+    if unlisted:  # ASAG-496 (X88, H80): the tools no step lists, named on the Statement
+        body.append(f'<p class="sub"><b>Calls outside the checked list:</b> {_e(_unlisted_line(unlisted))}</p>')
     counts = {k: sum(1 for t in terms if t["status"] == k) for k in OUTCOMES}
     body.append(f'<p class="sub" data-kept="{counts[KEPT]}" data-held="{counts[HELD]}" '
                 f'data-changed="{counts[CHANGED]}" data-lost="{counts[LOST]}" '
@@ -806,11 +961,14 @@ def write_session(root: str, session: Any, folder: str, record: Optional[str] = 
     if amends:
         last = amends[-1]
         amend = last.get("at_receipt") if isinstance(last.get("at_receipt"), int) else last.get("ts")
-    terms = classify(rec, rows, root=root, binding=binding, amend=amend)
+    from .hook import unlisted_calls, written_paths  # noqa: PLC0415 (hook imports outcome; loaded late)
+    unlisted = sorted({str(e.get("tool")) for e in unlisted_calls(folder, session) if e.get("tool")})
+    writes = [dict(w, own=str(w.get("session")) == str(session)) for w in written_paths(folder)]
+    terms = classify(rec, rows, root=root, binding=binding, amend=amend, writes=writes)
     when = now or _now()
     surfaces = _version_surfaces(record or os.path.join(root, FOLDER))
     with _Run(root, session, make=True, record=record) as run:
-        _replace(run, PAGE, render(rec, terms, rows, as_of=when))
+        _replace(run, PAGE, render(rec, terms, rows, as_of=when, unlisted=unlisted))
         if ledger:  # the turn is over: the band reads each term's outcome, and nothing is not due yet (ASAG-344).
             # ASAG-423 walk fix 2: the close keeps the version surfaces too — the two-copies line never drops off
             # the band because the turn ended
@@ -820,9 +978,9 @@ def write_session(root: str, session: Any, folder: str, record: Optional[str] = 
         # close line tell one tally — never the mid-run render left by the last checked call or the amendment
         sure = rec if confirmed(rec) else None
         _replace(run, "board.html", board_html(ledger, title=str(session or ""), record=sure, binding=binding,
-                                               end=terms, now=when, **surfaces))
+                                               end=terms, now=when, unlisted=unlisted, **surfaces))
         # ASAG-374: the run report — the same classified rows, so its tally is the close's tally, never a stale
         # snapshot's (counterexample 3); permanent name, as-of time, no temp folders
-        _replace(run, REPORT, report_html(rec, terms, rows, ledger=ledger, as_of=when, root=root))
+        _replace(run, REPORT, report_html(rec, terms, rows, ledger=ledger, as_of=when, root=root, unlisted=unlisted))
     where = run_folder(root, session, record)
     return os.path.join(where, PAGE), close_line(terms), os.path.join(where, REPORT)

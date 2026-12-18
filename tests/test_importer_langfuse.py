@@ -134,6 +134,7 @@ class Command(unittest.TestCase):
             self.assertEqual(sorted(os.listdir(d)), [
                 "01-order.md", "02-triage-triage-agent.json", "02-triage-triage-agent.md",
                 "03-triage-classify-request.json", "03-triage-classify-request.md",
+                "04-refunds-issue_refund.asked.json",  # ASAG-496: the tool's arguments, kept beside its answer
                 "04-refunds-issue_refund.json", "04-refunds-issue_refund.md", "05-refunds-confirm.md",
                 "06-no-agent-refund-desk.json", "06-no-agent-refund-desk.md", "commitments.json", "trace-meta.json"])
             with open(os.path.join(d, "commitments.json")) as f:

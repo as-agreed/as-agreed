@@ -32,6 +32,9 @@ def stage_files(folder: str, notes: Optional[List[str]] = None) -> List[str]:
     held = {int(m.group(1)) for m in (PREFIX.match(f) for f in prose) if m}  # the numbers prose stages hold
     stages = []
     for f in entries:
+        # ASAG-496: a `.asked.json` is a prose stage's record of what its tool was asked, never a stage of its own
+        if f.lower().endswith(".asked.json"):
+            continue
         is_json = f.lower().endswith(".json") and os.path.splitext(f)[0] not in stems  # else the outputs of a prose stage
         if f not in prose and not is_json:
             continue
@@ -71,6 +74,12 @@ def stage_outputs(path: str) -> Any:
         return read_json(declared)
     with open(path, encoding="utf-8") as f:
         return f.read()
+
+
+def stage_asked(path: str) -> Any:
+    """ASAG-496 (X87, H79): what a stage's tool was asked — its same-stem `.asked.json`, or None."""
+    asked = os.path.splitext(path)[0] + ".asked.json"
+    return read_json(asked) if os.path.exists(asked) else None
 
 
 RECORD_KEYS = ("commitments", "proxy", "drafter")
@@ -121,11 +130,13 @@ def declared_commitments(folder: str) -> List[Any]:
 @dataclass
 class Link:
     """One link of an imported run: the step's name, its text, and, when the importer has them, the step's structured
-    outputs, which are then what the step returns, so a link can declare fields (SPEC §8, draft 8)."""
+    outputs, which are then what the step returns, so a link can declare fields (SPEC §8, draft 8). ASAG-496: `asked`
+    is a tool step's arguments, checked beside what it returned."""
     step: str
     text: str
     parent: Optional[str] = None
     outputs: Any = None
+    asked: Any = None
 
     @property
     def returned(self) -> Any:
@@ -163,7 +174,7 @@ def links_to_run(links: Sequence[Link], *, root_input: str, adapter: Optional[Pl
 
         fn = sdk.step(link.step, agreed, commit=True if last else None, retries=retries if last else 0,
                       fail_on=fail_on, adapter=ad, tiers=tiers, on_missing_key=on_missing_key,
-                      on_undecided=on_undecided)(body)
+                      on_undecided=on_undecided, asked=link.asked)(body)
         try:
             fn(links[i - 2].returned if i > 1 else root_input)
         except DriftHold:
@@ -201,13 +212,15 @@ def run_folder(folder: str, *, adapter: Optional[PlainAdapter] = None, fail_on: 
     previous: Any = order
     for i, path in enumerate(files[1:], 1):
         outputs = stage_outputs(path)
+        asked = stage_asked(path)  # ASAG-496 (X87, H79): what a tool step was asked, beside what it returned
         last = i == len(files) - 1
 
         def body(prev: Any, _outputs: Any = outputs, **kw: Any) -> Any:
             return _outputs
 
         fn = sdk.step(stage_name(path), agreed, commit=True if last else None, retries=retries if last else 0,
-                      fail_on=fail_on, on_undecided=on_undecided, adapter=ad, on_missing_key=on_missing_key)(body)
+                      fail_on=fail_on, on_undecided=on_undecided, adapter=ad, on_missing_key=on_missing_key,
+                      asked=asked)(body)
         try:
             fn(previous)
         except DriftHold:

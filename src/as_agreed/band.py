@@ -689,17 +689,17 @@ def move_part(rows: Iterable[Mapping[str, Any]], record: Optional[Mapping[str, A
     elif open_list or end_open:
         k_open = (len({str(r.get("unit")) for r in open_list}) + len(end_open)) if end is not None \
             else len(open_list)
-        means = (f"{k_open} of {n} checked term{'s' if n != 1 else ''} could not be compared by code: "
+        means = (f"No check measured {k_open} of {n} checked term{'s' if n != 1 else ''}: "
                  f"{'it waits' if k_open == 1 else 'they wait'} for your read." + still)
         for r in open_list:
             key = (r.get("unit"), r.get("field"))
             tw = e(term_of(key))
-            li.append(f"<li><b>{tw}</b> — code could not compare it; read it in what the agent delivered.</li>")
+            li.append(f"<li><b>{tw}</b> — no check measured it; read it in what the agent delivered.</li>")
             nexts += [f"I read {term_of(key)}; it is as it should be",
                       f"{term_of(key)} is not right — fix it"]
         for x in end_open:
             tw = act_words(x.get("act") or x.get("commitment_id"), x.get("modality"))
-            li.append(f"<li><b>{e(tw)}</b> — code could not compare it; read it in what the agent delivered.</li>")
+            li.append(f"<li><b>{e(tw)}</b> — no check measured it; read it in what the agent delivered.</li>")
             nexts += [f"I read {tw}; it is as it should be", f"{tw} is not right — fix it"]
         waits = '<ul class="waits">' + "".join(li) + "</ul>"
         nxt = " or ".join(say(x) for x in nexts)
@@ -728,7 +728,8 @@ def move_part(rows: Iterable[Mapping[str, Any]], record: Optional[Mapping[str, A
 def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional[str] = None, fold: int = FOLD,
                record: Optional[Mapping[str, Any]] = None, binding: Any = None,
                grades: Iterable[Mapping[str, Any]] = (), version: str = "", update: str = "",
-               align: str = "", end: Optional[Sequence[Mapping[str, Any]]] = None) -> str:
+               align: str = "", end: Optional[Sequence[Mapping[str, Any]]] = None,
+               unlisted: Sequence[str] = ()) -> str:
     """The Board page for one task (ASAG-298's design, Yuri's yes of 2026-12-02; ASAG-304 M3): a Sankey from each
     agreement through each hand-off to where each term ended, the counts of `tally` and `state`; pointing at a band
     shows what was agreed, what arrived and what As-Agreed did; above `fold` agreements the rest fold into one node;
@@ -987,8 +988,10 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
         # retried values stay unproven (ASAG-427), so the waiting sentence follows unchanged
         retried = [k for k in terms if k in t.retried]
         again = f"An earlier try of {names(retried)} was stopped, and the step ran again. " if retried else ""
+        # ASAG-496 (X91, H83): code did compare these — the value was only the agent's own word, or nothing
+        # admissible shows a check ran — so the headline says that, never "code could not compare them"
         stake = again + (f"No term of {n} was lost that code can show. {of(len(waits))} wait{'s' if one else ''} for "
-                 f"you, because code could not compare {'it' if one else 'them'}: {names(waits)}. Read "
+                 f"you, because no check measured {'it' if one else 'them'}: {names(waits)}. Read "
                  f"{'it' if one else 'them'} yourself in what the agent delivered.")
     elif s["no_result"]:
         stake = f"No term of {n} was lost that code can show; {s['why']}."
@@ -1020,13 +1023,14 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
                       "confirmed": str((record or {}).get("confirmed_at") or "")[:16].replace("T", " "),
                       "confirmed_by": str((record or {}).get("confirmed_by") or ""),
                       "built": when, "version": version or LOCAL, "calls": len(calls_seen),
-                      "fingerprint": record_sha256(record)[:12] if record else "", "example": False}
+                      "fingerprint": record_sha256(record)[:12] if record else "", "example": False,
+                      "unlisted": list(unlisted)}
     if not terms:
         main_html = ("<h1>No step of this task has been checked yet</h1>\n<p class=\"lead\">The Board fills in when the "
                      "agent's first step that carries an agreed term is checked against your record. Until then there "
                      "is nothing to draw.</p>\n<p>Next: give the agent your task with its limit or its date, and let "
                      "it start. The band above your prompt counts each checked step; click Board again then.</p>\n"
-                     ) + move_part(rows, record=record, binding=binding, now=when)
+                     ) + (_board_unlisted_note(unlisted)) + move_part(rows, record=record, binding=binding, now=when)
     else:
         note = ""
         if unchecked_units:
@@ -1705,6 +1709,16 @@ def _receipt_row_guarded(r: Mapping[str, Any]) -> Dict[str, Any]:
     return dict(r)
 
 
+def _board_unlisted_note(unlisted: Sequence[str]) -> str:
+    """ASAG-496 (X88, H80): the Board's one note for calls that ran through tools no step lists."""
+    if not unlisted:
+        return ""
+    names = ", ".join(f"<code>{_esc(t)}</code>" for t in dict.fromkeys(unlisted))
+    n = len(unlisted)
+    return (f'\n<p class="note">Not checked: {n} call{"s" if n != 1 else ""} ran through tools no step lists — '
+            f"{names}. Code checks each step the owner lists; nothing shows what these did.</p>")
+
+
 def receipt_blocks(fx: Mapping[str, Any], k: Optional[Mapping[str, Any]] = None, share: bool = False,
                    show: Sequence[str] = ()) -> str:
     """The receipt page's own blocks (the design, ASAG-428): the headline, the chips, the two cards and the
@@ -1723,9 +1737,18 @@ def receipt_blocks(fx: Mapping[str, Any], k: Optional[Mapping[str, Any]] = None,
         controls = ('<p class="controls"><span>This copy was made to be shared. '
                     + ("It holds the values its sender chose to show." if show else
                        "Its values were left out by its sender.") + "</span></p>")
-    who = (f'Agreed by {_esc(fx["confirmed_by"])} at {_esc(fx["confirmed"])}, before the work started; checked '
-           "at every hand-off." if fx.get("confirmed_by") and fx.get("confirmed") else
-           (f"{_rplural(k['n'])} confirmed {_esc(fx['confirmed'])}." if fx.get("confirmed") else ""))
+    unlisted = list(fx.get("unlisted") or ())
+    head = (f'Agreed by {_esc(fx["confirmed_by"])} at {_esc(fx["confirmed"])}, before the work started'
+            if fx.get("confirmed_by") and fx.get("confirmed") else
+            (f"{_rplural(k['n'])} confirmed {_esc(fx['confirmed'])}" if fx.get("confirmed") else ""))
+    if unlisted:  # ASAG-496: while a call ran outside the list, the Board never says every hand-off was the
+        # whole story: the checked scope is named, and the outside calls with it
+        n = len(unlisted)
+        who = (f"{head}; checked at every listed hand-off — {n} call{'s' if n != 1 else ''} outside that list "
+               f"({', '.join(_esc(t) for t in dict.fromkeys(unlisted))}) were not checked.")
+    else:
+        who = head + ("; checked at every hand-off." if head.startswith("Agreed by") else
+                      ("." if head and not head.endswith(".") else ""))
     calls = (f" Checked at {_rplural(fx['calls'], 'call')}." if fx.get("calls") else "")
     return (f'{ex}<p class="order">{_esc(fx.get("order") or "")}</p><h1>{_esc(big)}</h1>'
             f'<p class="sub">{_esc(sub)}</p>'
@@ -1859,10 +1882,11 @@ def receipt_card(fx: Mapping[str, Any]) -> str:
     k = receipt_counts(fx["rows"])
     big, sub = _receipt_headline(k)
     leg = [f'<span class="kept">Kept as agreed {k["kept"]}</span>']
-    for key, cls, w in (("held", "changed", "Held"), ("changed", "changed", "Changed"), ("lost", "lost", "Lost"),
-                        ("not_proven", "np", "Not proven")):
+    for key, cls, w in (("held", "changed", "Held"), ("changed", "changed", "Changed"), ("lost", "lost", "Lost")):
         if k[key]:
             leg.append(f'<span class="{cls}">{w} {k[key]}</span>')
+    if k["not_proven"]:  # X91 closed dead (2026-12-18): the legend keeps today's single word
+        leg.append(f'<span class="np">Not proven {k["not_proven"]}</span>')
     ex = '<div class="ex">Example · invented</div>' if fx.get("example") else ""
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><style>{RECEIPT_CARD_CSS}</style>'
             f'</head><body><div class="c">{ex}<div class="top">As-Agreed · receipt</div><h1>{_esc(big)}</h1>'

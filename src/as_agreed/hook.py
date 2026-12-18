@@ -63,6 +63,9 @@ from .receipt import delivery_of
 
 FILES = ("record.json", "binding.json")
 WRITE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
+# ASAG-496 (X88, H80): read-only tools, counted apart — every run has unlisted reads, so they never name an
+# "outside the checked list" line; anything else that runs through a tool no step lists is named on the receipt
+READ_ONLY_TOOLS = ("Read", "Glob", "Grep")
 
 
 def _path(tool_input: Dict[str, Any], root: str) -> str:
@@ -507,6 +510,8 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
         confirmed = False  # from here on it is a draft: shown, then confirmed by the person's Allow or refused
     restale = bool(changed)  # while it differs from what was confirmed, no call runs unasked (send-back 1, finding 1)
     if aimed:
+        if info is not None:
+            info["aims_at_record"] = True  # ASAG-496: never counted as an unlisted business call
         return "unbound", [], []  # drafting or repairing the two files before the person confirms them
     # 0.3.2: the agent shows the record and the person confirms it here; when it cannot ask, show runs as before
     if not confirmed and runs_show(tool_input) and _ask_route(event, folder, where, rec, None, root=root) is None:
@@ -535,6 +540,8 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
                                f"record.json no longer matches). No call runs until the person reads it with "
                                f"`as-agreed show` and confirms it again: Allow at the next checked call in Claude "
                                f"Code, or `{terminal_command('confirm')}` in their own terminal"], []
+        if info is not None and tool not in READ_ONLY_TOOLS:
+            info["unlisted_call"] = tool  # ASAG-496 (X88, H80): a call no step lists, named on the receipt
         return ("unbound", [], [])
     if not confirmed:
         if hd:  # ASAG-397: the order runs as Watch — graded and shown, never the person's dialog
@@ -1363,13 +1370,25 @@ def main(stdin: str) -> int:
     sys.stdout.flush()
     verdict_ms = round((time.monotonic() - started) * 1000, 1)
     if decision == "unbound":
+        if info.get("unlisted_call"):  # ASAG-496: the call ran through a tool no step lists; name it at the close
+            try:  # the same guarded log the decisions use; a log that cannot be written changes nothing
+                fd = band._own_file(None, os.path.join(folder, "hook.jsonl"), os.O_WRONLY | os.O_APPEND | os.O_CREAT)
+                with os.fdopen(fd, "a", encoding="utf-8") as f:
+                    f.write(json.dumps({"ts": datetime.datetime.now(datetime.timezone.utc).isoformat(
+                        timespec="seconds"), "session": event.get("session_id"),
+                        "tool": info["unlisted_call"], "decision": "unlisted",
+                        "path": _logged_path(event.get("tool_input") or {}, root),
+                        "verdict_ms": verdict_ms}) + "\n")
+            except OSError:
+                pass
         return 0
     try:  # never through a link or into a FIFO planted at the log's name (security review of ASAG-34, finding 3)
         fd = band._own_file(None, os.path.join(folder, "hook.jsonl"), os.O_WRONLY | os.O_APPEND | os.O_CREAT)
         with os.fdopen(fd, "a", encoding="utf-8") as f:
             f.write(json.dumps({"ts": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
                                 "session": event.get("session_id"), "tool": event.get("tool_name"),
-                                "decision": decision, "held": held, "verdict_ms": verdict_ms}) + "\n")
+                                "decision": decision, "held": held, "verdict_ms": verdict_ms,
+                                "path": _logged_path(event.get("tool_input") or {}, root)}) + "\n")
     except OSError:
         pass  # the decision is already given; a log that cannot be written changes nothing
     if rows and decision == "ask":  # ASAG-441: the call waits on the person's answer; the value only
@@ -1402,6 +1421,61 @@ def _event_name(stdin: str) -> Optional[str]:
     except ValueError:
         return None
     return event.get("hook_event_name") if isinstance(event, dict) else None
+
+
+def _logged_path(tool_input: Dict[str, Any], root: str) -> Optional[str]:
+    """The path a logged call touched, relative to the project when it is inside it (ASAG-496: the close reads who
+    wrote a file). None for a call with no path."""
+    p = _path(tool_input, root)
+    if not p:
+        return None
+    try:
+        rel = os.path.relpath(p, root)
+    except ValueError:
+        return p
+    return rel if not rel.startswith("..") else p
+
+
+def written_paths(folder: str) -> List[Dict[str, Any]]:
+    """ASAG-496 (X89, H81): the file writes the hook saw, from its own log — {session, path} per write. The close
+    reads them to tell evidence written inside the run from evidence filed by the party that owes the check. A log
+    that cannot be read proves nothing: an empty list, never an error."""
+    out: List[Dict[str, Any]] = []
+    try:
+        with open(os.path.join(folder, "hook.jsonl"), encoding="utf-8") as f:
+            for line in f:
+                if not line.strip():
+                    continue
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if e.get("path") and e.get("session") is not None and str(e.get("tool")) in WRITE_TOOLS:
+                    out.append({"session": e.get("session"), "path": str(e.get("path"))})
+    except OSError:
+        pass
+    return out
+
+
+def unlisted_calls(folder: str, session: Any) -> List[Dict[str, Any]]:
+    """ASAG-496 (X88, H80): the session's calls that ran through a tool no step lists (read-only tools apart),
+    from the hook's own log — what the close names on the Statement, the report and the Board. A log that cannot
+    be read names nothing: an empty list, never an error."""
+    out: List[Dict[str, Any]] = []
+    try:
+        with open(os.path.join(folder, "hook.jsonl"), encoding="utf-8") as f:
+            for line in f:
+                if not line.strip():
+                    continue
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if e.get("decision") == "unlisted" and e.get("session") == session:
+                    out.append(e)
+    except OSError:
+        pass
+    return out
 
 
 def _since_confirm(rec: Dict[str, Any]) -> Optional[float]:

@@ -128,12 +128,19 @@ class TheHook(unittest.TestCase):
         self.assertIsNone(self.call({"tool_name": "Write", "tool_input": {"file_path": self.record, "content": "{}"}}))
         self.assertTrue(self.denied(self.call("faithful"))[0])
 
-    def test_a_call_no_step_names_is_not_checked_or_logged(self):
+    def test_a_call_no_step_names_is_not_checked_but_is_logged_unlisted(self):
+        # ASAG-496 (X88, H80): an unlisted effectful call still runs unchecked, but is logged "unlisted"
+        # and named on the receipt at the close; read-only calls (Read, Glob, Grep) are counted apart, not logged
         self.assertIsNone(self.call({"tool_name": "Bash", "tool_input": {"command": "ls"}}))
+        self.assertIsNone(self.call({"tool_name": "Read", "tool_input": {"file_path": "project/notes.md"}}))
+        path = os.path.join(self.folder, "hook.jsonl")
+        self.assertTrue(os.path.exists(path))
+        logged = [json.loads(x) for x in open(path) if x.strip()]
+        self.assertEqual([e.get("decision") for e in logged], ["unlisted"])
+        self.assertEqual(logged[0].get("tool"), "Bash")
         other = event("dropped")
         other["tool_input"]["file_path"] = "project/notes.md"
         self.assertIsNone(self.call(other))
-        self.assertFalse(os.path.exists(os.path.join(self.folder, "hook.jsonl")))
 
     def test_a_bound_path_matches_after_normalising(self):
         ev = event("dropped")
