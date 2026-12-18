@@ -7,6 +7,7 @@
 
 <p align="center">
 <a href="https://pypi.org/project/as-agreed/"><img src="https://img.shields.io/pypi/v/as-agreed" alt="PyPI version"></a>
+<a href="https://github.com/as-agreed/as-agreed/actions/workflows/tests.yml"><img src="https://github.com/as-agreed/as-agreed/actions/workflows/tests.yml/badge.svg" alt="tests"></a>
 <a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache--2.0-blue" alt="Licence: Apache-2.0"></a>
 <a href="https://asagreed.dev/changelog/"><img src="https://img.shields.io/badge/changelog-asagreed.dev-2D3A8C" alt="Changelog"></a>
 </p>
