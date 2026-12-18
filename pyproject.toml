@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "as-agreed"
 version = "0.4.5"
-description = "Checks each step of a pipeline against what was agreed, and stops the last step if a declared field changed."
+description = "Records the terms you agreed for an AI agent's task, checks the steps you list against them, and writes a receipt."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"

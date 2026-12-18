@@ -1,5 +1,12 @@
 # Changes
 
+## Next patch, not released
+
+- The PyPI summary now says: record the agreed terms, check the steps you list, write a receipt. Before, it named pipelines and fields.
+- `as-agreed demo` now ends with one ask: star the repository if it was useful. The ask does not print in a run's own output, the hooks or the band.
+- The README's first screen now opens with the public message sentence, and shows a 19-second recording of the demo.
+- New files for contributors: CONTRIBUTING.md, SECURITY.md, a pull-request template and a Colab notebook in examples/.
+
 ## 0.4.5, 2026-12-16
 
 - As-Agreed now needs Python 3.10 or later (before: 3.9). The LangGraph and Temporal extras publish only for Python 3.10 and later, so on 2026-12-16 the floor moved with them. Upgrade Python before you update.
