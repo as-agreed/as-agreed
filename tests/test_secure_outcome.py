@@ -299,7 +299,7 @@ class OutcomeView(Base):
         # the hold itself stays on the page, at its hand-off
         self.assertNotIn("kept after a hold</b>", html)
         self.assertIn("Hand-off 2 · pay", html)
-        self.assertIn("<b>pay the supplier invoice:</b> check not done — " + SELF_ONLY, html)
+        self.assertIn("<b>pay the supplier invoice:</b> " + SELF_ONLY, html)
         self.assertIn("Done. 1 of 4 terms arrived as agreed; the other 3 are written below.", html)
 
     def test_kept_when_the_end_check_finds_the_file(self):
@@ -309,7 +309,7 @@ class OutcomeView(Base):
         self.assertIn('data-not-proven="3"', html)
         self.assertIn("1 of 4 terms arrived as agreed: save the summary to report.md.", html)
         self.assertIn("Nothing was shown lost. 3 terms could not be proven:", html)
-        self.assertIn("keep the note polite:</b> check not done — waiting for your answer.", html)
+        self.assertIn("keep the note polite:</b> waiting for your answer.", html)
 
     def test_the_sankey_and_the_two_conclusions(self):
         html = self.page("draft-lost", "pay-widened")

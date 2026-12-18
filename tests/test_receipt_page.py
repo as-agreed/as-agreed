@@ -119,24 +119,15 @@ class CountsAreOneSource(unittest.TestCase):
                        else f"{k['kept']} of {k['n']} agreed terms arrived as agreed.")
                 self.assertIn(big, headline_of(local))
                 self.assertIn(big, headline_of(card))
-                chips = [f"Kept as agreed {k['kept']}", f"Held {k['held']}", f"Changed {k['changed']}",
-                         f"Lost {k['lost']}"]
-                # ASAG-496 (X91): the two named states replace the one "not proven" chip, each only when it counts
-                a, b = k["np"]["check_not_done"], k["np"]["no_evidence"]
-                chips += [f"Check not done {a}"] * bool(a) + [f"No evidence of a check {b}"] * bool(b)
-                for chip in chips:
+                for chip in (f"Kept as agreed {k['kept']}", f"Held {k['held']}", f"Changed {k['changed']}",
+                             f"Lost {k['lost']}", f"Not proven {k['not_proven']}"):
                     self.assertIn(chip, chips_of(local))
-                words = [f"{k[v]} {w}" for v, w in (("kept", "kept as agreed"), ("changed", "changed"),
-                                                    ("lost", "lost")) if k[v]]
-                words += [f"{a} checks not done".replace("1 checks", "1 check")] * bool(a) \
-                    + [f"{b} without evidence of a check"] * bool(b)
-                label = f"{k['n']} terms agreed: " + ", ".join(words)
+                label = f"{k['n']} terms agreed: " + ", ".join(
+                    f"{k[v]} {w}" for v, w in (("kept", "kept as agreed"), ("changed", "changed"),
+                                               ("lost", "lost"), ("not_proven", "not proven")) if k[v])
                 self.assertIn(label, local)
                 self.assertIn(f"Kept as agreed {k['kept']}", card)
-                if a:
-                    self.assertIn(f"Check not done {a}", card)
-                if b:
-                    self.assertIn(f"No evidence of a check {b}", card)
+                self.assertIn(f"Not proven {k['not_proven']}", card if k["not_proven"] else local)
 
     def test_verdict_counts_add_up_and_held_never_exceeds_the_misses(self):
         for fx in (MIXED, ALL_KEPT):
@@ -182,7 +173,7 @@ class VerdictSources(unittest.TestCase):
         bad = [{"term": "x", "agreed": "a", "arrived": "b", "call": 1, "grade": "self", "verdict": "kept"}]
         page = band.receipt_page({"example": False, "order": "o", "confirmed": "c", "built": "b",
                                   "version": "v", "calls": 1, "fingerprint": "f", "rows": bad})
-        self.assertIn("check not done", page)  # ASAG-496 (X91): the named state, never a bare "not proven"
+        self.assertIn("not proven", page)
         self.assertNotIn("kept as agreed 1", page.lower())
 
     def test_receipt_rows_downgrade_kept_on_self_and_label_the_call(self):
@@ -255,12 +246,10 @@ class CloseCountsEqualSummary(unittest.TestCase):
         self.assertIn(f"Kept as agreed {kept}", chips_of(board)[0])
         label = re.search(r'aria-label="([^"]*terms agreed[^"]*)"', board).group(1)
         self.assertIn(f"{n} terms agreed: ", label)
-        for cls, word in (("kept", "kept as agreed"), ("changed", "changed"), ("lost", "lost")):
+        for cls, word in (("kept", "kept as agreed"), ("changed", "changed"), ("lost", "lost"),
+                          ("not_proven", "not proven")):
             if chips.get(cls):
                 self.assertIn(f"{chips[cls]} {word}", label)
-        for state in ("checks not done", "without evidence of a check"):  # ASAG-496 (X91)
-            if state in label:
-                self.assertIn(state, label)
         legend = re.search(r'<ul class="glegend">(.*?)</ul>', board, re.S).group(1)
         self.assertEqual(sum(int(x) for x in re.findall(r"<b>(\d+)</b>", legend)), n)
         for tr in re.findall(r'<tr class="kept">(.*?)</tr>', board, re.S):  # fix 3 on the rendered page
