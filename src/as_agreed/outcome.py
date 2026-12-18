@@ -38,7 +38,29 @@ from .grades import OWN_WORDS
 from .receipt import PASSED_ON
 
 __all__ = ["KEPT", "HELD", "CHANGED", "LOST", "NOT_PROVEN", "AT_END", "classify", "render", "write_session",
-           "close_line"]
+           "close_line", "np_state", "np_words"]
+
+NP_CHECK_NOT_DONE = "check not done"
+NP_NO_EVIDENCE = "no evidence of a check"
+
+
+def np_state(reason: Any = "") -> str:
+    """ASAG-496 (X91, H83): which of the receipt's two named states a not-proven reason reads as. Nothing
+    measured the term — no proof came, the value was only the agent's word, the only evidence is its own mark
+    of its own conclusion — reads "check not done". A check may have run, but nothing admissible shows it — a
+    log that exists and does not say, evidence written by the session whose work it verifies — reads "no
+    evidence of a check". A reason that names neither reads as the first: it is the safer claim about the run."""
+    r = str(reason or "").casefold()
+    if "does not say the check happened" in r or "not independent evidence" in r:
+        return NP_NO_EVIDENCE
+    return NP_CHECK_NOT_DONE
+
+
+def np_words(reason: Any = "") -> str:
+    """The named state and its reason as one line: the "not proven:" a reason may already carry is dropped,
+    never printed twice beside the state that replaces it."""
+    r = re.sub(r"^not proven:\s*", "", str(reason or "").strip() or "no proof came", flags=re.IGNORECASE)
+    return f"{np_state(r)} — {r}"
 
 KEPT, HELD, CHANGED, LOST, NOT_PROVEN = "kept", "held", "changed", "lost", "not proven"
 OUTCOMES = (KEPT, HELD, LOST, CHANGED, NOT_PROVEN)  # the drawing's order, top to bottom (spec 2.4)
@@ -643,7 +665,8 @@ def conclusions(terms: Sequence[Dict[str, Any]], unlisted: Sequence[str] = ()) -
             lost_lines.append(f'<li class="changed"><b>{_e(act_words(t["act"], t.get("modality")))}:</b> agreed {_e(t["agreed"])}, arrived '
                               f'{_e(t["arrived"])}, at {_e(_at(t))}. {_e(_then(t))}</li>')
         else:
-            open_lines.append(f'<li class="np"><b>{_e(act_words(t["act"], t.get("modality")))}:</b> {_e(t["reason"])}.</li>')
+            open_lines.append(f'<li class="np"><b>{_e(act_words(t["act"], t.get("modality")))}:</b> '
+                              f'{_e(np_words(t.get("reason")))}.</li>')
     shown = lost_lines[:6]
     more = len(lost_lines) - len(shown)
     lost = ['<section class="lost-h"><h2>What was lost between agents</h2><ul>']
@@ -687,7 +710,7 @@ def _did(t: Dict[str, Any]) -> str:
             else "As-Agreed wrote it down; the step went on"
     if t["status"] == KEPT:
         return "kept as agreed"
-    return f"not proven: {t.get('reason') or 'no proof came'}"
+    return np_words(t.get("reason"))
 
 
 def _pointing(t: Dict[str, Any]) -> str:
@@ -790,7 +813,8 @@ def _table(terms: Sequence[Dict[str, Any]]) -> str:
     out = ["<table><tr><th>term</th><th>agreed</th><th>arrived</th><th>owed at</th><th>proven by</th>"
            "<th>what happened</th></tr>"]
     for t in rows:
-        word = "kept after a hold" if t["after_hold"] else WORDS[t["status"]]
+        word = "kept after a hold" if t["after_hold"] else (
+            np_state(t.get("reason")) if t["status"] == NOT_PROVEN else WORDS[t["status"]])
         extra = ("held once, then put right" if t["after_hold"] else
                  ("held" if t["held"] else "written down") if t["status"] in (LOST, CHANGED) else "")
         out.append(f'<tr><td>{_e(act_words(t["act"], t["modality"]))}</td>'
@@ -922,7 +946,9 @@ def body(record: Dict[str, Any], terms: Sequence[Dict[str, Any]], receipts: Sequ
                 "<li><b>Changed</b>: an entry arrived with a different value than the record.</li>"
                 "<li><b>Lost</b>: the term was owed at a hand-off and no entry arrived there.</li>"
                 "<li><b>Not proven</b>: no proof at the agreed level: no proof came, or a person has not answered "
-                "yet. It may still have arrived.</li></ul>")
+                "yet. It may still have arrived. The line names which of the two states it is: <b>check not "
+                "done</b> — nothing measured the term — or <b>no evidence of a check</b> — nothing admissible "
+                "shows one ran.</li></ul>")
     return body
 
 

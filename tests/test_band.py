@@ -469,8 +469,8 @@ class TheBoard(unittest.TestCase):
         self.assertNotRegex(html, r'<tr class="(held|through)"')
         self.assertIn("18000", html)
         # ASAG-427: nothing was lost, but nothing is kept either — both values are the agent's own words
-        self.assertIn("No term of 2 was lost that code can show. 2 of 2 terms wait for you, because code could not "
-                      "compare them: act; amount. Read them yourself in what the agent delivered.", html)
+        self.assertIn("No term of 2 was lost that code can show. 2 of 2 terms wait for you, because no check "
+                      "measured them: act; amount. Read them yourself in what the agent delivered.", html)
 
     def test_the_unchecked_page_says_the_term_waits(self):
         html = band.board_html(rows("unchecked"))
@@ -519,12 +519,12 @@ class TheBoard(unittest.TestCase):
         # 0.4.3: the hold that sent the step back comes first, so the page agrees with the run's own printout
         lead = re.search(r'<p class="lead">(.*?)</p>', band.board_html(rs)).group(1)
         self.assertEqual(lead, "An earlier try of amount was stopped, and the step ran again. No term of 2 was lost "
-                               "that code can show. 2 of 2 terms wait for you, because code could not compare them: "
+                               "that code can show. 2 of 2 terms wait for you, because no check measured them: "
                                "act; amount. Read them yourself in what the agent delivered.")
         one = re.search(r'<p class="lead">(.*?)</p>', band.board_html(self.one_term(rs))).group(1)
         self.assertNotRegex(one, r"\b1 terms\b")
         self.assertEqual(one, "An earlier try of amount was stopped, and the step ran again. No term of 1 was lost "
-                              "that code can show. 1 of 1 term waits for you, because code could not compare it: "
+                              "that code can show. 1 of 1 term waits for you, because no check measured it: "
                               "amount. Read it yourself in what the agent delivered.")
 
     def test_walk_8_one_term_reads_term_not_terms(self):

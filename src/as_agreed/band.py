@@ -689,17 +689,17 @@ def move_part(rows: Iterable[Mapping[str, Any]], record: Optional[Mapping[str, A
     elif open_list or end_open:
         k_open = (len({str(r.get("unit")) for r in open_list}) + len(end_open)) if end is not None \
             else len(open_list)
-        means = (f"{k_open} of {n} checked term{'s' if n != 1 else ''} could not be compared by code: "
+        means = (f"No check measured {k_open} of {n} checked term{'s' if n != 1 else ''}: "
                  f"{'it waits' if k_open == 1 else 'they wait'} for your read." + still)
         for r in open_list:
             key = (r.get("unit"), r.get("field"))
             tw = e(term_of(key))
-            li.append(f"<li><b>{tw}</b> — code could not compare it; read it in what the agent delivered.</li>")
+            li.append(f"<li><b>{tw}</b> — no check measured it; read it in what the agent delivered.</li>")
             nexts += [f"I read {term_of(key)}; it is as it should be",
                       f"{term_of(key)} is not right — fix it"]
         for x in end_open:
             tw = act_words(x.get("act") or x.get("commitment_id"), x.get("modality"))
-            li.append(f"<li><b>{e(tw)}</b> — code could not compare it; read it in what the agent delivered.</li>")
+            li.append(f"<li><b>{e(tw)}</b> — no check measured it; read it in what the agent delivered.</li>")
             nexts += [f"I read {tw}; it is as it should be", f"{tw} is not right — fix it"]
         waits = '<ul class="waits">' + "".join(li) + "</ul>"
         nxt = " or ".join(say(x) for x in nexts)
@@ -988,8 +988,10 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
         # retried values stay unproven (ASAG-427), so the waiting sentence follows unchanged
         retried = [k for k in terms if k in t.retried]
         again = f"An earlier try of {names(retried)} was stopped, and the step ran again. " if retried else ""
+        # ASAG-496 (X91, H83): code did compare these — the value was only the agent's own word, or nothing
+        # admissible shows a check ran — so the headline says that, never "code could not compare them"
         stake = again + (f"No term of {n} was lost that code can show. {of(len(waits))} wait{'s' if one else ''} for "
-                 f"you, because code could not compare {'it' if one else 'them'}: {names(waits)}. Read "
+                 f"you, because no check measured {'it' if one else 'them'}: {names(waits)}. Read "
                  f"{'it' if one else 'them'} yourself in what the agent delivered.")
     elif s["no_result"]:
         stake = f"No term of {n} was lost that code can show; {s['why']}."
@@ -1475,7 +1477,9 @@ def _rplural(n: int, w: str = "term") -> str:
 
 def receipt_counts(rows: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
     """The one source of every number on the page, the copy and the image (engine fix 7: the same counts as the
-    summary). `held` counts the rows a hold stopped; `kept_by` splits the kept rows by their proof grade."""
+    summary). `held` counts the rows a hold stopped; `kept_by` splits the kept rows by their proof grade;
+    `np` splits the not-proven rows into the receipt's two named states (ASAG-496, X91)."""
+    from .outcome import np_state  # noqa: PLC0415 (loaded late to keep imports acyclic)
     c = {k: 0 for k in RECEIPT_WORD}
     g = {k: 0 for k in RECEIPT_GRADE_WORD}
     held = after = 0
@@ -1485,7 +1489,11 @@ def receipt_counts(rows: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
         held += bool(r.get("held"))
         after += bool(r.get("after_hold"))
     kept_by = {k: sum(1 for r in rows if r["verdict"] == "kept" and r["grade"] == k) for k in RECEIPT_GRADE_WORD}
-    return {"n": len(rows), **c, "held": held, "after_hold": after, "grades": g, "kept_by": kept_by}
+    np = {"check_not_done": sum(1 for r in rows if r["verdict"] == "not_proven"
+                                and np_state(r.get("reason")) == "check not done"),
+          "no_evidence": sum(1 for r in rows if r["verdict"] == "not_proven"
+                             and np_state(r.get("reason")) == "no evidence of a check")}
+    return {"n": len(rows), **c, "held": held, "after_hold": after, "grades": g, "kept_by": kept_by, "np": np}
 
 
 def _record_check_kind(c: Mapping[str, Any]) -> str:
@@ -1568,7 +1576,7 @@ def receipt_rows(rows: Sequence[Mapping[str, Any]], record: Optional[Mapping[str
                 grade = _route_grade(c, True)
             row = {"verdict": verdict, "held": held, "grade": grade,
                    "agreed": str(x.get("agreed") or ""), "arrived": str(x.get("arrived") or ""),
-                   "after_hold": after}
+                   "after_hold": after, "reason": str(x.get("reason") or "")}
             if agreed:
                 row["agreed_own_words"] = True
         else:
@@ -1585,10 +1593,23 @@ def receipt_rows(rows: Sequence[Mapping[str, Any]], record: Optional[Mapping[str
             row = {"verdict": verdict, "held": held,
                    "grade": _route_grade(c, verdict == "not_proven"),
                    "agreed": "", "arrived": _arrived(mine[-1]) if mine else "",
+                   "reason": str((mine[-1].get("reason") if mine else "") or ""),
                    "after_hold": any(k in t.saved for k in t.last if str(k[0]) == cid)}
         row.update(term=_agreement(c, cid, 80), call=call, commitment_id=cid,
                    effect=_agreement(c, cid, 60) if row["held"] else "")
         out.append(row)
+    return out
+
+
+def _np_words(k: Mapping[str, Any]) -> List[str]:
+    """ASAG-496 (X91, H83): the not-proven count in the two named states, as plain words for a sub-line,
+    a bar's label or a legend — never one "not proven"."""
+    a, b = k["np"]["check_not_done"], k["np"]["no_evidence"]
+    out = []
+    if a:
+        out.append(f"{a} check not done" if a == 1 else f"{a} checks not done")
+    if b:
+        out.append(f"{b} without evidence of a check")
     return out
 
 
@@ -1607,8 +1628,7 @@ def _receipt_headline(k: Mapping[str, Any]) -> Tuple[str, str]:
     wd = k["changed"] + k["lost"] - k["held"]
     if wd:
         parts.append(f"{wd} changed and written down")
-    if k["not_proven"]:
-        parts.append(f"{k['not_proven']} not proven")
+    parts += _np_words(k)  # ASAG-496 (X91): the two named states, never one "not proven"
     kb = k["kept_by"]
     how = [f"{kb[g]} {RECEIPT_GRADE_WORD[g]}" for g in ("disk", "meter", "tool", "person") if kb[g]]
     proof = ("Every kept term was measured: " + ", ".join(how) + ".") if how else \
@@ -1618,14 +1638,19 @@ def _receipt_headline(k: Mapping[str, Any]) -> Tuple[str, str]:
 
 def _receipt_chips(k: Mapping[str, Any]) -> str:
     items = [("kept", f"Kept as agreed {k['kept']}"), ("held", f"Held {k['held']}"),
-             ("changed", f"Changed {k['changed']}"), ("lost", f"Lost {k['lost']}"),
-             ("not_proven", f"Not proven {k['not_proven']}")]
+             ("changed", f"Changed {k['changed']}"), ("lost", f"Lost {k['lost']}")]
+    if k["np"]["check_not_done"]:  # ASAG-496 (X91): two named states in place of one "not proven"
+        items.append(("not_proven", f"Check not done {k['np']['check_not_done']}"))
+    if k["np"]["no_evidence"]:
+        items.append(("not_proven", f"No evidence of a check {k['np']['no_evidence']}"))
     return "".join(f'<li class="chip {c}">{_esc(t)}</li>' for c, t in items)
 
 
 def _receipt_bar(k: Mapping[str, Any], cls: str = "vbar") -> str:
+    def word(v: str, n: int) -> str:
+        return f"{n} {RECEIPT_WORD[v]}" if v != "not_proven" else ", ".join(_np_words(k))
     segs = [(v, k[v]) for v in ("kept", "changed", "lost", "not_proven") if k[v]]
-    label = f"{k['n']} terms agreed: " + ", ".join(f"{n} {RECEIPT_WORD[v]}" for v, n in segs)
+    label = f"{k['n']} terms agreed: " + ", ".join(word(v, n) for v, n in segs)
     inner = "".join(f'<span class="seg {v}" style="flex:{n}"></span>' for v, n in segs)
     return f'<div class="{cls}" role="img" aria-label="{_esc(label)}">{inner}</div>'
 
@@ -1642,7 +1667,11 @@ def _receipt_grade_strip(k: Mapping[str, Any]) -> str:
 
 
 def _receipt_verdict_cell(r: Mapping[str, Any]) -> str:
-    w = "kept after a hold" if r.get("after_hold") else RECEIPT_WORD[r["verdict"]]
+    from .outcome import np_state  # noqa: PLC0415 (loaded late to keep imports acyclic)
+    if r["verdict"] == "not_proven":  # ASAG-496 (X91, H83): the named state, never a bare "not proven"
+        w = np_state(r.get("reason"))
+    else:
+        w = "kept after a hold" if r.get("after_hold") else RECEIPT_WORD[r["verdict"]]
     extra = ""
     if r["verdict"] in ("changed", "lost"):
         extra = (f'<span class="then">held before {_esc(r.get("effect") or "it took effect")}</span>' if r.get("held")
@@ -1765,7 +1794,8 @@ RECEIPT_READER = ('<aside class="reader" aria-labelledby="rd"><h2 id="rd">What i
                   "<p>A receipt from As-Agreed. Before the work started, a person confirmed the terms an AI agent "
                   "owed. At every hand-off, code checked each term against what arrived: on disk, by a meter, or "
                   "in a tool's result. Where only the agent's own words say a term arrived, this page says "
-                  "<b>not proven</b>. Nobody graded the work.</p>"
+                  "<b>check not done</b>; where nothing admissible shows a check ran, it says <b>no evidence of "
+                  "a check</b>. Nobody graded the work.</p>"
                   "<p><b>Run your next order this way: start from these terms.</b> In Claude Code: <code>claude "
                   "plugin marketplace add as-agreed/as-agreed</code> then <code>claude plugin install "
                   "as-agreed@as-agreed</code>. In Python: <code>python3 -m pip install as-agreed</code>. Open "
@@ -1880,10 +1910,14 @@ def receipt_card(fx: Mapping[str, Any]) -> str:
     k = receipt_counts(fx["rows"])
     big, sub = _receipt_headline(k)
     leg = [f'<span class="kept">Kept as agreed {k["kept"]}</span>']
-    for key, cls, w in (("held", "changed", "Held"), ("changed", "changed", "Changed"), ("lost", "lost", "Lost"),
-                        ("not_proven", "np", "Not proven")):
+    for key, cls, w in (("held", "changed", "Held"), ("changed", "changed", "Changed"), ("lost", "lost", "Lost")):
         if k[key]:
             leg.append(f'<span class="{cls}">{w} {k[key]}</span>')
+    a, b = k["np"]["check_not_done"], k["np"]["no_evidence"]  # ASAG-496 (X91): the legend splits the states
+    if a:
+        leg.append(f'<span class="np">Check{"s" if a != 1 else ""} not done {a}</span>')
+    if b:
+        leg.append(f'<span class="np">No evidence of a check {b}</span>')
     ex = '<div class="ex">Example · invented</div>' if fx.get("example") else ""
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><style>{RECEIPT_CARD_CSS}</style>'
             f'</head><body><div class="c">{ex}<div class="top">As-Agreed · receipt</div><h1>{_esc(big)}</h1>'
