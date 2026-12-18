@@ -36,3 +36,4 @@ drift first seen: phone-check acceptance_criteria.phone DROPPED at commit#1@1
 recall: not measured (no labelled sample given to this report)
 min_words 3
 report: ledger.jsonl, counts.csv, flow.svg written to <out>    code 1    (<t> s)
+If this was useful: star github.com/as-agreed/as-agreed
