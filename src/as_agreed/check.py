@@ -277,7 +277,21 @@ def check_link(outputs: Any, agreed: AsAgreed, *, run_id: str, link_id: str, ts:
     due = Due(binding, agreed) if binding is not None else None
     # under a binding a missing key is first read as not addressed; the due list then makes it DROPPED where owed
     declared = Declared(outputs, delivered=delivered, on_missing_key="undeclared" if due else on_missing_key)
-    asked_state = Declared(asked, on_missing_key="undeclared") if asked is not None else None
+    asked_state = None
+    if asked is not None:
+        # ASAG-506 (X93, A7): an ask may carry a benign argument named like the library's own `commitments` key
+        # (an export habit, not a commitments list); it must never kill the whole reconcile, so it is dropped and
+        # the rest of the ask is read. Only the ask is lenient: a step's outputs keep the strict rule.
+        try:
+            asked_state = Declared(asked, on_missing_key="undeclared")
+        except ValueError:
+            shallow = dict(asked) if isinstance(asked, Mapping) else None
+            if isinstance(shallow, dict):
+                shallow.pop("commitments", None)
+            try:
+                asked_state = Declared(shallow, on_missing_key="undeclared") if shallow is not None else None
+            except ValueError:
+                asked_state = None
     ids = {c.commitment_id for c in agreed.commitments}
     verdicts: List[Verdict] = []
     failures: List[dict] = []

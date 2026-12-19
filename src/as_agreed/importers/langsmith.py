@@ -160,8 +160,10 @@ def to_node(r: Dict[str, Any], key: Tuple[Any, ...]) -> Node:
     text, mapping, dotted = text_of(outputs) if not empty(outputs) else ("", None, False)
     if empty(outputs) and status == "error" and error:
         text = "error: " + next(ln.strip() for ln in error.splitlines() if ln.strip())
-    # ASAG-496 (X87, H79): a tool run's inputs are the arguments it was asked; kept beside what it returned
-    asked = inputs if isinstance(inputs, dict) and str(r.get("run_type") or "").lower() == "tool" else None
+    # ASAG-496 (X87, H79): a tool run's inputs are the arguments it was asked; kept beside what it returned.
+    # ASAG-506 (X93, A9/A9b): a chain-typed run carries them the same way — the type is the tracing system's
+    # spelling, the arguments are what the tool was asked
+    asked = inputs if isinstance(inputs, dict) and str(r.get("run_type") or "").lower() in ("tool", "chain") else None
     return Node(id=str(r["id"]), parent=str(r["parent_run_id"]) if not empty(r.get("parent_run_id")) else None,
                 name=str(r.get("name") or ""), kind=str(r.get("run_type") or "run").lower(),
                 start=when(r.get("start_time")), end=when(r.get("end_time")), line=r.get("start_time"), order=key,

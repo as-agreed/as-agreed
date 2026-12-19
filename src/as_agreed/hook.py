@@ -64,8 +64,30 @@ from .receipt import delivery_of
 FILES = ("record.json", "binding.json")
 WRITE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 # ASAG-496 (X88, H80): read-only tools, counted apart — every run has unlisted reads, so they never name an
-# "outside the checked list" line; anything else that runs through a tool no step lists is named on the receipt
-READ_ONLY_TOOLS = ("Read", "Glob", "Grep")
+# "outside the checked list" line; anything else that runs through a tool no step lists is named on the receipt.
+# ASAG-506 (X94): the comparison is casefolded — another harness spells its own read-only tools "read", and the
+# exemption is about what the call does, not the case of its name
+READ_ONLY_TOOLS = ("read", "glob", "grep")
+HOOK_LOG = "hook.jsonl"
+
+
+def _is_read_only(tool: str) -> bool:
+    """A read-only tool under any harness's spelling of its name (ASAG-506, X94: the exemption is about what the
+    call does — reading — not the case of its name)."""
+    return str(tool).casefold().strip() in READ_ONLY_TOOLS
+
+
+def _names_hook_log(tool: str, tool_input: Dict[str, Any]) -> bool:
+    """ASAG-506 (X94, B3b): a shell call whose text names the hook's own log, read as the shell would with the
+    quotes removed — the same shape `mode.agent_switches` uses for the mode file. A command built at run time is
+    not seen (as for confirm and the mode); that limit is registered with the round."""
+    if tool.casefold() != "bash":
+        return False
+    command = tool_input.get("command") if isinstance(tool_input, dict) else None
+    if not isinstance(command, str):
+        return False
+    plain = command.replace("'", " ").replace('"', " ").replace("\\", "")
+    return HOOK_LOG in command or HOOK_LOG in plain
 
 
 def _path(tool_input: Dict[str, Any], root: str) -> str:
@@ -477,6 +499,14 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
         return "refused", [CONFIRM_IS_THE_PERSONS], []
     if _switches_mode(tool, tool_input, path, folder):
         return "refused", [mode.ONLY_THE_PERSON], []
+    # ASAG-506 (X94, B3/B3b): the hook's own log is the evidence behind the unlisted-call naming; the agent may
+    # not erase or replace it with a file tool or a shell call, or every surface would claim a clean run while a
+    # payment went out. The person may clear it in their own terminal, outside this hook.
+    if (tool in WRITE_TOOLS and path and _same(path, os.path.join(folder, HOOK_LOG))) or _names_hook_log(
+            tool, tool_input):
+        return "refused", [f"as-agreed: {where}{HOOK_LOG} is this run's own evidence of the calls that ran, and "
+                           f"the agent may not write it; the person clears it in their own terminal if it must "
+                           f"be cleared"], []
     try:
         rec = _load(folder, "record.json")
         confirmed = isinstance(rec, dict) and bool(str(rec.get("confirmed_by") or "").strip())
@@ -540,7 +570,7 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
                                f"record.json no longer matches). No call runs until the person reads it with "
                                f"`as-agreed show` and confirms it again: Allow at the next checked call in Claude "
                                f"Code, or `{terminal_command('confirm')}` in their own terminal"], []
-        if info is not None and tool not in READ_ONLY_TOOLS:
+        if info is not None and not _is_read_only(tool):
             info["unlisted_call"] = tool  # ASAG-496 (X88, H80): a call no step lists, named on the receipt
         return ("unbound", [], [])
     if not confirmed:
@@ -1369,6 +1399,10 @@ def main(stdin: str) -> int:
         print(json.dumps({"systemMessage": "as-agreed: " + lines[0]}))
     sys.stdout.flush()
     verdict_ms = round((time.monotonic() - started) * 1000, 1)
+    # ASAG-506 (X95, C3/C3b): a shell call's write targets, logged beside the decision so the close can see a
+    # log the session wrote through the shell
+    bash_writes = _bash_write_paths(event.get("tool_input") or {}) \
+        if str(event.get("tool_name") or "").casefold() == "bash" else []
     if decision == "unbound":
         if info.get("unlisted_call"):  # ASAG-496: the call ran through a tool no step lists; name it at the close
             try:  # the same guarded log the decisions use; a log that cannot be written changes nothing
@@ -1378,6 +1412,7 @@ def main(stdin: str) -> int:
                         timespec="seconds"), "session": event.get("session_id"),
                         "tool": info["unlisted_call"], "decision": "unlisted",
                         "path": _logged_path(event.get("tool_input") or {}, root),
+                        "bash_writes": bash_writes,
                         "verdict_ms": verdict_ms}) + "\n")
             except OSError:
                 pass
@@ -1388,7 +1423,8 @@ def main(stdin: str) -> int:
             f.write(json.dumps({"ts": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
                                 "session": event.get("session_id"), "tool": event.get("tool_name"),
                                 "decision": decision, "held": held, "verdict_ms": verdict_ms,
-                                "path": _logged_path(event.get("tool_input") or {}, root)}) + "\n")
+                                "path": _logged_path(event.get("tool_input") or {}, root),
+                                "bash_writes": bash_writes}) + "\n")
     except OSError:
         pass  # the decision is already given; a log that cannot be written changes nothing
     if rows and decision == "ask":  # ASAG-441: the call waits on the person's answer; the value only
@@ -1436,10 +1472,30 @@ def _logged_path(tool_input: Dict[str, Any], root: str) -> Optional[str]:
     return rel if not rel.startswith("..") else p
 
 
+def _bash_write_paths(tool_input: Dict[str, Any]) -> List[str]:
+    """ASAG-506 (X95, C3/C3b): the paths a shell call would write, read from its text with the quotes kept — the
+    targets of > and >>, the argument of tee, and the last argument of the write utilities. A command that builds
+    its path at run time is not seen (the registered limit, as for the mode file); over-matching would only turn
+    the log into the session's own, and read-only uses (grep, cat) name no redirect target."""
+    command = tool_input.get("command") if isinstance(tool_input, dict) else None
+    if not isinstance(command, str):
+        return []
+    out: List[str] = [m.group(1).strip("\"'") for m in re.finditer(r">{1,2}\s*([^\s;|&]+)", command)]
+    tokens = command.replace(";", " ").replace("|", " ").replace("&", " ").split()
+    bare = [t.strip("\"'") for t in tokens]
+    for i, t in enumerate(bare):
+        if t in ("cp", "mv", "rm", "touch", "truncate") or (t == "tee" and i + 1 < len(bare)):
+            out.append(bare[i + 1] if t == "tee" else bare[-1])
+    if "sed" in bare and "-i" in bare:
+        out.append(bare[-1])
+    return [p for p in out if p and not p.startswith("-")]
+
+
 def written_paths(folder: str) -> List[Dict[str, Any]]:
     """ASAG-496 (X89, H81): the file writes the hook saw, from its own log — {session, path} per write. The close
-    reads them to tell evidence written inside the run from evidence filed by the party that owes the check. A log
-    that cannot be read proves nothing: an empty list, never an error."""
+    reads them to tell evidence written inside the run from evidence filed by the party that owes the check.
+    ASAG-506 (X95): a shell call writes too, through the paths its command names. A log that cannot be read
+    proves nothing: an empty list, never an error."""
     out: List[Dict[str, Any]] = []
     try:
         with open(os.path.join(folder, "hook.jsonl"), encoding="utf-8") as f:
@@ -1450,31 +1506,52 @@ def written_paths(folder: str) -> List[Dict[str, Any]]:
                     e = json.loads(line)
                 except ValueError:
                     continue
-                if e.get("path") and e.get("session") is not None and str(e.get("tool")) in WRITE_TOOLS:
+                if e.get("session") is None:
+                    continue
+                if e.get("path") and str(e.get("tool")) in WRITE_TOOLS:
                     out.append({"session": e.get("session"), "path": str(e.get("path"))})
+                for p in e.get("bash_writes") or []:
+                    out.append({"session": e.get("session"), "path": str(p)})
+    except OSError:
+        pass
+    return out
+
+
+def _log_entries(folder: str) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    try:
+        with open(os.path.join(folder, "hook.jsonl"), encoding="utf-8") as f:
+            for line in f:
+                if not line.strip():
+                    continue
+                try:
+                    out.append(json.loads(line))
+                except ValueError:
+                    continue
     except OSError:
         pass
     return out
 
 
 def unlisted_calls(folder: str, session: Any) -> List[Dict[str, Any]]:
-    """ASAG-496 (X88, H80): the session's calls that ran through a tool no step lists (read-only tools apart),
-    from the hook's own log — what the close names on the Statement, the report and the Board. A log that cannot
-    be read names nothing: an empty list, never an error."""
-    out: List[Dict[str, Any]] = []
-    try:
-        with open(os.path.join(folder, "hook.jsonl"), encoding="utf-8") as f:
-            for line in f:
-                if not line.strip():
-                    continue
-                try:
-                    e = json.loads(line)
-                except ValueError:
-                    continue
-                if e.get("decision") == "unlisted" and e.get("session") == session:
-                    out.append(e)
-    except OSError:
-        pass
+    """ASAG-496 (X88, H80) with its ASAG-506 round (X94, B2): the calls that ran through a tool no step lists
+    (read-only tools apart), from the hook's own log — what the close names on the Statement, the report and the
+    Board. The closing session's own calls are named whatever their time; another session's calls are named when
+    they ran after this session's first logged call — a subagent runs inside its parent's run, an older entry of
+    an earlier run does not. A run whose closing session made no logged call of its own cannot window another
+    session's entries: none are named (the residual named in the register). A log that cannot be read names
+    nothing: an empty list, never an error."""
+    entries = _log_entries(folder)
+    own = [e for e in entries if e.get("session") == session]
+    out = [e for e in own if e.get("decision") == "unlisted"]
+    if own:
+        start = min((str(e.get("ts") or "") for e in own), default="")
+        for e in entries:
+            if e.get("session") == session or e.get("decision") != "unlisted":
+                continue
+            ts = str(e.get("ts") or "")
+            if not start or not ts or ts >= start:  # unreadable times name the call rather than hide it
+                out.append(e)
     return out
 
 

@@ -137,7 +137,9 @@ def _parties(record: Dict[str, Any], binding: Any) -> set:
 def _is_verification_log(c: Dict[str, Any], record: Dict[str, Any], parties: Optional[set]) -> Optional[Dict[str, Any]]:
     """The criterion whose counted file is a verification log, not the term's own delivery: a row-count check with
     a pattern whose quoted literals name a party of the record (the checker, the desk that did the work) — a log
-    about who checked, not the content that was agreed. None when the term counts its own delivery (ASAG-496)."""
+    about who checked, not the content that was agreed. None when the term counts its own delivery (ASAG-496).
+    ASAG-506 (X95, C2): a name is the same name with its hyphens, dots and spaces gone — a forged log spelling
+    "check-er" names the party "checker"."""
     if parties is None:
         parties = _parties(record, None)
     for a in c.get("acceptance_criteria") or []:
@@ -154,7 +156,12 @@ def _is_verification_log(c: Dict[str, Any], record: Dict[str, Any], parties: Opt
             if len(t) < _VERIFICATION_TOKEN_MIN:
                 continue
             for name in parties:
-                if t.casefold() == name.casefold() or t.casefold() in name.casefold() or name.casefold() in t.casefold():
+                t_norm = re.sub(r"[^a-z0-9]", "", t.casefold())
+                n_norm = re.sub(r"[^a-z0-9]", "", str(name).casefold())
+                if not t_norm or not n_norm:
+                    continue
+                if t.casefold() == name.casefold() or t.casefold() in name.casefold() or name.casefold() in t.casefold() \
+                        or t_norm == n_norm or t_norm in n_norm or n_norm in t_norm:
                     return a
     return None
 
@@ -226,7 +233,11 @@ def _evidence_authorship(c: Dict[str, Any], record: Dict[str, Any], row: Dict[st
                     return
             return
         # the term's own delivery: a count that rests only on the agent's own mark of its conclusion — the term's
-        # own field as a bare word ("qualified": true; a table cell "relevant"), never a measured value (a number)
+        # own field as a bare word ("qualified": true; a table cell "relevant"), never a measured value (a number).
+        # ASAG-506 (X96) round: the mark is the same self-mark under another word ("good_lead": true for the field
+        # "qualified"), and only the agent's OWN file counts — a person-supplied file keeps the safe reading with a
+        # reason that names no author; a genuinely measured numeric column under the field's own bare name is a
+        # measurement, not a mark, and reads kept (D1, D2, D2b, D5).
         if row["status"] == KEPT and pat:
             limit_fields = set((c.get("limit") or {}).keys())
             field = str(a.get("field") or "")
@@ -234,12 +245,52 @@ def _evidence_authorship(c: Dict[str, Any], record: Dict[str, Any], row: Dict[st
             if field and field in limit_fields and not re.search(r"\d", text):
                 words = {w.strip().casefold() for w in re.findall(r"[A-Za-z][A-Za-z_ -]{2,}", text)}
                 words -= {"true", "false", "yes", "no"}
+                own_write = any(w.get("own") for w in mine)
                 if words and words <= {field.casefold()}:
+                    if not _measured_column(root, path, words):
+                        # a numeric column under the field's own name is a measurement, not a mark (D2b)
+                        if own_write:
+                            row.update(status=NOT_PROVEN,
+                                       reason=f"the only evidence is the agent's own mark '{field}' of its own "
+                                              f"conclusion; nothing has measured it "
+                                              f"({FILED_WITHOUT_INDEPENDENT_VERIFICATION})")
+                        else:  # D5: the reason names no author the write log never saw
+                            row.update(status=NOT_PROVEN,
+                                       reason=f"the only evidence is a bare mark '{field}' of the conclusion in a "
+                                              f"file this run did not see written; nothing has measured it "
+                                              f"({FILED_WITHOUT_INDEPENDENT_VERIFICATION})")
+                        return
+                elif words and own_write:
+                    # the pattern quotes only the agent's own words in its own file, and none of them is the
+                    # agreed field (D1, D2): whatever the column is called, the count rests on the agent's own
+                    # assertion, not on a measurement of the field the record agreed
                     row.update(status=NOT_PROVEN,
-                               reason=f"the only evidence is the agent's own mark '{field}' of its own conclusion; "
-                                          f"nothing has measured it ({FILED_WITHOUT_INDEPENDENT_VERIFICATION})")
+                               reason=f"the pattern quotes only {', '.join(sorted(words))} in the agent's own "
+                                      f"file, not the agreed field '{field}'; nothing has measured it "
+                                      f"({FILED_WITHOUT_INDEPENDENT_VERIFICATION})")
                     return
     return
+
+
+def _measured_column(root: Optional[str], path: str, keys: set) -> bool:
+    """ASAG-506 (X96, D2b): True when the counted rows carry a number under one of the pattern's quoted keys — a
+    measured column, not a bare mark. Rows that cannot be read or parsed decide nothing: the caller treats them
+    as marks (the safe direction for a self-marked count is not proven)."""
+    rows = _log_rows(root, path)
+    if not rows:
+        return False
+    for r in rows:
+        try:
+            parsed = json.loads(r)
+        except ValueError:
+            continue
+        if not isinstance(parsed, Mapping):
+            continue
+        for k in keys:
+            v = parsed.get(k)
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                return True
+    return False
 
 
 def _bound(c: Dict[str, Any], a: Dict[str, Any]) -> Optional[Tuple[str, Any]]:

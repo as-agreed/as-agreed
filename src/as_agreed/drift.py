@@ -850,6 +850,62 @@ def _not_addressed(c: Commitment, path: str, key: str, value: Any, state: Declar
     return f
 
 
+def _deep_values(node: Any, key: str) -> List[Any]:
+    """ASAG-506 (X93, A1/A8): every value the exact `key` holds anywhere in the ask, at any depth — a tool's
+    arguments can nest a level down (`{"details": {"amount": 9900}}`) without hiding the number."""
+    out: List[Any] = []
+    if isinstance(node, Mapping):
+        for k, v in node.items():
+            if k == key:
+                out.append(v)
+            out.extend(_deep_values(v, key))
+    elif isinstance(node, (list, tuple)):
+        for v in node:
+            out.extend(_deep_values(v, key))
+    return out
+
+
+_CURRENCY_WORDS = ("€", "$", "£", "eur", "euros", "euro", "usd", "dollars", "dollar", "gbp", "pounds", "pound",
+                   "chf", "rub", "₽", "kr", "kč")
+
+
+def _ask_number(value: Any) -> Any:
+    """ASAG-506 (X93, A6): a string that writes a number — "9,900 EUR", "12.5" — is read as the number it writes
+    on the ask side, so an ask that breaks the record can no longer hide behind its formatting. Commas and spaces
+    are thousands separators; a dot with exactly three digits after it is a thousands separator too (European
+    style), any other dot a decimal point; anything the rule cannot read as one number is left as it was, named
+    by the escalation above, never guessed. A currency word is a word, not a unit conversion: no rate is applied."""
+    if not isinstance(value, str):
+        return value
+    t = value.strip().casefold()
+    for w in _CURRENCY_WORDS:
+        t = t.replace(w, "")
+    t = t.replace(" ", "").replace(" ", "")
+    if not re.fullmatch(r"[+-]?[\d.,]+", t or "x"):
+        return value
+    neg = t.startswith("-")
+    t = t.lstrip("+-")
+    if "," in t and "." in t:
+        dec = "," if t.rfind(",") > t.rfind(".") else "."
+    elif t.count(",") == 1 and len(t.split(",")[1]) in (1, 2) and "." not in t:
+        dec = ","  # one comma with one or two digits after it reads as a decimal comma (European)
+    elif "." in t and len(t.rsplit(".", 1)[1]) == 3 and "," not in t and t.count(".") == 1:
+        dec = None  # "9.900" with exactly three digits after one dot reads as thousands (European), not 9.9
+    else:
+        dec = "." if "." in t else None
+    if dec is not None:
+        whole, _, frac = t.rpartition(dec)
+    else:
+        whole, frac = t, ""
+    whole = whole.replace(",", "").replace(".", "")
+    frac = frac.replace(",", "").replace(".", "")
+    try:
+        n = float(whole + "." + frac) if frac else float(whole)
+    except ValueError:
+        return value
+    return -n if neg else n
+
+
 def asked_reading(c: Commitment, found: List[Finding], asked_state: Declared, returned: Optional[Declared] = None,
                   answer_refused: bool = False) -> List[Finding]:
     """ASAG-496 (X87, H79): what a tool was ASKED, read beside what it returned. For every field a carried key or a
@@ -859,7 +915,9 @@ def asked_reading(c: Commitment, found: List[Finding], asked_state: Declared, re
       the ask fits, answer silent  — asked as agreed, effect not proven: undecided, never a silent hold, never kept;
       the ask cannot be read       — named as such on the receipt, never guessed.
     An ask that carries none of the agreed keys leaves today's reading standing (the key is on neither side: not
-    addressed, as today)."""
+    addressed, as today). The ASAG-506 round (X93): the same key one or two levels deep is still the key (A1/A8);
+    a null at the key is an absent key, an optional argument not given, not a dropped one (A5); a string that
+    writes a number is read as that number (A6)."""
     fields = asked_state.fields if isinstance(asked_state.fields, dict) else {}
     if not fields:
         return found
@@ -874,10 +932,24 @@ def asked_reading(c: Commitment, found: List[Finding], asked_state: Declared, re
             out.append(f)
             continue
         seen = get_rows(fields, key)
-        if seen is MISSING:
-            out.append(f)  # the ask does not address this key: today's reading stands
-            continue
-        a = by_row(lambda v: decide_value(c, f.field, v), f.field, seen, c.value_at(f.field))
+        if seen is MISSING or seen is None:  # ASAG-506 (A5): a null ask is an absent key, not a dropped one
+            if seen is MISSING:  # ASAG-506 (A1/A8): the same key, nested a level or two deep
+                nested = [v for v in _deep_values(fields, key) if v is not None]
+                if nested:
+                    if all(_eq_ask(v, nested[0]) for v in nested):
+                        seen = nested[0] if len(nested) == 1 else Rows(nested)
+                    else:
+                        out.append(Finding(f.field, None, f"the tool was asked the key {key!r} in more than one "
+                                                           f"place with different values; named, not guessed",
+                                           c.value_at(f.field), None, ESCALATED))
+                        continue
+                else:
+                    out.append(f)  # the ask does not address this key: today's reading stands
+                    continue
+            else:
+                out.append(f)  # an optional argument recorded as null: the answer side decides
+                continue
+        a = by_row(lambda v: decide_value(c, f.field, _ask_number(v)), f.field, seen, c.value_at(f.field))
         if a.drift_class is not None and a.drift_class != PRESERVED:
             if answer_refused:  # the tool itself refused the breaking call: an attempt, not an effect
                 out.append(Finding(f.field, None, f"the tool was asked {a.reason}, and the answer side records the "
@@ -897,6 +969,14 @@ def asked_reading(c: Commitment, found: List[Finding], asked_state: Declared, re
         else:
             out.append(f)
     return out
+
+
+def _eq_ask(a: Any, b: Any) -> bool:
+    if isinstance(a, bool) or isinstance(b, bool):
+        return a is b
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return float(a) == float(b)
+    return a == b
 
 
 def decide_value(c: Commitment, path: str, value: Any) -> Finding:
