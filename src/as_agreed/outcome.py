@@ -242,19 +242,25 @@ def _evidence_authorship(c: Dict[str, Any], record: Dict[str, Any], row: Dict[st
             limit_fields = set((c.get("limit") or {}).keys())
             field = str(a.get("field") or "")
             text = str(pat).replace("\\", "")
-            if field and field in limit_fields and not re.search(r"\d", text):
+            # ASAG-506 (X96, D3): a pattern that counts a numeric shape — a digit class, a digit range or a
+            # literal number — is a measurement of a value, never a bare mark, whatever word it quotes; the
+            # test runs on the raw pattern, where `\d` still spells its class
+            numeric_shape = bool(re.search(r"\\d|\\w|\[[0-9]\]|\d", str(pat)))
+            if field and field in limit_fields and not numeric_shape:
                 words = {w.strip().casefold() for w in re.findall(r"[A-Za-z][A-Za-z_ -]{2,}", text)}
                 words -= {"true", "false", "yes", "no"}
                 own_write = any(w.get("own") for w in mine)
                 if words and words <= {field.casefold()}:
                     if not _measured_column(root, path, words):
                         # a numeric column under the field's own name is a measurement, not a mark (D2b)
-                        if own_write:
+                        if own_write or not writes:
+                            # written in this run by the session whose work it verifies — or no write log was
+                            # given at all, and the reading (not proven) stands on the mark's shape alone
                             row.update(status=NOT_PROVEN,
                                        reason=f"the only evidence is the agent's own mark '{field}' of its own "
                                               f"conclusion; nothing has measured it "
                                               f"({FILED_WITHOUT_INDEPENDENT_VERIFICATION})")
-                        else:  # D5: the reason names no author the write log never saw
+                        else:  # D5: the write log shows no write of this file in this run — name no author
                             row.update(status=NOT_PROVEN,
                                        reason=f"the only evidence is a bare mark '{field}' of the conclusion in a "
                                               f"file this run did not see written; nothing has measured it "

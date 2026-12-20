@@ -50,6 +50,7 @@ import datetime
 import fnmatch
 import json
 import os
+import re
 import sys
 import time
 import unicodedata

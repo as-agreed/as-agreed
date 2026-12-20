@@ -916,7 +916,7 @@ def asked_reading(c: Commitment, found: List[Finding], asked_state: Declared, re
       the ask cannot be read       — named as such on the receipt, never guessed.
     An ask that carries none of the agreed keys leaves today's reading standing (the key is on neither side: not
     addressed, as today). The ASAG-506 round (X93): the same key one or two levels deep is still the key (A1/A8);
-    a null at the key is an absent key, an optional argument not given, not a dropped one (A5); a string that
+    a null at the key is an optional argument not given, so the answer side decides (A5); a string that
     writes a number is read as that number (A6)."""
     fields = asked_state.fields if isinstance(asked_state.fields, dict) else {}
     if not fields:
@@ -932,7 +932,7 @@ def asked_reading(c: Commitment, found: List[Finding], asked_state: Declared, re
             out.append(f)
             continue
         seen = get_rows(fields, key)
-        if seen is MISSING or seen is None:  # ASAG-506 (A5): a null ask is an absent key, not a dropped one
+        if seen is MISSING or seen is None:  # ASAG-506 (A5): a null ask is an argument not given
             if seen is MISSING:  # ASAG-506 (A1/A8): the same key, nested a level or two deep
                 nested = [v for v in _deep_values(fields, key) if v is not None]
                 if nested:

@@ -1,6 +1,7 @@
 """The plain-Python adapter (SPEC §5.2, first column): no engine, a local ledger, a raised hold."""
 from __future__ import annotations
 
+import json
 import os
 import time
 import uuid
@@ -37,6 +38,13 @@ class PlainAdapter(Adapter):
         self.pipeline = pipeline or "default"
         self.sink = sink if sink is not None else LocalDestination(os.path.join(self.run_dir, "ledger.jsonl"))
         self.binding = Binding("plain", _code_of, _is_hold, lambda s: s.reopen(), DriftHold)
+        # ASAG-506 (X97): the ledger is read once and appended to after that. The core asks for the run's records
+        # at every step (history, first_changed, the gate's earlier losses, the flag); re-reading and re-parsing
+        # the whole file at each of those reads made reconcile quadratic in the run's steps — 133 steps held no
+        # verdict for six minutes (orders/ASAG-496/bug-reconcile-133-steps.md). Within one adapter the file is
+        # append-only, so the cached list is exactly what a fresh read returns; `reopen` builds a fresh adapter
+        # with a fresh cache.
+        self._rows: Optional[List[dict]] = None
 
     # hooks
     def context(self, step: str, args: tuple, kwargs: dict, *, agreed: Any, policy: Any,
@@ -58,10 +66,16 @@ class PlainAdapter(Adapter):
 
     def record(self, record: dict) -> None:
         self.sink.append(record)
+        if self._rows is not None:  # ASAG-506 (X97): append to the cache, never re-read the file for it
+            # a frozen copy, as the sink keeps: a later in-memory change to the object handed here must not
+            # reach the run's rows (the reference is guarded against its own registration, test_integrity)
+            self._rows.append(json.loads(json.dumps(record, ensure_ascii=False)))
 
     def records(self, run_id: Optional[str] = None) -> List[dict]:
         rid = run_id or self.run_id
-        return [r for r in self.sink.read() if r.get("run_id") == rid]
+        if self._rows is None:  # read once; the cache and the file agree while both are only appended to
+            self._rows = self.sink.read()
+        return [r for r in self._rows if r.get("run_id") == rid]
 
     def raise_hold(self, ctx: StepContext, hold: Any) -> Any:
         raise DriftHold(list(hold.lines), hold, ctx.outcome)

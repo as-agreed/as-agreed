@@ -456,6 +456,14 @@ class AuthorshipRound2(Base):
         terms = self._scout(rec, SCOUT_BIND, BARE)
         self.assertEqual(terms["qualified-leads"]["status"], "not proven", "today's own-field rule stands")
 
+    def test_d3_numeric_class_pattern_still_kept(self):
+        # X90's anchor: a pattern counting a numeric shape is a measurement, whatever word it quotes
+        rec = scout_record(r'"score": \d+', "rows with a score")
+        terms = self._scout(rec, SCOUT_BIND,
+                            "".join(json.dumps({"name": f"Organization {i + 1}", "score": 7}) + "\n"
+                                    for i in range(19)))
+        self.assertEqual(terms["qualified-leads"]["status"], "kept")
+
     def test_d4_own_words_grade_still_kept(self):
         rec = scout_record(r'"qualified": true', "rows marked qualified", grade="the agent's own words")
         terms = self._scout(rec, SCOUT_BIND, BARE)
@@ -470,7 +478,7 @@ class AuthorshipRound2(Base):
         reason = terms["qualified-leads"].get("reason") or ""
         self.assertNotIn("the agent's own", reason,
                          "a file this run never saw written may not be blamed on the agent")
-        self.assertIn("did not see the file written", reason)
+        self.assertIn("did not see written", reason)
 
 
 # ------------------------------------------------------------------ reconcile: the timing test
