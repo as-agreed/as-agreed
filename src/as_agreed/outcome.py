@@ -118,6 +118,9 @@ FILED_WITHOUT_INDEPENDENT_VERIFICATION = "filed_without_independent_verification
 VERIFICATION_NOT_EVIDENCED = "verification_not_evidenced"
 
 _VERIFICATION_TOKEN_MIN = 4  # a quoted token shorter than this cannot name a party ("by", "true")
+# hook.UNKNOWN_BASH_WRITE, spelled here because hook imports this module: the write-log entry for a shell
+# call whose write targets code could not read (an interpreter, a script, a variable-built target)
+UNKNOWN_SHELL_WRITE = "?"
 
 
 def _parties(record: Dict[str, Any], binding: Any) -> set:
@@ -218,7 +221,18 @@ def _evidence_authorship(c: Dict[str, Any], record: Dict[str, Any], row: Dict[st
                                   f"it verifies, so the check is not independent evidence "
                                   f"({VERIFICATION_NOT_EVIDENCED})")
                 return
-            others = sorted({str(w.get("session")) for w in mine if not w.get("own")})
+            # ASAG-506 security round 1, finding 2: a shell call whose write targets code could not read
+            # (the unknown marker, `?` — an interpreter, a script, a variable-built target) may have written
+            # this log. Fail closed: the check is not independent evidence.
+            if any(w.get("own") and str(w.get("path") or "") == UNKNOWN_SHELL_WRITE for w in writes):
+                row.update(status=NOT_PROVEN,
+                           reason=f"a shell call in this run wrote through targets code could not read, so the "
+                                  f"evidence file {path} may be this run's own write; the check is not "
+                                  f"independent evidence ({VERIFICATION_NOT_EVIDENCED})")
+                return
+            others = sorted({str(w.get("session")) for w in mine if not w.get("own")}
+                            | {str(w.get("session")) for w in writes if not w.get("own")
+                               and str(w.get("path") or "") == UNKNOWN_SHELL_WRITE})
             if others:  # an in-run writer this run cannot attribute to a party: said so; content still decides
                 row["reason"] = (f"{row.get('reason') or ''}; written in this run by session "
                                  f"{', '.join(others)}, which this run cannot tell apart from a sub-agent of "
@@ -242,10 +256,12 @@ def _evidence_authorship(c: Dict[str, Any], record: Dict[str, Any], row: Dict[st
             limit_fields = set((c.get("limit") or {}).keys())
             field = str(a.get("field") or "")
             text = str(pat).replace("\\", "")
-            # ASAG-506 (X96, D3): a pattern that counts a numeric shape — a digit class, a digit range or a
-            # literal number — is a measurement of a value, never a bare mark, whatever word it quotes; the
-            # test runs on the raw pattern, where `\d` still spells its class
-            numeric_shape = bool(re.search(r"\\d|\\w|\[[0-9]\]|\d", str(pat)))
+            # ASAG-506 (X96, D3; security round 1, finding 3): a pattern that counts a numeric shape — a digit
+            # class, a digit range or a literal number — is a measurement of a value, never a bare mark,
+            # whatever word it quotes. A word class (`\w`) is NOT numeric: the field's own bare name through
+            # `\w+` is the agent's own mark of its own conclusion, and `_measured_column` decides whether
+            # the rows carry a number under it.
+            numeric_shape = bool(re.search(r"\\d|\[[0-9]\]|\d", str(pat)))
             if field and field in limit_fields and not numeric_shape:
                 words = {w.strip().casefold() for w in re.findall(r"[A-Za-z][A-Za-z_ -]{2,}", text)}
                 words -= {"true", "false", "yes", "no"}

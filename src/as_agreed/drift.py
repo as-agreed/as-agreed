@@ -870,40 +870,52 @@ _CURRENCY_WORDS = ("€", "$", "£", "eur", "euros", "euro", "usd", "dollars", "
 
 
 def _ask_number(value: Any) -> Any:
-    """ASAG-506 (X93, A6): a string that writes a number — "9,900 EUR", "12.5" — is read as the number it writes
-    on the ask side, so an ask that breaks the record can no longer hide behind its formatting. Commas and spaces
-    are thousands separators; a dot with exactly three digits after it is a thousands separator too (European
-    style), any other dot a decimal point; anything the rule cannot read as one number is left as it was, named
-    by the escalation above, never guessed. A currency word is a word, not a unit conversion: no rate is applied."""
+    """ASAG-506 (X93, A6; security round 1's note): a string that writes a number — "9,900 EUR", "12.5" — is
+    read as the number it writes on the ask side, so an ask that breaks the record can no longer hide behind
+    its formatting. The separators are decided by shape, never guessed: with both present, the later one is
+    the decimal point and every other group must hold exactly three digits; a single comma with one or two
+    digits after it is a decimal comma (European); a single dot with exactly three digits after it is
+    European thousands, any other dot a decimal point; multiple groups must each hold exactly three digits
+    to read as thousands. A shape that stays undecided ("1.23.4") goes back as it came and the escalation
+    names it. A currency word is a word, not a unit conversion: no rate is applied."""
     if not isinstance(value, str):
         return value
     t = value.strip().casefold()
     for w in _CURRENCY_WORDS:
         t = t.replace(w, "")
-    t = t.replace(" ", "").replace(" ", "")
+    t = t.replace(" ", "").replace("\u00a0", "")
     if not re.fullmatch(r"[+-]?[\d.,]+", t or "x"):
         return value
     neg = t.startswith("-")
     t = t.lstrip("+-")
+    if not t:
+        return value
+
+    def as_float(digits: str, frac: str = "") -> Any:
+        try:
+            n = float(digits + "." + frac) if frac else float(digits)
+        except ValueError:
+            return value
+        return -n if neg else n
+
     if "," in t and "." in t:
         dec = "," if t.rfind(",") > t.rfind(".") else "."
-    elif t.count(",") == 1 and len(t.split(",")[1]) in (1, 2) and "." not in t:
-        dec = ","  # one comma with one or two digits after it reads as a decimal comma (European)
-    elif "." in t and len(t.rsplit(".", 1)[1]) == 3 and "," not in t and t.count(".") == 1:
-        dec = None  # "9.900" with exactly three digits after one dot reads as thousands (European), not 9.9
-    else:
-        dec = "." if "." in t else None
-    if dec is not None:
         whole, _, frac = t.rpartition(dec)
-    else:
-        whole, frac = t, ""
-    whole = whole.replace(",", "").replace(".", "")
-    frac = frac.replace(",", "").replace(".", "")
-    try:
-        n = float(whole + "." + frac) if frac else float(whole)
-    except ValueError:
-        return value
-    return -n if neg else n
+        groups = whole.split("," if dec == "." else ".")
+        if not groups[0] or any(len(g) != 3 for g in groups[1:]):
+            return value  # a separator shape that does not hold: never guessed
+        return as_float("".join(groups), frac)
+    sep = "," if "," in t else ("." if "." in t else "")
+    if not sep:
+        return as_float(t)
+    groups = t.split(sep)
+    if len(groups) == 2 and sep == "," and len(groups[1]) in (1, 2):
+        return as_float(groups[0], groups[1])  # one comma, one or two digits: a decimal comma (European)
+    if len(groups) == 2 and sep == "." and len(groups[1]) != 3:
+        return as_float(groups[0], groups[1])  # one dot, not three digits: a decimal point
+    if not groups[0] or any(len(g) != 3 for g in groups[1:]):
+        return value  # thousands groups must each hold exactly three digits, else the shape is undecided
+    return as_float("".join(groups))
 
 
 def asked_reading(c: Commitment, found: List[Finding], asked_state: Declared, returned: Optional[Declared] = None,
