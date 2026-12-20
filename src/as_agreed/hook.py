@@ -85,9 +85,10 @@ def _is_read_only(tool: str) -> bool:
 # direction; over-reading only turns a log into the session's own.
 UNKNOWN_BASH_WRITE = "?"
 _SHELL_SAFE = ("grep", "egrep", "fgrep", "rg", "cat", "more", "less", "head", "tail", "wc", "ls", "echo",
-               "printf", "find", "stat", "file", "diff", "sort", "uniq", "cut", "column", "pwd", "which",
+               "printf", "stat", "file", "diff", "sort", "uniq", "cut", "column", "pwd", "which",
                "type", "whoami", "date", "true", "false", "test", "basename", "dirname", "readlink", "du",
-               "df", "ps", "id", "groups", "hostname", "uname", "tty", "sleep", "env")
+               "df", "ps", "id", "groups", "hostname", "uname", "tty", "sleep")
+_SHELL_PREFIXES = ("env", "nohup", "nice", "time")  # runners: the command they run decides (security r2)
 _SHELL_WRITES = ("rm", "cp", "mv", "touch", "truncate", "install", "tee", "dd", "sed")
 
 
@@ -101,20 +102,38 @@ def _resolve_write(cwd: str, target: str) -> str:
 
 def _bash_write_analysis(command: str) -> Tuple[List[str], bool]:
     """(write targets, unknown?) for one shell command, read as the shell would: segments split on ;, |, &&,
-    ||; a redirect's target (`>`, `>>`, `>|`, `n>`) whatever the command is; the write utilities' target
-    arguments; a plain `cd` prefix resolving later relative targets. `unknown` says the targets cannot be
-    decided — an interpreter's code, a script, a variable-built or unparsable target — and the caller fails
-    closed on it. A command that builds its text at run time is still not seen (the registered limit)."""
+    || and newlines (security round 2); a redirect's target (`>`, `>>`, `>|`, `n>`) whatever the command is;
+    the write utilities' target arguments; a plain `cd` prefix resolving later relative targets; a prefix
+    runner (env, nohup, nice, time) skipped to the command it runs; a command substitution ($(), backticks)
+    or find's write flags (-delete, -exec, -fprint*) marking the segment unknown. `unknown` says the targets
+    cannot be decided — an interpreter's code, a script, a variable-built or unparsable target — and the
+    caller fails closed on it. A command that builds its text at run time is still not seen (the registered
+    limit)."""
     out: List[str] = []
     unknown = False
     cwd = ""
-    # `>|` (the clobber redirect) is not a pipe: its target belongs to the same segment
-    for seg in re.split(r"\s*(?:&&|\|\||(?<!>)[|]|[;&])\s*", command):
+    # `>|` (the clobber redirect) is not a pipe: its target belongs to the same segment. A newline separates
+    # commands exactly as ; does (security round 2: `echo ok\nrm <log>` erased the log undenied).
+    for seg in re.split(r"\s*(?:&&|\|\||(?<!>)[|]|[;&\n])\s*", command):
+        if "$(" in seg or "`" in seg:
+            unknown = True  # a command substitution runs code whose writes this reading cannot see
         tokens = seg.split()
         if not tokens:
             continue
         bare = [t.strip("\"'`(){};") for t in tokens]
+        while bare and bare[0].rsplit("/", 1)[-1].casefold() in _SHELL_PREFIXES:
+            bare = bare[1:]  # env/nohup/nice/time only run the next command; that command decides
+        if not bare:
+            unknown = True  # a runner with nothing after it: nothing to read
+            continue
         base = bare[0].rsplit("/", 1)[-1].casefold()
+        if base == "find":
+            # find's own flags write and delete (-delete, -exec, -fprint*): this reading cannot tell what
+            # they touch, so the segment reads unknown (security round 2)
+            if any(t in ("-delete", "-exec", "-execdir", "-ok", "-okdir") or t.startswith(
+                    ("-fprint", "-fprintf", "-fls")) for t in tokens):
+                unknown = True
+            continue
         if base == "cd":
             if len(bare) < 2 or "$" in bare[1] or "*" in bare[1] or "?" in bare[1]:
                 unknown = True  # the call went to a folder code cannot read
@@ -139,7 +158,20 @@ def _bash_write_analysis(command: str) -> Tuple[List[str], bool]:
             if base == "sed":
                 if not any(t == "-i" or t.startswith("-i") for t in bare[1:]):
                     continue  # sed without -i writes nothing
-                args = [args[-1]] if args else []  # the file is the last argument, the script never a target
+                # the script is the first non-option argument carrying the s/// shape, every argument after
+                # it a target (security round 2: `sed -i s/a/b/ f1 f2` writes both); a shape this reading
+                # cannot split marks the whole segment unknown rather than guessing which arguments write
+                script_seen, targets = False, []
+                for t in bare[1:]:
+                    if t.startswith("-"):
+                        continue
+                    if not script_seen and "/" in t and not t.endswith("/"):
+                        script_seen = True
+                        continue
+                    targets.append(t)
+                if not script_seen or not targets:
+                    unknown = True
+                args = targets
             if base in ("cp", "mv", "install") and args:
                 args = [args[-1]]  # the destination writes; the sources do not
             for t in args:
