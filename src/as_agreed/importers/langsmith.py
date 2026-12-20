@@ -160,8 +160,20 @@ def to_node(r: Dict[str, Any], key: Tuple[Any, ...]) -> Node:
     text, mapping, dotted = text_of(outputs) if not empty(outputs) else ("", None, False)
     if empty(outputs) and status == "error" and error:
         text = "error: " + next(ln.strip() for ln in error.splitlines() if ln.strip())
-    # ASAG-496 (X87, H79): a tool run's inputs are the arguments it was asked; kept beside what it returned
-    asked = inputs if isinstance(inputs, dict) and str(r.get("run_type") or "").lower() == "tool" else None
+    # ASAG-496 (X87, H79): a tool run's inputs are the arguments it was asked; kept beside what it returned.
+    # ASAG-506 (X93, A9/A9b): a chain-typed run carries them the same way — the type is the tracing system's
+    # spelling, the arguments are what the tool was asked — under two limits that keep an agent step's briefing
+    # out: the run must also have recorded an answer (a chain run with no answer is an unfinished step, not an
+    # effect-bearing call; the round-1 rule stays a tool-run rule), and its inputs must not be a briefing — the
+    # order text under one key, whatever the key is called (input, request, task) or the messages wrapper. A tool
+    # call typed chain whose only argument is one string is a named limit, like a renamed key.
+    rtype = str(r.get("run_type") or "").lower()
+    briefing = isinstance(inputs, dict) and (
+        any(k in inputs for k in ("input", "inputs", "messages", "prompt", "question", "query"))
+        or (len(inputs) == 1 and isinstance(next(iter(inputs.values())), str)))
+    keep_ask = isinstance(inputs, dict) and (rtype == "tool"
+                                             or (rtype == "chain" and not empty(outputs) and not briefing))
+    asked = inputs if keep_ask else None
     return Node(id=str(r["id"]), parent=str(r["parent_run_id"]) if not empty(r.get("parent_run_id")) else None,
                 name=str(r.get("name") or ""), kind=str(r.get("run_type") or "run").lower(),
                 start=when(r.get("start_time")), end=when(r.get("end_time")), line=r.get("start_time"), order=key,
