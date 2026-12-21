@@ -2,6 +2,8 @@
 
 As-Agreed checks each step of a LangGraph run against what was agreed. At the node that takes effect, a must term that changed stops the step before its effect. The graph goes to the node you name instead.
 
+Move every effect into `commit=`; the step body may run twice. When a must term changed, the library gives the body one retry with the reason before it holds, so an effect left inside the body (a payment, an e-mail) would run on every attempt.
+
 You need As-Agreed 0.4.3 or later, with LangGraph:
 
 ```text
@@ -93,6 +95,7 @@ The first payment ran. The second one was held: `pay` was not called, and the gr
 - `lg.register(state, ORDER, TERMS)` in the entry node records what was agreed for this run.
 - `@lg.step("read")` marks a middle node. A node returns only the keys it changes. A carried key it leaves out is not addressed there, and it is not read as lost (0.4.3).
 - `@lg.step("pay", commit=pay, hold_to="review")` marks the node that takes effect. Code compares its output with the terms. When a must term changed, `pay` is not called, `held` is `True` under `as_agreed`, and the graph goes to `review`.
+- The step body may run twice: when a must term changed, the library runs the body again once, with the reason, before it holds and the graph routes. Keep the body to preparing values, and move every effect into `commit=`; the commit runs only when the terms hold. A node marked without `commit=` records a loss instead of holding it.
 - `lg.attach(...)` checks the compiled graph once. The state must have the `as_agreed` key. The commit node must have no fixed outgoing edge, so that a hold can route.
 
 ## Check your install
@@ -149,6 +152,7 @@ MY GRAPH:
 - If no key carries a term, tell me. That term cannot be checked by code; I judge it myself.
 
 5. Add the check with the smallest change. Name the node a held step goes to, and ask me to confirm it.
+- Move every effect into `commit=`; the step body may run twice. The body only prepares values.
 - Change nothing else. Keep my nodes, my edges and my checkpointer.
 
 6. Show me the diff, and the terms as code. Wait for my yes.

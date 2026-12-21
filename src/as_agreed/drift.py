@@ -13,7 +13,7 @@ import math
 import re
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Set
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Set, Union
 
 from . import ledger
 from .commitment import (BOUND_KINDS, ID_SHAPE, MAX_INT_BITS, MODALITIES, VERIFICATIONS, Commitment, Criterion,
@@ -435,6 +435,43 @@ def _plain(q: Fraction) -> Any:
     return int(q) if q.denominator == 1 else float(q)
 
 
+# The symbols of the ISO codes the library reads in a delivered money text (ASAG-510): "$18,400" against a bound
+# that names USD. A symbol names the agreed currency or the value is refused: a currency is never converted.
+CURRENCY_SYMBOLS = {"$": "USD", "€": "EUR", "£": "GBP", "₽": "RUB", "₹": "INR", "₩": "KRW", "₺": "TRY"}
+
+
+def _money_text(value: Any, bound: Mapping) -> Optional[Union[int, float]]:
+    """A delivered value that spells a money amount in text — "$18,400", "18 400 USD", "USD 18,400.00" — as its
+    number, or None (ASAG-510: a correct "$18,400" was held as "not a number"). Only where the agreed bound names a
+    unit: the text must name that unit itself or carry its symbol, so a value in another currency is never converted
+    (a rate is a fact of a day and a source, not of the record), and a bound without a unit reads as before."""
+    if not isinstance(value, str):
+        return None
+    unit = _unit(bound)
+    if unit is None:
+        return None
+    text = " ".join(value.split())
+    if not text:
+        return None
+    low = text.lower()
+    head, tail = unit.lower() + " ", " " + unit.lower()
+    if low.startswith(head):
+        text = text[len(head):].strip()
+    elif low.endswith(tail):
+        text = text[: -len(tail)].strip()
+    else:
+        symbol = next((s for s, code in CURRENCY_SYMBOLS.items() if code == unit.upper()), None)
+        if symbol is None:
+            return None
+        if text.startswith(symbol):
+            text = text[len(symbol):].strip()
+        elif text.endswith(symbol):
+            text = text[: -len(symbol)].strip()
+        else:
+            return None
+    return number(text) if text else None
+
+
 def _other_unit(field: str, kind: str, shape: str, bound: Mapping, value: Mapping) -> Finding:
     """The two sides name different units, or one names none. Where both are in UNITS and measure the same thing, the
     link's value is converted to the agreed unit and classed by the same table; otherwise the field is refused by
@@ -515,6 +552,10 @@ def _value_against_bound(field: str, kind: str, shape: str, bound: Mapping, agre
         # a member of the allowlist is one of the agreed values; staying out of an exclusion list is only conformance
         return Finding(field, PRESERVED, f"inside the bound: {was}", bound, value, conforming=(kind != "in"))
     pair = _comparable(shape, agreed, value)
+    if pair is None and shape == "number":
+        n = _money_text(value, bound)  # "$18,400" against a USD bound reads as 18400, the value the text spells
+        if n is not None:
+            pair = (number(agreed), n)
     if pair is None:
         return escalate(field, f"{_fmt(value)} is not a {shape} tier 1 compares", bound, value)
     a, v = pair
