@@ -284,6 +284,13 @@ class _Execution:
                           self.key, list(self.records), lid)
         ctx.outcome = outcome
         if h.passed or pol.on_loss == "record":
+            if not h.passed:  # ASAG-510: a marked step with no commit= lets a changed term through and printed
+                # nothing. It still only records the loss (that is a middle step's design); now it says so, and
+                # names the rule the guides carry: effects live in commit=, because a commit step's body may
+                # run twice (one retry with the reason) before the hold.
+                print(f"as-agreed warning: step {self.name!r} has no commit= and what it returned changed a term; "
+                      f"the change is recorded, not held. Move every effect into `commit=`; the step body may run "
+                      f"twice.", file=sys.stderr)
             found = agreed.add_found(cut(claim_text(outputs), found_at=lid, version=agreed.version,
                                          min_words=agreed.min_words).claims)
             for c in found:

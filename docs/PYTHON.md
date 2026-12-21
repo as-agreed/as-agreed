@@ -2,6 +2,8 @@
 
 As-Agreed checks each step of a Python pipeline against what was agreed. At the step that takes effect, a must term that changed stops the step before its effect. In plain Python the hold arrives as an exception your code catches.
 
+Move every effect into `commit=`; the step body may run twice. When a must term changed, the library gives the body one retry with the reason before it holds, so an effect left inside the body (a payment, an e-mail) would run on every attempt.
+
 You need As-Agreed 0.4.4 or later:
 
 ```text
@@ -57,6 +59,7 @@ The first payment ran. The second was held: `pay` was not called, and the except
 - `sdk.register(ORDER, TERMS)` writes the record of what was agreed for this run, once, to `ledger.jsonl` beside your code.
 - `@sdk.step("prepare", agreed=agreed)` without `commit=` marks a middle step. Its outputs are checked too, and a loss there is written down, not held. A carried key its outputs leave out is read as lost by default. Pass `on_missing_key="undeclared"` to read it as not addressed there.
 - `@sdk.step("pay", commit=pay, schema={"amount": float})` marks the step that takes effect. Code compares its output with the terms. When a must term changed, `pay` is not called and a `DriftHold` is raised with the reason.
+- The step body may run twice: when a must term changed, the library runs the body again once, with the reason, before it holds. Keep the body to preparing values, and move every effect into `commit=`; the commit runs only when the terms hold. A step marked without `commit=` records a loss instead of holding it.
 - The commit callable receives `idempotency_key=`, so a retry cannot pay twice by silence.
 - To go on past a hold, catch `DriftHold` and route: a person, a queue, a retry.
 
@@ -107,6 +110,7 @@ MY CODE:
 4. Add the check with the smallest change. Follow the form of this page, "An example you can run".
 - Register the terms once, with `from as_agreed import sdk` and `sdk.register(<my words>, <terms>)`.
 - Mark the step that takes effect with `@sdk.step(..., commit=<the call that does the work>)`.
+- Move every effect into `commit=`; the step body may run twice. The body only prepares values.
 - Map each value to its key in `carried_by`, as in step 3.
 - Change nothing else. Keep my names, my flow and my tests.
 
