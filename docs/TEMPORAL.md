@@ -1,6 +1,6 @@
 # As-Agreed with Temporal
 
-As-Agreed checks each activity of a Temporal workflow against what was agreed. At the activity that takes effect, a must term that changed stops it before its effect. The outcome says held, and `raise_if_held` turns that into Temporal's own `ApplicationError`. Your worker retries, or the workflow handles it.
+As-Agreed checks each activity of a Temporal workflow against what was agreed. At the activity that takes effect, a must term that changed stops it before its effect. The outcome says held, and `raise_if_held` turns that into a non-retryable `ApplicationError`; the workflow handles it (Temporal's retry policy does not run the activity again).
 
 You need As-Agreed 0.4.4 or later, with Temporal:
 
@@ -59,7 +59,7 @@ changed passed= False code= 1 pay_calls= 1
 changed raised ApplicationError
 ```
 
-The kept run called `pay`. The changed run did not: `passed` is `False`, the code is 1. `raise_if_held` raised, so the activity fails the way Temporal expects. Your retry policy or the workflow takes over.
+The kept run called `pay`. The changed run did not: `passed` is `False`, the code is 1. `raise_if_held` raised, so the activity fails the way Temporal expects: the error is non-retryable, and the workflow handles it. The adapter's own retries, when you ask for them, come before that, inside the activity.
 
 ## What each part does
 
