@@ -96,7 +96,8 @@ if HAVE_TEMPORAL:  # workflows are defined at module level (Temporal refuses loc
         return bad_step(inputs, records)
 
     def pay(outputs, *, idempotency_key):
-        SEEN["payments"].append(idempotency_key)
+        if idempotency_key not in SEEN["payments"]:  # the system of record honours the key (ASAG-509)
+            SEEN["payments"].append(idempotency_key)
         if activity.info().attempt == 1:
             raise RuntimeError("the worker crashed after the payment")
 
@@ -197,7 +198,10 @@ class TemporalConformance(unittest.TestCase):
         self.assertFalse(self.facts["workflow_refusal"]["body_ran"])
         self.assertEqual(self.facts["raise_if_held"]["type"], "DriftHold")
         self.assertTrue(self.facts["raise_if_held"]["non_retryable"])
-        self.assertEqual(self.facts["resume"], {"passed": True, "bodies": 1, "payments": 1, "activity_attempts": 2})
+        # ASAG-509: the "committed" heartbeat is sent only after the commit callable returns, so a crash
+        # after the payment leaves no marker; attempt 2 re-runs the body and the callable pays nothing new
+        # under the same idempotency key.
+        self.assertEqual(self.facts["resume"], {"passed": True, "bodies": 2, "payments": 1, "activity_attempts": 2})
 
     def test_every_shared_sentence_and_the_temporal_sentences_pass_inside_an_activity(self):
         from as_agreed.conformance import SENTENCES

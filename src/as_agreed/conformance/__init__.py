@@ -1855,10 +1855,11 @@ def a6(env: Env) -> str:
     assert result.records == written and {"link", "verdict", "hold", "retry"} <= {r["kind"] for r in written}, \
         [r["kind"] for r in result.records]
     resume = facts["resume"]
-    assert resume["passed"] is True and resume["bodies"] == 1 and resume["payments"] == 1, resume
+    assert resume["passed"] is True and resume["bodies"] == 2 and resume["payments"] == 1, resume
     assert resume["activity_attempts"] == 2, resume
     return (f"on {facts['environment']}: a held Outcome carrying all {len(written)} records of the step; a retry "
-            f"after the commit callable ran found the committed mark and passed without re-running the body")
+            f"after a crash inside the commit callable re-ran the body and the callable paid nothing new under "
+            f"the same idempotency key (ASAG-509: the committed mark is sent only after the effect returned)")
 
 
 @sentence("A7")

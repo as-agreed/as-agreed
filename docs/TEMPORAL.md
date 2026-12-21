@@ -65,8 +65,8 @@ The kept run called `pay`. The changed run did not: `passed` is `False`, the cod
 
 - `ta.register(ORDER, TERMS, run=[])` records what was agreed for this run. Run it through `ActivityEnvironment` as here, so the adapter sees the activity's context.
 - `@ta.step("commit", commit=pay, schema=...)` marks the activity that takes effect. Code compares its output with the terms. When a must term changed, `pay` is not called and the outcome carries the hold.
-- `raise_if_held(out)` turns a held outcome into `temporalio.worker.ApplicationError`. Without it, the outcome object reaches your workflow and you decide.
-- The commit callable receives `idempotency_key=`, so a retry cannot pay twice by silence.
+- `raise_if_held(out)` turns a held outcome into `temporalio.exceptions.ApplicationError`, non-retryable: your retry policy never re-runs the activity on a hold. Without it, the outcome object reaches your workflow and you decide.
+- The commit callable receives `idempotency_key=`, so a retry cannot pay twice by silence. After a worker dies, the commit may be called again with the same `idempotency_key`; your payment system must honour it: treat a repeated key as already done, not as a second payment.
 
 ## Check your install
 
