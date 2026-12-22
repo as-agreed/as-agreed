@@ -7,11 +7,12 @@
 
 <p align="center">
 <a href="https://pypi.org/project/as-agreed/"><img src="https://img.shields.io/pypi/v/as-agreed" alt="PyPI version"></a>
+<a href="https://github.com/as-agreed/as-agreed/actions/workflows/tests.yml"><img src="https://github.com/as-agreed/as-agreed/actions/workflows/tests.yml/badge.svg" alt="tests"></a>
 <a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache--2.0-blue" alt="Licence: Apache-2.0"></a>
 <a href="https://asagreed.dev/changelog/"><img src="https://img.shields.io/badge/changelog-asagreed.dev-2D3A8C" alt="Changelog"></a>
 </p>
 
-As-Agreed checks every hand-off in your multi-agent workflow against what you agreed: the limit, the date, the must-not. It runs as a plugin for Claude Code and as a Python library, on your own machine.
+As-Agreed checks every term you agreed in your multi-agent workflow (the limit, the date, the must-not) at the hand-offs you bind it to. It runs as a plugin for Claude Code and as a Python library, on your own machine.
 
 > For 15 years as a COO, I checked the results of work we had agreed with someone. Then I checked them again. I built As-Agreed so that I can stop rechecking, whether the work comes from people or from agents. What we agreed is what arrives, and if it does not, I see the step where it changed.
 >
@@ -95,7 +96,7 @@ Statement: run `python3 <installPath>/bin/as-agreed statement <folder>` in your 
 ## How it works
 
 1. **Say it once.** Give the task as you would to a person. As-Agreed writes the terms down, and you confirm them.
-2. **Every hand-off is checked.** Before a step takes effect, the hook checks it against what you confirmed, by code.
+2. **Every agreed term gets a verdict.** Before a bound step takes effect, the hook checks the terms that step carries, by code. When the task closes, the receipt gives each term a verdict from the bound steps. Calls you did not bind are not checked, and the receipt does not list them.
 3. **You see the result.** The band shows the mode and the count. The Board shows each term: kept, held or not checked.
 
 Most tools check what your agents' words say. As-Agreed checks what they oblige: the must, the must-not, the limit and the date.

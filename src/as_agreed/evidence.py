@@ -429,6 +429,18 @@ def run_check(check: Any, *, root: Optional[str], run_command: Optional[Runner] 
                 return Measure(kind, True, False, why)
             cur = os.path.join(cur, part)
         there = os.path.exists(cur)  # a right-named link to nowhere is not the file there (security r2, finding 3)
+        if there:
+            # the link form of the same wrong case (ASAG-502, the CI leg; security r1 finding 2): the exact
+            # name can itself be a link whose target spells the name differently, which the listing alone takes
+            # for the name being there; what the name resolved to is compared back, a component at a time, so
+            # a name that differs only in letter case never measures as there on any disk
+            resolved = os.path.realpath(cur).split(os.sep)
+            tail = resolved[len(resolved) - len(parts):] if len(resolved) >= len(parts) else []
+            if any(r.lower() == p.lower() and r != p for r, p in zip(tail, parts)):
+                actual = os.path.join(*(r if r.lower() == p.lower() else p for r, p in zip(tail, parts)))
+                return Measure(kind, True, False,
+                               f"{c['path']} is on the disk only as {actual}, letter case differs, so the exact "
+                               f"name is not there")
         return Measure(kind, True, there,
                        f"{c['path']} {'exists' if there else 'is not there'} "
                        f"(each name checked against its folder's listing, exact letter case)")

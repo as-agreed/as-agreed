@@ -1,6 +1,6 @@
 # As-Agreed with Temporal
 
-As-Agreed checks each activity of a Temporal workflow against what was agreed. At the activity that takes effect, a must term that changed stops it before its effect. The outcome says held, and `raise_if_held` turns that into Temporal's own `ApplicationError`. Your worker retries, or the workflow handles it.
+As-Agreed checks each activity of a Temporal workflow against what was agreed. At the activity that takes effect, a must term that changed stops it before its effect. The outcome says held, and `raise_if_held` turns that into a non-retryable `ApplicationError`; the workflow handles it (Temporal's retry policy does not run the activity again).
 
 You need As-Agreed 0.4.4 or later, with Temporal:
 
@@ -59,14 +59,14 @@ changed passed= False code= 1 pay_calls= 1
 changed raised ApplicationError
 ```
 
-The kept run called `pay`. The changed run did not: `passed` is `False`, the code is 1. `raise_if_held` raised, so the activity fails the way Temporal expects. Your retry policy or the workflow takes over.
+The kept run called `pay`. The changed run did not: `passed` is `False`, the code is 1. `raise_if_held` raised, so the activity fails the way Temporal expects: the error is non-retryable, and the workflow handles it. The adapter's own retries, when you ask for them, come before that, inside the activity.
 
 ## What each part does
 
 - `ta.register(ORDER, TERMS, run=[])` records what was agreed for this run. Run it through `ActivityEnvironment` as here, so the adapter sees the activity's context.
 - `@ta.step("commit", commit=pay, schema=...)` marks the activity that takes effect. Code compares its output with the terms. When a must term changed, `pay` is not called and the outcome carries the hold.
-- `raise_if_held(out)` turns a held outcome into `temporalio.worker.ApplicationError`. Without it, the outcome object reaches your workflow and you decide.
-- The commit callable receives `idempotency_key=`, so a retry cannot pay twice by silence.
+- `raise_if_held(out)` turns a held outcome into `temporalio.exceptions.ApplicationError`, non-retryable: your retry policy never re-runs the activity on a hold. Without it, the outcome object reaches your workflow and you decide.
+- The commit callable receives `idempotency_key=`, so a retry cannot pay twice by silence. After a worker dies, the commit may be called again with the same `idempotency_key`; your payment system must honour it: treat a repeated key as already done, not as a second payment.
 
 ## Check your install
 

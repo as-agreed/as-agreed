@@ -46,7 +46,7 @@ from typing import Any, List, Mapping, Optional
 
 from ..errors import AsAgreedError, DriftHold, WorkflowContextError
 from ..reason import call_with_reason
-from ..serialise import canonical, sha256, to_jsonable
+from ..serialise import to_jsonable
 from .base import Adapter, Binding, Outcome, StepContext, rebuild
 
 _SCOPE: contextvars.ContextVar = contextvars.ContextVar("as_agreed_temporal_scope", default=None)
@@ -75,6 +75,20 @@ def _in_activity() -> bool:
     except ImportError:
         return False
     return bool(activity.in_activity())
+
+
+def _replayed_outcome(details: Mapping) -> Optional[Outcome]:
+    """The outcome of an attempt whose commit callable ran and was recorded by the heartbeat `commit()` sends after
+    the effect: the pass stands on the recorded outputs and records, and the body is not run again. `None` when it
+    cannot be replayed (the 0.4.5 marker carried only a digest): the caller re-runs the body under the same
+    idempotency key instead of reporting a pass (ASAG-509)."""
+    if "outputs" not in details or "records" not in details:
+        return None
+    try:
+        return Outcome(True, 0, details["outputs"], [], [], int(details.get("attempt", 1) or 1),
+                       str(details.get("key", "")), list(details["records"]), str(details.get("link", "")))
+    except (TypeError, ValueError):
+        return None
 
 
 def _plain(record: dict) -> dict:
@@ -238,9 +252,13 @@ class TemporalAdapter(Adapter):
                 info = activity.info()
                 for d in reversed(list(info.heartbeat_details or [])):
                     if isinstance(d, Mapping) and d.get("committed"):
-                        # a retry after the commit callable ran: the pass stands, the body is not run again
-                        return Outcome(True, 0, None, [], [], int(d.get("attempt", 1)), str(d.get("key", "")),
-                                       [], str(d.get("link", "")))
+                        # a retry after the commit callable ran and was recorded: the pass stands on the real
+                        # outputs and records. A marker it cannot replay (the 0.4.5 format) never yields a
+                        # pass: the body runs again under the same idempotency key.
+                        replayed = _replayed_outcome(d)
+                        if replayed is not None:
+                            return replayed
+                        break
                 records = list(run.get("records") if isinstance(run, Mapping) else (run or []))
                 scope = _Scope(self, records, info.workflow_id, info)
                 token = _SCOPE.set(scope)
@@ -300,10 +318,16 @@ class TemporalAdapter(Adapter):
 
     def commit(self, ctx: StepContext, outputs: Any, key: str) -> Any:
         if ctx.commit is not None:
+            ctx.commit(outputs, idempotency_key=key)
+            # the heartbeat goes out only after the effect returned: a crash inside the commit callable
+            # leaves no "committed" marker, Temporal retries the activity and the callable runs again under
+            # the same idempotency key. The marker carries the real outputs and records, so a retry after a
+            # recorded commit restores them instead of returning a bare pass (ASAG-509).
+            out = self._outcome(ctx)
             self._heartbeat({"committed": True, "key": key, "link": getattr(ctx.outcome, "link", ""),
                              "attempt": getattr(ctx.outcome, "attempts", 1),
-                             "outputs_digest": sha256(canonical(to_jsonable(outputs)))[:16]})
-            ctx.commit(outputs, idempotency_key=key)
+                             "outputs": to_jsonable(outputs), "records": to_jsonable(out.records)})
+            return out
         return self._outcome(ctx)
 
     def discard(self, ctx: StepContext, outputs: Any) -> Any:
