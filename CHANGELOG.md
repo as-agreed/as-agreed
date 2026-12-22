@@ -1,5 +1,19 @@
 # Changes
 
+## 0.4.6, 2026-12-22
+
+- The Temporal adapter now sends its kept heartbeat after the commit. Before, a crash inside the commit could end the workflow as kept, with no payment made. A retry brings back the step's real outputs and records. A marker it cannot restore runs the body again under the same `idempotency_key`. `docs/TEMPORAL.md` states this: after a worker dies, the commit may run again with the same `idempotency_key`. The payment system must honour that key. `raise_if_held` raises a non-retryable `ApplicationError`, so a retry policy does not run the activity again on a hold.
+- `docs/PYTHON.md` and `docs/LANGGRAPH.md` now warn: move every effect into `commit=`; the step body may run twice. A marked step without `commit=` that lets a changed term through now prints this warning with the step's name. A value that spells its money, as "$18,400" or "18,400 USD", now reads as its number. This reads only where the agreed bound names the unit; another currency is not converted.
+
+Known limits:
+
+- A term due at the end is checked at the end. To have it checked at a step, name the step that owes it.
+- A step may not hand over the proof of a criterion. Then the criterion reads short.
+- The agent can write to your file of approved words too. So an item listed as your answer on the confirm does not prove you said it. The list only shows; it decides nothing.
+- "Covered by" and "replaced" are matched by code on numbers and the words next to them. A key word is its first five letters, so two words with the same start meet. You decide.
+- A result changed outside a file tool is checked after the change took effect. So it is shown, not stopped.
+- On the confirm question, Claude Code may offer "Yes, and don't ask again" for a tool. As of 2026-12-03, we have not checked if that choice skips a later question for this tool. Until then, pick "Yes".
+
 ## 0.4.5, 2026-12-16
 
 - As-Agreed now needs Python 3.10 or later (before: 3.9). The LangGraph and Temporal extras publish only for Python 3.10 and later, so on 2026-12-16 the floor moved with them. Upgrade Python before you update.
