@@ -138,18 +138,22 @@ def state(rows: Iterable[Mapping[str, Any]], mode: Optional[str] = None, record:
     shown = modes.labels(current, redo)
     t = tally(rows)
     n, kept, held, through, open_ = len(t.last), len(t.kept), len(t.held), len(t.through), len(t.open_)
+    # ASAG-544 (C3): a hold that was sent back and retried is in the count, never "held 0" beside the page's
+    # own hold story; a ledger with no hold keeps "held 0"
+    back = len(t.retried)
+    held_lab = f"held now 0 · sent back and retried {back}" if not held and back else f"held {held}"
     if not n:
         labels = ["No binding term checked yet"]
     elif kept:  # a count that says what was kept
-        labels = [f"Kept as agreed {kept} of {n}", f"held {held}", f"unchecked {open_}"]
+        labels = [f"Kept as agreed {kept} of {n}", held_lab, f"unchecked {open_}"]
     elif held and not through:  # ASAG-371: a hold is the fix in progress, never a naked zero
         labels = [f"Held {held} of {n} — the steps stopped before they took effect; nothing needed from you",
                   f"unchecked {open_}"]
     elif not through:  # ASAG-371: nothing decided yet; ASAG-435 item D2 (S4): the counter names what is watched
         labels = [f"Watching {n} agreed term{'s' if n != 1 else ''}",
-                  f"held {held}", f"unchecked {open_}"]
+                  held_lab, f"unchecked {open_}"]
     else:  # a real zero: a change took effect that no hold stopped, and the count says so
-        labels = [f"Kept as agreed {kept} of {n}", f"held {held}", f"unchecked {open_}"]
+        labels = [f"Kept as agreed {kept} of {n}", held_lab, f"unchecked {open_}"]
     if through and n:  # a term lost that no hold stopped: shown only when there is one, with the call it first came
         at = sorted(_call_of(r.get("link")) for r in t.through if _call_of(r.get("link")) is not None)
         labels.append(f"changed and not held {through}" + (f", first at call {at[0]}" if at else ""))
@@ -184,7 +188,7 @@ def state(rows: Iterable[Mapping[str, Any]], mode: Optional[str] = None, record:
         labels.append(missing)
     return {"labels": labels, "terms": n, "kept": kept, "held": held, "changed_not_held": through,
             "unchecked": open_, "why": why, "passed_on": passed, "no_result": waiting,
-            "labels_passed": labels_passed, **shown}
+            "labels_passed": labels_passed, "sent_back": back, **shown}
 
 
 def _state_by_record(rows: List[Dict[str, Any]], mode: Optional[str], record: Mapping[str, Any], binding: Any,
@@ -194,17 +198,21 @@ def _state_by_record(rows: List[Dict[str, Any]], mode: Optional[str], record: Ma
     count = {k: sum(1 for x in terms if x["status"] == k)
              for k in ("kept", "held", "changed and not held", "unchecked", NOT_DUE)}
     n, through = len(terms), count["changed and not held"]
+    # ASAG-544 (C3): a hold that was sent back and retried is in the count, as the no-record label says it
+    back = base.get("sent_back", 0)
+    held_lab = (f"held now 0 · sent back and retried {back}" if not count["held"] and back
+                else f"held {count['held']}")
     if count["kept"]:  # a count that says what was kept
-        labels = [f"Kept as agreed {count['kept']} of {n}", f"held {count['held']}",
+        labels = [f"Kept as agreed {count['kept']} of {n}", held_lab,
                   f"unchecked {count['unchecked']}", f"not due yet {count[NOT_DUE]}"]
     elif count["held"] and not through:  # ASAG-371: a hold is the fix in progress, never a naked zero
         labels = [f"Held {count['held']} of {n} — the steps stopped before they took effect; nothing needed from "
                   f"you", f"unchecked {count['unchecked']}", f"not due yet {count[NOT_DUE]}"]
     elif not through:  # ASAG-371: nothing decided yet; ASAG-435 item D2 (S4): the counter names what is watched
-        labels = [f"Watching {n} agreed term{'s' if n != 1 else ''}", f"held {count['held']}",
+        labels = [f"Watching {n} agreed term{'s' if n != 1 else ''}", held_lab,
                   f"unchecked {count['unchecked']}", f"not due yet {count[NOT_DUE]}"]
     else:  # a real zero: a change took effect that no hold stopped, and the count says so
-        labels = [f"Kept as agreed {count['kept']} of {n}", f"held {count['held']}",
+        labels = [f"Kept as agreed {count['kept']} of {n}", held_lab,
                   f"unchecked {count['unchecked']}", f"not due yet {count[NOT_DUE]}"]
     if through:  # with the call it first came at, as the field-level label says it
         first = next((x for x in base["labels"] if x.startswith("changed and not held")), "")
@@ -458,11 +466,18 @@ POINTING = """(function(){
   });
 })();"""
 
-HOP = {0: "arrived as agreed", 1: "code could not decide", 2: "did not match what was agreed"}
+HOP = {0: "arrived as agreed", 1: "code could not decide", 2: "did not match what was agreed",
+       "nd": "nothing to compare"}
 # a drawing label never reads as a summary count (0.4.0, ASAG-427 fix 7): the per-step label says the step
-HOP_NODE = {0: "arrived as agreed at this step", 1: "code could not decide", 2: "did not match what was agreed"}
+HOP_NODE = {0: "arrived as agreed at this step", 1: "code could not decide", 2: "did not match what was agreed",
+            "nd": "nothing to compare at this step"}
 END = {"kept": "Kept as agreed", "held": "Held", "through": "Changed and not held", "open": "Unchecked: your read",
        "waiting": "Passed on, no result yet", "notdue": "Not due yet"}
+# ASAG-544 (C1): a term whose every comparison read inside what was agreed, proved only by the agent's own
+# words, is said in these words — never "Code could not decide", which denies what the drawing beside it shows
+PROOF_SELF = ("Code compared it at every step and it read inside what was agreed. Proof: the agent's own "
+              "words — nothing measured it. Your read settles it.")
+PROOF_SELF_END = "Not proven — your read"
 FOLD = 7  # most agreements drawn; above it, the first FOLD - 1 and one node for the rest
 
 
@@ -472,8 +487,10 @@ STEP_WORDS = {"this takes_effect step": "the step that acts", "this sets_terms s
               "sets_terms": "setting the terms"}
 
 
-# ASAG-350: the engine's own words, as a newcomer reads them on the page (the ledger keeps the engine's words)
-REASON_WORDS = {"no output key carries this field": "no step's output names it, so code could not compare it"}
+# ASAG-350: the engine's own words, as a newcomer reads them on the page (the ledger keeps the engine's words);
+# ASAG-544 (C1): the verdict's own vocabulary ("could not decide"), never "could not compare" — a link that
+# declares no fields is a step code could not decide, not a comparison that failed
+REASON_WORDS = {"no output key carries this field": "no step's output names it, so code could not decide it"}
 _ONE_OF = re.compile(r"\bone of ([^,;]+?)(?=$|; |\. | was agreed)")
 
 
@@ -689,17 +706,42 @@ def move_part(rows: Iterable[Mapping[str, Any]], record: Optional[Mapping[str, A
     elif open_list or end_open:
         k_open = (len({str(r.get("unit")) for r in open_list}) + len(end_open)) if end is not None \
             else len(open_list)
-        means = (f"No check measured {k_open} of {n} checked term{'s' if n != 1 else ''}: "
-                 f"{'it waits' if k_open == 1 else 'they wait'} for your read." + still)
+        # ASAG-544 (C1): a term code compared at every hand-off is said so, never "no check measured"
+        np = _self_reported_keys(rows, t, cs)
+        np_units = {str(k[0]) for k in np}
+        own_rows = [r for r in open_list if (r.get("unit"), r.get("field")) in np]
+        rest_rows = [r for r in open_list if (r.get("unit"), r.get("field")) not in np]
+        one = k_open == 1
+        if rest_rows and own_rows:
+            means = (f"No check measured {len(rest_rows)} of {n} checked term{'s' if n != 1 else ''}: "
+                     f"{'it waits' if len(rest_rows) == 1 else 'they wait'} for your read. Code compared the other "
+                     f"{len(own_rows)} at every step and {'it' if len(own_rows) == 1 else 'each'} read inside what "
+                     f"was agreed; the proof is the agent's own words." + still)
+        elif own_rows:
+            means = (f"Code compared all {len(own_rows)} of {n} checked term{'s' if n != 1 else ''} at every step "
+                     f"and {'it' if one else 'each'} read inside what was agreed; the proof is the agent's own "
+                     f"words — nothing measured {'it' if one else 'them'}. Your read settles "
+                     f"{'it' if one else 'them'}." + still)
+        else:
+            means = (f"No check measured {k_open} of {n} checked term{'s' if n != 1 else ''}: "
+                     f"{'it waits' if one else 'they wait'} for your read." + still)
         for r in open_list:
             key = (r.get("unit"), r.get("field"))
             tw = e(term_of(key))
-            li.append(f"<li><b>{tw}</b> — no check measured it; read it in what the agent delivered.</li>")
+            if key in np:
+                li.append(f"<li><b>{tw}</b> — code compared it at every step and it read inside what was agreed; "
+                          f"the proof is the agent's own words. Your read settles it.</li>")
+            else:
+                li.append(f"<li><b>{tw}</b> — no check measured it; read it in what the agent delivered.</li>")
             nexts += [f"I read {term_of(key)}; it is as it should be",
                       f"{term_of(key)} is not right — fix it"]
         for x in end_open:
             tw = act_words(x.get("act") or x.get("commitment_id"), x.get("modality"))
-            li.append(f"<li><b>{e(tw)}</b> — no check measured it; read it in what the agent delivered.</li>")
+            if str(x.get("commitment_id")) in np_units:
+                li.append(f"<li><b>{e(tw)}</b> — code compared it at every step and it read inside what was "
+                          f"agreed; the proof is the agent's own words. Your read settles it.</li>")
+            else:
+                li.append(f"<li><b>{e(tw)}</b> — no check measured it; read it in what the agent delivered.</li>")
             nexts += [f"I read {tw}; it is as it should be", f"{tw} is not right — fix it"]
         waits = '<ul class="waits">' + "".join(li) + "</ul>"
         nxt = " or ".join(say(x) for x in nexts)
@@ -782,7 +824,11 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
         if ln not in links:
             links.append(ln)
         before = at.get((key, ln))
-        if before is None or _rank(r) > _rank(before):
+        if r.get("undecided") == "UNDECLARED":  # ASAG-544 (C1): nothing to compare here; a real comparison beats it
+            if before is None:
+                at[(key, ln)] = r
+            continue
+        if before is None or before.get("undecided") == "UNDECLARED" or _rank(r) > _rank(before):
             at[(key, ln)] = r
     stopped = {r.get("link"): not r.get("passed") for r in rows
                if r.get("kind") == "hold" and (r.get("policy") or {}).get("on_loss") == "hold"}
@@ -793,6 +839,10 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
     for key, r in t.last.items():  # ASAG-441: the call the person answered No at was stopped, not passed
         if (finals.get(str(key[0])) or {}).get("after_hold") and (id(r) in held_ids or id(r) in through_ids):
             stopped[r.get("link")] = True
+    # ASAG-544 (C1): the terms whose every comparison read inside what was agreed, proved by the agent's own
+    # words — the page says that, never "could not decide", which denied what its own drawing shows
+    np_keys = _self_reported_keys(rows, t, commitments)
+    np_open_units = {str(k[0]) for k in np_keys}
 
     def end_of(r: Mapping[str, Any], key: Any = None) -> str:
         if key is not None:  # ASAG-373: at the close, the receipts' verdict names the end, never a stale ledger hold
@@ -816,6 +866,8 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
         if end == "through":
             return f"Changed and not held ({cls.lower()}): no hold stopped the step, so it went on. {reason}"
         if end == "open":
+            if key in np_keys:  # ASAG-544 (C1): compared at every hand-off, proved only by the agent's words
+                return PROOF_SELF
             return f"Code could not decide; it waits for your read. {reason}"
         if end == "waiting":
             return "Passed on in a brief; no result yet."
@@ -840,11 +892,21 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
             return agreement(k[0])
         return _term(commitments.get(k[0]) or {}, k[0], k[1], len(units) > 1, first)
 
+    def hop_state(v: Optional[Mapping[str, Any]]) -> Any:
+        """ASAG-544 (C1): a link that declared no fields is its own state, never "code could not decide"."""
+        if v is None:
+            return "not here"
+        if v.get("undecided") == "UNDECLARED":
+            return "nd"
+        return _rank(v)
+
     def node_label(n: Tuple[Any, ...]) -> str:
         if n[0] == "A":
             return fold_label if n[1] == ("_more",) else agreement(n[1], 26)
         if n[0] == "H":
             return "not carried here" if n[2] == "not here" else HOP_NODE[n[2]]
+        if n[1] == "open" and node_units.get(n) and node_units[n] <= np_open_units:
+            return PROOF_SELF_END  # ASAG-544 (C1): the end word names the proof, never a bare "unchecked"
         return END[n[1]]
 
     def node_kind(n: Tuple[Any, ...]) -> str:
@@ -879,8 +941,7 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
     node_units: Dict[Tuple[Any, ...], set] = {}
     for key, r in drawn.items():
         path = [("A", key[0] if key[0] in shown else ("_more",))]
-        path += [("H", i, "not here" if at.get((key, ln)) is None else _rank(at[(key, ln)]))
-                 for i, ln in enumerate(links)]
+        path += [("H", i, hop_state(at.get((key, ln)))) for i, ln in enumerate(links)]
         path.append(("Z", end_of(r, key)))
         for n in path:
             nodes[n] = nodes.get(n, 0) + 1
@@ -890,7 +951,7 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
                 v = at.get((key, links[dst[1]]))
                 txt = ("This step did not carry it." if v is None else
                        (f"Arrived: {_arrived(v)}. " if "arrived" in v else "")
-                       + f"At this step: {HOP[_rank(v)]}. {_cap(v.get('reason'))}")
+                       + f"At this step: {HOP[hop_state(v)]}. {_cap(v.get('reason'))}")
             else:
                 txt = did(key, r)
             bands.setdefault((src, dst), []).append((key, txt))
@@ -903,7 +964,7 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
     def col_of(n: Tuple[Any, ...]) -> int:
         return 0 if n[0] == "A" else 1 + n[1] if n[0] == "H" else cols - 1
 
-    rank_in_col = {"kept": 0, "held": 1, "through": 2, "open": 3, 0: 0, 2: 1, 1: 2, "not here": 3}
+    rank_in_col = {"kept": 0, "held": 1, "through": 2, "open": 3, 0: 0, 2: 1, 1: 2, "not here": 3, "nd": 3}
     bycol: List[List[Tuple[Any, ...]]] = [[] for _ in range(cols)]
     for n in nodes:
         bycol[col_of(n)].append(n)
@@ -940,7 +1001,7 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
         mx = (x0 + x1) / 2
         d = (f"M{x0:.1f},{y0:.1f} C{mx:.1f},{y0:.1f} {mx:.1f},{y1:.1f} {x1:.1f},{y1:.1f} "
              f"L{x1:.1f},{y1 + w:.1f} C{mx:.1f},{y1 + w:.1f} {mx:.1f},{y0 + w:.1f} {x0:.1f},{y0 + w:.1f} Z")
-        n = len({str(k[0]) for k, _ in items})
+        n = len(items)  # ASAG-544 (C2): a band name counts term keys, the noun its label names
         name = (f"{place(src)}: {node_label(src)} → {place(dst)}: {node_label(dst)}" if src[0] == "H" else
                 f"{node_label(src)} → {place(dst)}: {node_label(dst)}") + f" · {n} term{'s' if n != 1 else ''}"
         svg.append(f'<path class="band {node_kind(dst)}" d="{d}" tabindex="0" role="button" data-band="b{b}" '
@@ -988,11 +1049,28 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
         # retried values stay unproven (ASAG-427), so the waiting sentence follows unchanged
         retried = [k for k in terms if k in t.retried]
         again = f"An earlier try of {names(retried)} was stopped, and the step ran again. " if retried else ""
-        # ASAG-496 (X91, H83): code did compare these — the value was only the agent's own word, or nothing
-        # admissible shows a check ran — so the headline says that, never "code could not compare them"
-        stake = again + (f"No term of {n} was lost that code can show. {of(len(waits))} wait{'s' if one else ''} for "
-                 f"you, because no check measured {'it' if one else 'them'}: {names(waits)}. Read "
-                 f"{'it' if one else 'them'} yourself in what the agent delivered.")
+        # ASAG-544 (C1): a term code compared at every hand-off is said so — "no check measured" stays for the
+        # terms code genuinely could not decide, never beside a drawing that shows the comparisons
+        own = [k for k in waits if k in np_keys]
+        rest = [k for k in waits if k not in np_keys]
+        if own and not rest:
+            stake = again + (f"No term of {n} was lost that code can show. {of(len(own))} wait{'s' if one else ''} "
+                     f"for your read: code compared {'it' if one else 'each'} at every step and "
+                     f"{'it' if one else 'each'} read inside what was agreed; the proof is the agent's own words — "
+                     f"nothing measured {'it' if one else 'them'}. Your read settles {'it' if one else 'them'}: "
+                     f"{names(own)}.")
+        elif own:
+            r_one = len(rest) == 1
+            stake = again + (f"No term of {n} was lost that code can show. {of(len(rest))} wait{'s' if r_one else ''} "
+                     f"for you, because no check measured {'it' if r_one else 'them'}: {names(rest)}. "
+                     f"{of(len(own))} wait for your read: code compared each at every step and each read inside "
+                     f"what was agreed; the proof is the agent's own words — nothing measured them. Your read "
+                     f"settles them: {names(own)}.")
+        else:
+            # ASAG-496 (X91, H83): only the terms no admissible check shows a comparison for
+            stake = again + (f"No term of {n} was lost that code can show. {of(len(waits))} wait{'s' if one else ''} "
+                     f"for you, because no check measured {'it' if one else 'them'}: {names(waits)}. Read "
+                     f"{'it' if one else 'them'} yourself in what the agent delivered.")
     elif s["no_result"]:
         stake = f"No term of {n} was lost that code can show; {s['why']}."
     elif saved:
@@ -1047,7 +1125,7 @@ def board_html(rows: Iterable[Mapping[str, Any]], title: str = "", now: Optional
 <div id="intro"><h2>How to read it</h2><p>Left: what you agreed, one line per agreement. Middle: each step of your
 agent's work that carried a term, and what arrived there. Right: where each term ended. Green arrived as agreed; amber was held, the step
 stopped before the change took effect; red went through changed; grey is for you to read.</p>
-<p>Each number counts terms from your record, checked against what each step handed on. Nothing here grades the work.</p></div>
+<p>Each number on a node counts agreements; the counts above count terms. Nothing here grades the work.</p></div>
 {chr(10).join(texts)}
 </aside>
 </div>"""
@@ -1065,14 +1143,14 @@ stopped before the change took effect; red went through changed; grey is for you
             main_html = f"""<h1>Did what you agreed arrive?</h1>
 <p class="what">This page compares what you asked your agent for with what it delivered, one agreed term at a time
 (an amount, a date, a condition). Code did the comparing; nothing here grades the work.</p>
-<div class="seals">{seals}</div>{gate_html}
+<div class="seals">{seals}</div>
 <p class="lead">{e(stake)}</p>
 {draw}
 <h2 class="every">Every term</h2>
 <div class="card table"><table><thead><tr><th>Term</th><th>Agreed</th><th>What arrived last</th><th>What As-Agreed did</th>
 </tr></thead><tbody>
 {chr(10).join(trs)}
-</tbody></table></div>{note}{outcome_and_move}"""
+</tbody></table></div>{note}{gate_html}{outcome_and_move}"""
     source = f"the ledger {e(title)}" if title else "this task's ledger"
     shown_version = e(version or LOCAL)
     update_line = (f'\n<p class="note">{e(align)}</p>' if align else "") \
@@ -1173,6 +1251,7 @@ def outcome_part(rows: Iterable[Mapping[str, Any]], grades: Iterable[Mapping[str
     for r in rows:
         if r.get("kind") == "commitment":
             commitments[r.get("commitment_id")] = r
+    np_keys = _self_reported_keys(rows, t, commitments)  # ASAG-544 (C1)
     held_ids, through_ids = {id(r) for r in t.held}, {id(r) for r in t.through}
     waiting = set(t.waiting)
     short = {}
@@ -1320,6 +1399,9 @@ def outcome_part(rows: Iterable[Mapping[str, Any]], grades: Iterable[Mapping[str
             return f"{nm} ({agreed(key)}): The session has not reached the step that owes it yet."
         if why == "person":
             return f"{nm}: code does not decide this. Read it and mark it yourself."
+        if why == "undecided" and key in np_keys:  # ASAG-544 (C1): compared, only the agent's words prove it
+            return f"{nm}: code compared it at every step and it read inside what was agreed; the proof is the " \
+                   f"agent's own words — nothing measured it. Your read settles it."
         why_text = _plain(r.get("reason") if r is not None else "")
         why_text = why_text if len(why_text) <= REASON_MOST else why_text[: REASON_MOST - 1].rstrip() + "…"
         return f"{nm}: code could not decide it at {hop(r.get('link') if r is not None else None)}: {why_text}."
@@ -1372,10 +1454,16 @@ def outcome_part(rows: Iterable[Mapping[str, Any]], grades: Iterable[Mapping[str
     saved = [k for k in kept if k in t.saved or k in end_saved]
     misses = [k for k, why in terms.items() if why != "kept"]
     # ASAG-439: the line counts agreed terms, as the Board's headline does, never their fields; the reasons below
-    # stay one line per field
-    units = list(dict.fromkeys(str(k[0]) for k in terms))
-    n = len(units)
-    n_kept = sum(1 for u in units if all(why == "kept" for k, why in terms.items() if str(k[0]) == u))
+    # stay one line per field. ASAG-544 (C2): the mid-run page (no close rows) counts the page's term list — the
+    # same list the seals and the lead count, so one screen carries one count; the close keeps counting
+    # agreements, one tally with the receipt
+    if end is None:
+        n = len(terms)
+        n_kept = sum(1 for why in terms.values() if why == "kept")
+    else:
+        units = list(dict.fromkeys(str(k[0]) for k in terms))
+        n = len(units)
+        n_kept = sum(1 for u in units if all(why == "kept" for k, why in terms.items() if str(k[0]) == u))
     out = ['<h2 class="mean">What this means for you</h2>',
            '<section class="card part" aria-labelledby="arr-h"><h3 id="arr-h">What arrived</h3>']
     if not misses:
@@ -1405,6 +1493,12 @@ def outcome_part(rows: Iterable[Mapping[str, Any]], grades: Iterable[Mapping[str
                 "value.</li>" for k in saved) + "</ul></li>")
         for why, head in REASONS:
             group = [k for k in misses if terms[k] == why]
+            if why == "undecided":  # ASAG-544 (C1): the compared-but-unmeasured terms are their own group,
+                own = [k for k in group if k in np_keys]  # never "Code could not decide" beside their proof
+                if own:
+                    groups.append(f'<li class="r undecided"><b>Compared, not measured · {len(own)}</b><ul>'
+                                  + "".join(f"<li>{e(line(k, why))}</li>" for k in own) + "</ul></li>")
+                group = [k for k in group if k not in np_keys]
             if group:
                 groups.append(f'<li class="r {why}"><b>{e(head)} · {len(group)}</b><ul>'
                               + "".join(f"<li>{e(line(k, why))}</li>" for k in group) + "</ul></li>")
@@ -1519,6 +1613,47 @@ def _route_grade(c: Mapping[str, Any], unproven: bool = False) -> str:
     if route.startswith("a check code runs"):
         return "tool"
     return "self"
+
+
+def _self_reported_keys(rows: List[Dict[str, Any]], t: Any, commitments: Mapping[Any, Mapping[str, Any]]) -> set:
+    """ASAG-544 (C1): the open terms whose every comparison read inside what was agreed and whose proof route is
+    the agent's own words. Code compared them at every hand-off that carried them; nothing measured them, so the
+    page says that (`PROOF_SELF`), never "could not decide", which denies what the drawing beside it shows. A
+    link that declared no fields is not a comparison that failed, and a loss a hold sent back (the step ran
+    again) never took effect; a term whose last comparison failed, or whose route the record grades above the
+    agent's own words, keeps today's words."""
+    from .drift import NOT_PROVEN
+    from .hold import _rank, asked_not_allowed
+    last = set(t.last)
+    worst: Dict[Tuple[Tuple[Any, Any], Any], Mapping[str, Any]] = {}
+    for r in rows:
+        if (r.get("kind") != "verdict" or r.get("unit_kind") != "commitment" or not r.get("must")
+                or (r.get("unit"), r.get("field")) not in last):
+            continue
+        key, ln = (r.get("unit"), r.get("field")), r.get("link")
+        before = worst.get((key, ln))
+        if r.get("undecided") == "UNDECLARED":  # nothing to compare here; a real comparison beats it
+            if before is None:
+                worst[(key, ln)] = r
+            continue
+        if before is None or before.get("undecided") == "UNDECLARED" or _rank(r) > _rank(before):
+            worst[(key, ln)] = r
+    stopped = {r.get("link") for r in rows
+               if r.get("kind") == "hold" and (r.get("policy") or {}).get("on_loss") == "hold"
+               and not r.get("passed")}
+    stopped.update(asked_not_allowed(rows))
+    out = set()
+    for key, r in t.last.items():
+        if r.get("undecided") != NOT_PROVEN or _route_grade(commitments.get(key[0]) or {}) != "self":
+            continue
+        final = worst.get((key, r.get("link")))
+        if final is None or _rank(final) != 0:  # the last hand-off's comparison must have read inside
+            continue
+        hops = [v for (k, ln), v in worst.items() if k == key]
+        if all(_rank(v) == 0 or v.get("undecided") == "UNDECLARED"
+               or (_rank(v) == 2 and v.get("link") in stopped) for v in hops):
+            out.add(key)
+    return out
 
 
 def receipt_rows(rows: Sequence[Mapping[str, Any]], record: Optional[Mapping[str, Any]] = None,
