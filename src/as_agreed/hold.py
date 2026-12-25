@@ -16,6 +16,7 @@ FAIL_ON = ("danger", "dropped_must", "changed", "dropped")
 DEFAULT_FAIL_ON = ("danger", "dropped_must")
 CHANGES = (ADDED_UNPARENTED, WIDENED, STRENGTHENED, WEAKENED, RECONDITIONED, REASSIGNED, RESCHEDULED)  # at any modality
 LOSSES = (DROPPED, NARROWED)                                                       # where the commitment binds
+_BASE_FIELDS = ("obligor", "obligee", "act", "modality")                           # every commitment carries these
 
 
 @dataclass
@@ -105,8 +106,11 @@ def _commitment_lines(verdicts: List[Verdict], policy: Policy) -> List[str]:
             continue
         silent = [vs for vs in fields.values() if all(v.undecided == UNDECLARED for v in vs)]
         if len(silent) == len(fields):
-            lines.append(f"DANGER commitment {unit} UNDECLARED {_where(first)}: nothing declared for it at this link, "
-                         f"and tier 1 reads declared fields, never prose; {first.subject}")
+            # a must-not that types nothing it keeps back is kept by absence: no link can declare its obedience,
+            # so holding on it stops only correct work, and the unproven term is already on the receipt (ASAG-543)
+            if not (first.unit_class == "MUST_NOT" and set(fields) <= set(_BASE_FIELDS)):
+                lines.append(f"DANGER commitment {unit} UNDECLARED {_where(first)}: nothing declared for it at this "
+                             f"link, and tier 1 reads declared fields, never prose; {first.subject}")
             continue
         # an escalation is answered only by a tier above tier 1. Where a commitment is split into two records, one
         # of them preserving a field must not cover for the other leaving it undecided, so a sibling's tier 1
