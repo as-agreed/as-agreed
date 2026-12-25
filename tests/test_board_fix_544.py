@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from as_agreed import band  # noqa: E402
 
-DEMO = ROOT / "tests" / "fixtures" / "demo544" / "ledger.jsonl"
+DEMO = ROOT / "tests" / "fixtures" / "demo544.ledger.jsonl"  # named per MANIFEST.in: no file named ledger.jsonl
 BAND = ROOT / "tests" / "fixtures" / "band"
 
 
