@@ -2,8 +2,7 @@
 
 <h1 align="center">As-Agreed</h1>
 
-<p align="center"><b>Hand it off. Know if it arrived as agreed.</b><br>
-<i>Your agents say "done". As-Agreed checks "done as agreed".</i></p>
+<p align="center"><b>What you agreed is what arrives.</b></p>
 
 <p align="center">
 <a href="https://pypi.org/project/as-agreed/"><img src="https://img.shields.io/pypi/v/as-agreed" alt="PyPI version"></a>
@@ -12,7 +11,17 @@
 <a href="https://asagreed.dev/changelog/"><img src="https://img.shields.io/badge/changelog-asagreed.dev-2D3A8C" alt="Changelog"></a>
 </p>
 
-As-Agreed checks every term you agreed in your multi-agent workflow (the limit, the date, the must-not) at the hand-offs you bind it to. It runs as a plugin for Claude Code and as a Python library, on your own machine.
+As-Agreed records the terms you agreed for an AI agent's task before the run. It checks the agent steps you list against them, and writes a receipt. It runs on your machine.
+
+In Claude Code, three modes, one switch. Watch (the default) shows a sure loss and lets the work go on. Ask me asks you first. Proactive stops a sure loss of a must term before the tool call runs.
+In Python, LangGraph and Temporal, a changed must term stops the step by default.
+Keep every effect in `commit=`: in 0.4.6 the step's body runs again before the hold.
+
+Works with Claude Code (plugin), Python, LangGraph and Temporal. It imports LangSmith and OpenTelemetry trace exports. Langfuse follows once its import fix ships.
+
+Try it: `pip install as-agreed && as-agreed demo --no-retry`
+
+<p align="center"><img src="docs/demo-recording.svg" width="660" alt="A 19-second terminal recording of as-agreed demo --no-retry: an invoice step reports done without its agreed due date, and As-Agreed holds it before the invoice is saved."></p>
 
 > For 15 years as a COO, I checked the results of work we had agreed with someone. Then I checked them again. I built As-Agreed so that I can stop rechecking, whether the work comes from people or from agents. What we agreed is what arrives, and if it does not, I see the step where it changed.
 >
@@ -120,3 +129,5 @@ The commands, the record format, the trace import and the limits: <a href="docs/
 ## Licence
 
 Apache-2.0. Open an issue or a pull request; the story and the research are at [asagreed.dev/why](https://asagreed.dev/why/).
+
+If this record saved you a recheck, a star on GitHub helps others find it.
