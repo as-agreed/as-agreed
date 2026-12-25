@@ -45,3 +45,4 @@ uncheckable: phone-check condition, limit, deadline (not declared at registratio
 recall: not measured (no labelled sample given to this report)
 min_words 3
 report: ledger.jsonl, counts.csv, flow.svg written to <out>    code 0    (<t> s)
+If this was useful: star github.com/as-agreed/as-agreed

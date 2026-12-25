@@ -182,25 +182,31 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"{NAME}: {' '.join(str(e).split())}", file=sys.stderr)
             return 2
     if a.cmd == "demo" and a.outcome:
-        from .demo import run_outcome_demo
-        return run_outcome_demo(a.out)
+        from .demo import run_outcome_demo, STAR
+        code = run_outcome_demo(a.out)
+        print(STAR)  # the demo's last console line (ASAG-503); never in a run's own output, the hooks or the band
+        return code
     if a.cmd == "demo" and a.capture:
-        from .demo import run_capture_demo
-        return run_capture_demo()
+        from .demo import run_capture_demo, STAR
+        code = run_capture_demo()
+        print(STAR)
+        return code
     if a.cmd == "demo":
-        from .demo import run_demo
+        from .demo import run_demo, STAR
         if a.verbose and not (a.values or a.expand_claims):
-            return run_demo(a.fixture, retry=not a.no_retry, out_dir=a.out)
-        if not (a.values or a.expand_claims):
+            code = run_demo(a.fixture, retry=not a.no_retry, out_dir=a.out)
+        elif not (a.values or a.expand_claims):
             from .demo import run_short
-            return run_short(a.fixture, retry=not a.no_retry, out_dir=a.out)
-        import tempfile  # not imported at module level; `os` is, and a local import here shadows it
-        from .demo import FIXTURES
-        from .report import redraw
-        out = a.out or tempfile.mkdtemp(prefix="as-agreed-demo-")
-        code = run_demo(a.fixture, retry=not a.no_retry, out_dir=out)
-        redraw(os.path.join(out, "ledger.jsonl"), os.path.join(out, "flow.svg"),
-               title=f"Where did the commitments go? {FIXTURES[a.fixture]}", values=a.values, expand_claims=a.expand_claims)
+            code = run_short(a.fixture, retry=not a.no_retry, out_dir=a.out)
+        else:
+            import tempfile  # not imported at module level; `os` is, and a local import here shadows it
+            from .demo import FIXTURES
+            from .report import redraw
+            out = a.out or tempfile.mkdtemp(prefix="as-agreed-demo-")
+            code = run_demo(a.fixture, retry=not a.no_retry, out_dir=out)
+            redraw(os.path.join(out, "ledger.jsonl"), os.path.join(out, "flow.svg"),
+                   title=f"Where did the commitments go? {FIXTURES[a.fixture]}", values=a.values, expand_claims=a.expand_claims)
+        print(STAR)
         return code
     if a.cmd == "example":
         from .example import copy
