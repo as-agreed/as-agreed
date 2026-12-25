@@ -131,7 +131,9 @@ class KeptButOneWaits(_Invoice):
         self.assertNotIn("Board shows which", self.joined)
         lead = re.search(r'<p class="lead">(.*?)</p>', self.page, re.S).group(1)
         self.assertIn(CRITERION, lead)
-        self.assertIn("read them yourself", lead.lower())
+        # ASAG-544 (C1): the compared terms are said so; only the unmeasured one keeps "no check measured"
+        self.assertIn("your read settles them", lead.lower())
+        self.assertIn("no check measured", lead.lower())
 
     def test_e_no_record_id_and_no_hand_off_for_one_step(self):
         self.assertNotIn("november-invoice", self.joined)
@@ -201,7 +203,7 @@ class AgreedWords(unittest.TestCase):
         self.assertEqual(band._plain("inside the bound: one of November"), "inside the bound: November")
         self.assertEqual(band._plain("x where one of EUR, USD was agreed"), "x where one of EUR, USD was agreed")
         self.assertEqual(band._plain("no output key carries this field"),
-                         "no step's output names it, so code could not compare it")
+                         "no step's output names it, so code could not decide it")
 
 
 if __name__ == "__main__":

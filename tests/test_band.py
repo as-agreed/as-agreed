@@ -283,12 +283,14 @@ class TheHookWritesTheRun(unittest.TestCase):
 
     def test_a_retry_that_passes_is_kept_only_when_measured(self):
         # ASAG-427: the hold caught the widened amount and the retry passed the gate, but the retry's values are
-        # the agent's own words, so nothing is kept by them — the hold no longer reads as a save
+        # the agent's own words, so nothing is kept by them — the hold no longer reads as a save; ASAG-544 (C3):
+        # the hold that was sent back and the step re-ran is in the count, never a bare "held 0"
         with Project() as p:
             self.assertTrue(denied(p.call(event("held", "s1"))[1]))
             self.assertFalse(denied(p.call(event("kept", "s1"))[1]))
             written = band.read_rows(os.path.join(p.folder("s1"), "ledger.jsonl"))
-            self.assertEqual(band.labels(written), MOCK["kept"])
+            self.assertEqual(band.labels(written), ["Watching 2 agreed terms",
+                                                    "held now 0 · sent back and retried 1", "unchecked 2"])
             self.assertEqual(flag(written)[1], "0 of 2 terms kept that would have been lost")
 
     def test_each_session_is_its_own_task(self):
@@ -468,9 +470,11 @@ class TheBoard(unittest.TestCase):
         html = band.board_html(rows("kept"))
         self.assertNotRegex(html, r'<tr class="(held|through)"')
         self.assertIn("18000", html)
-        # ASAG-427: nothing was lost, but nothing is kept either — both values are the agent's own words
-        self.assertIn("No term of 2 was lost that code can show. 2 of 2 terms wait for you, because no check "
-                      "measured them: act; amount. Read them yourself in what the agent delivered.", html)
+        # ASAG-544 (C1): nothing was lost, and code compared both at every step — the lead says the proof, never
+        # "no check measured" beside a drawing that shows the comparisons
+        self.assertIn("No term of 2 was lost that code can show. 2 of 2 terms wait for your read: code compared "
+                      "each at every step and each read inside what was agreed; the proof is the agent&#x27;s own "
+                      "words — nothing measured them. Your read settles them: act; amount.", html)
 
     def test_the_unchecked_page_says_the_term_waits(self):
         html = band.board_html(rows("unchecked"))
@@ -516,16 +520,19 @@ class TheBoard(unittest.TestCase):
             p.call(event("held", "walk-8"))
             p.call(event("kept", "walk-8"))
             rs = band.read_rows(os.path.join(p.folder("walk-8"), "ledger.jsonl"))
-        # 0.4.3: the hold that sent the step back comes first, so the page agrees with the run's own printout
+        # 0.4.3: the hold that sent the step back comes first, so the page agrees with the run's own printout;
+        # ASAG-544 (C1): the retried values are compared at every step, proved by the agent's own words
         lead = re.search(r'<p class="lead">(.*?)</p>', band.board_html(rs)).group(1)
         self.assertEqual(lead, "An earlier try of amount was stopped, and the step ran again. No term of 2 was lost "
-                               "that code can show. 2 of 2 terms wait for you, because no check measured them: "
-                               "act; amount. Read them yourself in what the agent delivered.")
+                               "that code can show. 2 of 2 terms wait for your read: code compared each at every "
+                               "step and each read inside what was agreed; the proof is the agent&#x27;s own words "
+                               "— nothing measured them. Your read settles them: act; amount.")
         one = re.search(r'<p class="lead">(.*?)</p>', band.board_html(self.one_term(rs))).group(1)
         self.assertNotRegex(one, r"\b1 terms\b")
         self.assertEqual(one, "An earlier try of amount was stopped, and the step ran again. No term of 1 was lost "
-                              "that code can show. 1 of 1 term waits for you, because no check measured it: "
-                              "amount. Read it yourself in what the agent delivered.")
+                              "that code can show. 1 of 1 term waits for your read: code compared it at every step "
+                              "and it read inside what was agreed; the proof is the agent&#x27;s own words — "
+                              "nothing measured it. Your read settles it: amount.")
 
     def test_walk_8_one_term_reads_term_not_terms(self):
         for name in MOCK:
