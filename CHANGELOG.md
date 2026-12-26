@@ -1,5 +1,26 @@
 # Changes
 
+## 0.4.7, 2026-12-26
+
+- The hook no longer refuses harmless shell commands. Before 0.4.7, the hook could not read the writes of
+  some commands. A `git` call, a loop, a heredoc, a one-line `python3 -c` are such commands. The hook
+  then tested each word of the command. A word with only `*`, `[` or `?` was read as naming the hook's
+  log. The call was refused. A replay of 5,377 real Bash calls found 190 refused. 187 of them did not
+  reach the log. Every person with a confirmed record on 0.4.6 was affected.
+- The hook now refuses a shell call only when it reaches the record's folder. It names `hook.jsonl`, or
+  it writes or deletes in `.as-agreed/`. This holds also after `cd .as-agreed`. It holds also for a
+  wildcard that can match the folder. `rm .as-agreed/hook.jsonl`, `rm .as-agreed/*` and
+  `cd .as-agreed && rm *` are still refused. A call whose writes stay unreadable runs. The run's receipt
+  keeps reading its files as the session's own. The release gate replays the corpus of real calls. A
+  version that refuses a call which does not reach the log now fails the gate.
+- The same fault was in the other refusals. A call that only named `mode.json`, such as a copy to a
+  backup, was refused as a mode switch. Now only a write aimed at the record's `mode.json` is refused.
+  Also, `mv .as-agreed/hook.jsonl /tmp/` was let through before. `mv` erases its source, so it is refused
+  now.
+- Two fixes merged after 0.4.6 are in this release. A must-not without a field is kept by absence. It no
+  longer holds a correct run. The Board shows the grade where proof is below it. It keeps one count per
+  page. The hold it tells about is in the count.
+
 ## 0.4.6, 2026-12-22
 
 - The Temporal adapter now sends its kept heartbeat after the commit. Before, a crash inside the commit could end the workflow as kept, with no payment made. A retry brings back the step's real outputs and records. A marker it cannot restore runs the body again under the same `idempotency_key`. `docs/TEMPORAL.md` states this: after a worker dies, the commit may run again with the same `idempotency_key`. The payment system must honour that key. `raise_if_held` raises a non-retryable `ApplicationError`, so a retry policy does not run the activity again on a hold.
