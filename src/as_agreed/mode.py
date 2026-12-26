@@ -14,8 +14,9 @@ record yet keeps the person's switch in its own `.as-agreed/mode.json`, read by 
 and the hook refuses the agent's switch there too. Only the person
 changes it, with `/as-agreed <mode>` or a click on the band in Claude Code (both
 run `as-agreed mode`, `hooks/band/register.tsx`), or by running `as-agreed mode <word>` in their own terminal. The
-hook refuses an agent's file tool aimed at `mode.json` and a shell call whose text runs the switch or names the file
-(`agent_switches`); as for confirm, a command built at run time is not seen.
+hook refuses an agent's file tool aimed at `mode.json` and a shell call that runs the switch or writes that file
+(`agent_switches`); naming the file without writing it — a copy to a backup — is not a switch (ASAG-549); as for
+confirm, a command built at run time is not seen.
 Stdlib only; nothing here opens a network connection.
 """
 from __future__ import annotations
@@ -79,19 +80,34 @@ _SWITCH = re.compile(r"(?:as-agreed|as_agreed(?:\.__main__)?)['\"]?(?:\s+-\S+)*\
                      r"|as_agreed\.mode|from\s+as_agreed\s+import\s+(?:[\w\s,]*\b)?mode\b")
 
 
-def agent_switches(tool_input: Any, folder: Optional[str] = None, named: str = FILE) -> bool:
-    """A shell call whose text runs the switch, or names the mode file anywhere (a call made after `cd .as-agreed` names
-    the file alone). Its words are read with the quotes the shell removes, so `as-agreed  mode  'watch'` and
-    `mode.js""on` are seen; a command built at run time, or a pattern such as `mode.j*`, is not (as for confirm).
-    `folder` is kept for callers; the file's name alone decides. `named` is what a call must name: in a folder with
-    no record, `.as-agreed/mode.json`, so a project's own file called mode.json is not refused (ASAG-326)."""
+def agent_switches(tool_input: Any, folder: Optional[str] = None, named: str = FILE, root: str = "") -> bool:
+    """A shell call whose text runs the switch, or writes the mode file: a write target that, resolved, is the
+    record's `mode.json` (a `cd .as-agreed` prefix resolved; ASAG-549 — a copy that only names mode.json, or
+    writes a same-named file elsewhere, no longer reads as a switch), or, when the targets cannot be read (an
+    interpreter, a script), a command whose own text names the file inside the record's folder
+    (`.as-agreed/mode.json`, or the file alone after the folder is named). Its words are read with the quotes
+    the shell removes, so `as-agreed  mode  'watch'` and `mode.js""on` are seen; a command built at run time is
+    not (as for confirm). `named` is what a call must name: in a folder with no record, `.as-agreed/mode.json`,
+    so a project's own file called mode.json is not refused (ASAG-326)."""
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
     if not isinstance(command, str):
         return False
     plain = re.sub(r"\s+", " ", command.replace("'", " ").replace('"', " ").replace("\\", ""))
     if _SWITCH.search(command) or _SWITCH.search(plain):
         return True
-    return named in re.sub(r"['\"\\]", "", command)
+    from .hook import _bash_write_analysis, _fold, _reaches, _resolve_write  # no import cycle at run time
+    targets, unknown, _cwd = _bash_write_analysis(command, deletes=True)
+    file = os.path.basename(str(named)) or FILE
+    where = os.path.join(str(folder), file) if folder else os.path.join(".as-agreed", file)
+    for t in targets:
+        p = t if os.path.isabs(t) or not root else _resolve_write(root, t)
+        if _reaches(p, where, inside=False):
+            return True
+    if unknown:
+        tokens = [t.replace("'", "").replace('"', "").replace("`", "").casefold() for t in command.split()]
+        return any(file.casefold() in t for t in tokens) and (
+            any(".as-agreed" in t for t in tokens) or any(_fold(os.path.normpath(where)) in t for t in tokens))
+    return False
 
 
 HELP = ("  /as-agreed watch       Watch: shows and counts each break, stops nothing.",

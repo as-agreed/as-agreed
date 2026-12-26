@@ -100,15 +100,16 @@ def _resolve_write(cwd: str, target: str) -> str:
     return os.path.normpath(os.path.join(cwd, target)) if cwd else target
 
 
-def _bash_write_analysis(command: str) -> Tuple[List[str], bool]:
-    """(write targets, unknown?) for one shell command, read as the shell would: segments split on ;, |, &&,
-    || and newlines (security round 2); a redirect's target (`>`, `>>`, `>|`, `n>`) whatever the command is;
-    the write utilities' target arguments; a plain `cd` prefix resolving later relative targets; a prefix
-    runner (env, nohup, nice, time) skipped to the command it runs; a command substitution ($(), backticks)
-    or find's write flags (-delete, -exec, -fprint*) marking the segment unknown. `unknown` says the targets
-    cannot be decided — an interpreter's code, a script, a variable-built or unparsable target — and the
-    caller fails closed on it. A command that builds its text at run time is still not seen (the registered
-    limit)."""
+def _bash_write_analysis(command: str, deletes: bool = False) -> Tuple[List[str], bool, str]:
+    """(write targets, unknown?, the folder a plain `cd` prefix reached) for one shell command, read as the
+    shell would: segments split on ;, |, &&, || and newlines (security round 2); a redirect's target (`>`,
+    `>>`, `>|`, `n>`) whatever the command is; the write utilities' target arguments; a plain `cd` prefix
+    resolving later relative targets; a prefix runner (env, nohup, nice, time) skipped to the command it
+    runs; a command substitution ($(), backticks) or find's write flags (-delete, -exec, -fprint*) marking
+    the segment unknown. `deletes` (ASAG-549) also reads `mv`'s sources: moving a file out of a folder
+    erases it there, so the guard on the record's folder sees them. `unknown` says the targets cannot be
+    decided — an interpreter's code, a script, a variable-built or unparsable target — and the caller fails
+    closed on it. A command that builds its text at run time is still not seen (the registered limit)."""
     out: List[str] = []
     unknown = False
     cwd = ""
@@ -172,8 +173,17 @@ def _bash_write_analysis(command: str) -> Tuple[List[str], bool]:
                 if not script_seen or not targets:
                     unknown = True
                 args = targets
-            if base in ("cp", "mv", "install") and args:
+            if base in ("cp", "install") and args:
                 args = [args[-1]]  # the destination writes; the sources do not
+            if base == "mv" and args:
+                # mv erases its sources where they lie (ASAG-549): the guard reads them with `deletes`;
+                # the authorship side keeps reading the destination alone, as 0.4.6 did
+                sources, args = (args[:-1], [args[-1]]) if deletes else ([], [args[-1]])
+                for t in sources:
+                    if not t or "$" in t:
+                        unknown = True
+                    else:
+                        out.append(_resolve_write(cwd, t))
             for t in args:
                 if not t or "$" in t:
                     unknown = True
@@ -181,7 +191,7 @@ def _bash_write_analysis(command: str) -> Tuple[List[str], bool]:
                     out.append(_resolve_write(cwd, t))
         elif base not in _SHELL_SAFE:
             unknown = True  # a command whose writes code cannot read: an interpreter, a script, anything else
-    return out, unknown
+    return out, unknown, cwd
 
 
 def _bash_write_paths(tool_input: Dict[str, Any]) -> List[str]:
@@ -193,15 +203,18 @@ def _bash_write_paths(tool_input: Dict[str, Any]) -> List[str]:
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
     if not isinstance(command, str):
         return []
-    targets, unknown = _bash_write_analysis(command)
+    targets, unknown, _ = _bash_write_analysis(command)
     return targets + ([UNKNOWN_BASH_WRITE] if unknown else [])
 
 
 def _could_name_log(token: str, names: Tuple[str, ...]) -> bool:
-    """True when one write target could name the hook's own log: the exact name under any case (a
-    case-insensitive disk), a quote-split spelling (`'hook'.jsonl`), or a glob whose literal parts the log's
-    name holds in order (hook.j*, *.jsonl, h?ok.jsonl, the folder with a bare star). Over-matching only
-    denies more spellings of an erase; the person's own terminal stays free."""
+    """True when one word could name the hook's own log: the exact name under any case (a case-insensitive
+    disk), a quote-split spelling (`'hook'.jsonl`), or a closed glob whose nonempty literal parts the log's
+    name holds in order (hook.j*, *.jsonl, h?ok.jsonl). ASAG-549: a word of only glob characters (`*`, `?`,
+    `[`) names nothing — an empty literal part matched everything, and with the write targets unreadable
+    (git, a loop, a heredoc) any bare sign refused the call — and an unclosed `[` is literal text, as the
+    shell reads it. Used only where the command's own text names the record's folder, so the latitude here
+    cannot refuse a call that stays outside it."""
     t = token.replace("'", "").replace('"', "").replace("`", "").casefold()
     if not t:
         return False
@@ -209,8 +222,13 @@ def _could_name_log(token: str, names: Tuple[str, ...]) -> bool:
         if name in t:
             return True
         if "*" in t or "?" in t or "[" in t:
+            if "[" in t and "]" not in t:
+                continue  # an unclosed character class is a literal word, not a glob
+            parts = [p for p in re.split(r"[*?\[]", t) if p]
+            if not parts:
+                continue  # a bare wildcard: no literal part, so it names no file
             pos, ok = 0, True
-            for part in [p for p in re.split(r"[*?\[]", t) if p]:
+            for part in parts:
                 i = name.find(part, pos)
                 if i < 0:
                     ok = False
@@ -221,24 +239,67 @@ def _could_name_log(token: str, names: Tuple[str, ...]) -> bool:
     return False
 
 
-def _names_hook_log(tool: str, tool_input: Dict[str, Any], folder: str = "") -> bool:
-    """ASAG-506 (X94, B3b; security round 1, finding 1): a shell call that would write the hook's own log —
-    any write target that could name it, in any case, quote-split or globbed — is denied, and a call whose
-    write targets cannot be decided is denied when its text could name the log. A read-only use (grep, cat)
-    is not. The registered limit stands: a command that assembles its path or text at run time is not seen."""
+def _shell_match(pattern: str, name: str) -> bool:
+    """One path component: `pattern` matches `name` as the shell reads a glob — `*`, `?` and a closed
+    `[...]` class (fnmatch; both sides already casefolded for the disk). A name that starts with a dot is
+    matched only by a pattern whose first character is the literal dot: a bare wildcard outside the record's
+    folder never reaches a dot-folder or a dot-file (ASAG-549; `rm *` and `rm *.jsonl` in the project stay
+    free, `.as-agree*`, `.*` and `.as-agreed/...` reach)."""
+    if not pattern or not name:
+        return False
+    if name.startswith(".") and not pattern.startswith("."):
+        return False
+    return fnmatch.fnmatchcase(name, pattern)
+
+
+def _reaches(target: str, path: str, inside: bool = True) -> bool:
+    """True when `target`, read as a shell glob, could be `path` itself (`inside=False`) or anything in it
+    (`inside=True`, the record's folder: its log, its mode file, its runs): the components match in order with
+    `_shell_match`, case folded; a target with fewer components (the parent alone) never reaches; one with
+    more writes inside. Lexical only — a `..` that leaves the folder through a link is the registered limit,
+    as it was in 0.4.6."""
+    if not target or not path:
+        return False
+    strip = lambda c: c.replace("'", "").replace('"', "")  # a quote-split spelling is the same name
+    tcomps = [c for c in (strip(c) for c in os.path.normpath(_fold(target)).split("/")) if c not in ("", ".")]
+    pcomps = [c for c in (strip(c) for c in os.path.normpath(_fold(path)).split("/")) if c not in ("", ".")]
+    if not tcomps or not pcomps or len(tcomps) < len(pcomps):
+        return False
+    if not inside and len(tcomps) != len(pcomps):
+        return False
+    return all(_shell_match(t, p) for t, p in zip(tcomps, pcomps))
+
+
+def _names_hook_log(tool: str, tool_input: Dict[str, Any], folder: str = "", root: str = "") -> bool:
+    """ASAG-549, on ASAG-506's guard (X94, B3b): a shell call is denied when it really reaches the record's
+    folder — it writes or deletes there, in any case, quote-split or globbed (`rm .as-agreed/hook.jsonl`,
+    `rm .as-agreed/*`, `cd .as-agreed && rm *`, `mv` of anything out of it, a `$VAR` head whose literal tail
+    is a path into it) — or when its write targets cannot be read (an interpreter, a script, a loop, a
+    heredoc) and its own text names the log inside that folder. Everything else runs: a bare wildcard
+    outside the folder is never a reason (`git add *`, `rm *`, a Markdown heredoc), and a call whose writes
+    stay unreadable without naming the log passes and keeps its `?` marker, so the close still never counts a
+    file the session may have written as the party's — the doubt is noted on the receipt, not stopped. A
+    read-only use (grep, cat) is not denied. The registered limits stand: a command that assembles its path
+    at run time is not seen; a `..` that leaves the folder through a link is read lexically."""
     if tool.casefold() != "bash":
         return False
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
-    if not isinstance(command, str):
+    if not isinstance(command, str) or not folder:
         return False
     names = tuple(n.casefold() for n in (HOOK_LOG, os.path.join(FOLDER, HOOK_LOG),
                                          os.path.join(folder, HOOK_LOG)) if n)
-    targets, unknown = _bash_write_analysis(command)
-    if any(_could_name_log(t, names) for t in targets):
-        return True
-    if unknown:  # the writes cannot be read: deny when the text could name the log, else stay out of the way
+    targets, unknown, cwd = _bash_write_analysis(command, deletes=True)
+    for t in targets:
+        p = t if os.path.isabs(t) or not root else _resolve_write(root, t)
+        if _reaches(p, folder):
+            return True
+    if unknown:  # the writes cannot be read: deny only when the text names the log inside the folder
         tokens = [t.strip("\"'`(){};") for t in command.split()]
-        return any(_could_name_log(t, names) for t in tokens)
+        folded = [t.replace("'", "").replace('"', "").replace("`", "").casefold() for t in tokens]
+        there = any(FOLDER.casefold() in t for t in folded) or any(
+            _fold(os.path.normpath(folder)) in t for t in folded) or bool(
+            cwd and _reaches(_resolve_write(root, cwd) if root and not os.path.isabs(cwd) else cwd, folder))
+        return there and any(_could_name_log(t, names) for t in tokens)
     return False
 
 
@@ -649,13 +710,14 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
     aimed = _aims_at_folder(tool, path, folder)
     if runs_confirm(tool_input):
         return "refused", [CONFIRM_IS_THE_PERSONS], []
-    if _switches_mode(tool, tool_input, path, folder):
+    if _switches_mode(tool, tool_input, path, folder, root=root):
         return "refused", [mode.ONLY_THE_PERSON], []
     # ASAG-506 (X94, B3/B3b): the hook's own log is the evidence behind the unlisted-call naming; the agent may
     # not erase or replace it with a file tool or a shell call, or every surface would claim a clean run while a
     # payment went out. The person may clear it in their own terminal, outside this hook.
+    # ASAG-549: the shell guard reaches by path, so a bare wildcard outside the folder never refuses.
     if (tool in WRITE_TOOLS and path and _same(path, os.path.join(folder, HOOK_LOG))) or _names_hook_log(
-            tool, tool_input, folder):
+            tool, tool_input, folder, root):
         return "refused", [f"as-agreed: {where}{HOOK_LOG} is this run's own evidence of the calls that ran, and "
                            f"the agent may not write it; the person clears it in their own terminal if it must "
                            f"be cleared"], []
@@ -976,12 +1038,13 @@ def _words(v: Any, rows: List[Dict[str, Any]]) -> Tuple[str, str, str]:
     return f"{v.unit} {v.field}", agreed_, arrived
 
 
-def _switches_mode(tool: str, tool_input: Dict[str, Any], path: str, folder: str, named: str = mode.FILE) -> bool:
+def _switches_mode(tool: str, tool_input: Dict[str, Any], path: str, folder: str, named: str = mode.FILE,
+                  root: str = "") -> bool:
     """An agent's call that would change the mode: a file tool aimed at the record's `mode.json`, or a shell call
-    whose text runs the switch or names that file (`mode.agent_switches`)."""
+    whose text runs the switch or writes that file (`mode.agent_switches`)."""
     if tool in WRITE_TOOLS and path and _same(path, os.path.join(folder, mode.FILE)):
         return True
-    return mode.agent_switches(tool_input, folder, named)
+    return mode.agent_switches(tool_input, folder, named, root)
 
 
 def _arrived(root: str, session: Any, found: Located, rec: Optional[Dict[str, Any]] = None) -> set:
@@ -1499,7 +1562,7 @@ def main(stdin: str) -> int:
                 sys.stdout.flush()
             elif _event_name(stdin) in (None, "PreToolUse") and _switches_mode(  # nor switches the mode (ASAG-326)
                     str(event.get("tool_name", "")), tool_input, _path(tool_input, found.start),
-                    os.path.join(found.start, FOLDER), named=f"{FOLDER}/{mode.FILE}"):
+                    os.path.join(found.start, FOLDER), named=f"{FOLDER}/{mode.FILE}", root=found.start):
                 _deny([mode.ONLY_THE_PERSON])
                 sys.stdout.flush()
         except (ValueError, AttributeError):
