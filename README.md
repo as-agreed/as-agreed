@@ -17,7 +17,7 @@ In Claude Code, three modes, one switch. Watch (the default) shows a sure loss a
 In Python, LangGraph and Temporal, a changed must term stops the step by default.
 Keep every effect in `commit=`: in 0.4.6 the step's body runs again before the hold.
 
-Works with Claude Code (plugin), Python, LangGraph and Temporal. It imports LangSmith and OpenTelemetry trace exports. Langfuse follows once its import fix ships.
+Works with Claude Code (plugin), Python, LangGraph and Temporal. It imports Langfuse, LangSmith and OpenTelemetry trace exports.
 
 Try it: `pip install as-agreed && as-agreed demo --no-retry`
 
