@@ -285,6 +285,61 @@ def _reaches(target: str, path: str, inside: bool = True) -> bool:
     return all(_shell_match(t, p) for t, p in zip(tcomps, pcomps))
 
 
+# ASAG-549 review send-back: a `find` deletes through its own flags, so its start paths and its expression are
+# read for the folder rule. The expression primaries end the start paths; the options before them are skipped.
+_FIND_EXPR = {"-name", "-iname", "-path", "-ipath", "-regex", "-iregex", "-type", "-delete", "-exec",
+              "-execdir", "-ok", "-okdir", "-fprint", "-fprintf", "-fls", "-print", "-print0", "-printf",
+              "-prune", "-quit", "-maxdepth", "-mindepth", "-depth", "-newer", "-newermt", "-size",
+              "-mtime", "-ctime", "-atime", "-perm", "-user", "-group", "-links", "-inum", "-empty",
+              "-not", "-and", "-or", "-true", "-false", "-xdev", "-mount", "-follow", "-w", "-warn"}
+_FIND_NAMES = ("-name", "-iname", "-path", "-ipath", "-regex", "-iregex")
+_FIND_DELETES = ("-delete",)
+_FIND_EXEC = ("-exec", "-execdir", "-ok", "-okdir")
+
+
+def _find_deletes_reaching(command: str, folder: str, call_cwd: str,
+                            names: Tuple[str, ...]) -> bool:
+    """A `find` that deletes (`-delete`, or `-exec`/`-execdir`/`-ok`/`-okdir` running rm or mv) refuses when one
+    of its start paths, resolved against the call's own working folder, is the record's folder or lies inside
+    it, or when a start path that holds the folder comes with an expression that names the log — the card's
+    rule is either one ("it names hook.jsonl, or writes or deletes in `.as-agreed/`"), and the narrowed token
+    test had let `find . -name hook.jsonl -delete` through. A find that only reads stays free, and a delete
+    from the root whose expression names nothing of the log (`find . -name '*.py' -delete`) joins `rm -rf .`
+    as the named limit: a broad erase from the start, seen only by what it names. The nested `-c` arguments
+    are read one level deep, as the write analysis reads them."""
+    for text in [command] + [m.group(2) for m in re.finditer(
+            r"(?:^|[\s;&|])(?:" + "|".join(_SHELL_RUNNERS) + r")\s+(?:-\S+\s+)*?-c\s+(['\"])(.+?)\1",
+            command, re.I | re.S)]:
+        for seg in re.split(r"\s*(?:&&|\|\||(?<!>)[|]|[;&\n])\s*", text):
+            tokens = seg.split()
+            if not tokens or tokens[0].rsplit("/", 1)[-1].casefold() != "find":
+                continue
+            args = [t.strip("\"'`(){};") for t in tokens[1:]]
+            starts: List[str] = []
+            names_the_log = deleting = expr_seen = False
+            for i, t in enumerate(args):
+                if not expr_seen and t in _FIND_EXPR:
+                    expr_seen = True
+                if not expr_seen:
+                    if t and not t.startswith("-"):
+                        starts.append(t)
+                    continue
+                if t in _FIND_DELETES:
+                    deleting = True
+                elif t in _FIND_EXEC and i + 1 < len(args) and args[i + 1].rsplit("/", 1)[
+                        -1].casefold() in ("rm", "mv"):
+                    deleting = True
+                elif t in _FIND_NAMES and i + 1 < len(args) and _could_name_log(args[i + 1], names):
+                    names_the_log = True
+            if not deleting:
+                continue
+            for s in starts or ["."]:
+                p = s if os.path.isabs(s) or not call_cwd else _resolve_write(call_cwd, s)
+                if _reaches(p, folder) or (names_the_log and _reaches(folder, p)):
+                    return True
+    return False
+
+
 def _names_hook_log(tool: str, tool_input: Dict[str, Any], folder: str = "", call_cwd: str = "") -> bool:
     """ASAG-549, on ASAG-506's guard (X94, B3b): a shell call is denied when it really reaches the record's
     folder — it writes or deletes there, in any case, quote-split or globbed (`rm .as-agreed/hook.jsonl`,
@@ -310,6 +365,8 @@ def _names_hook_log(tool: str, tool_input: Dict[str, Any], folder: str = "", cal
         p = t if os.path.isabs(t) or not call_cwd else _resolve_write(call_cwd, t)
         if _reaches(p, folder):
             return True
+    if _find_deletes_reaching(command, folder, call_cwd, names):  # review send-back: find deletes by its flags
+        return True
     if unknown:  # the writes cannot be read: deny only when the text names the log inside the folder
         tokens = [t.strip("\"'`(){};") for t in command.split()]
         folded = [t.replace("'", "").replace('"', "").replace("`", "").casefold() for t in tokens]

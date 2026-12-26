@@ -273,6 +273,43 @@ class FolderChangers(Decisions):
         self.assertNotEqual(self.decision_of("sh script.sh"), "deny")
 
 
+class FindDeletes(Decisions):
+    """Review send-back: a `find` that deletes refuses when its start holds the record's folder and its name
+    names the log, or when its start is the folder or inside it — the card's rule is either one, and 0.4.6
+    denied the root-start spellings by the token test this slice had narrowed. A find that only reads, or
+    deletes elsewhere, stays free."""
+
+    def test_find_from_root_name_log_delete(self):
+        self.assertEqual(self.decision_of("find . -name hook.jsonl -delete"), "deny")
+
+    def test_find_from_root_name_log_exec_rm(self):
+        self.assertEqual(self.decision_of("find . -name hook.jsonl -exec rm {} +"), "deny")
+
+    def test_find_folder_contents_exec_rm(self):
+        self.assertEqual(self.decision_of("find .as-agreed -name '*' -exec rm {} ;"), "deny")
+
+    def test_find_folder_delete(self):
+        self.assertEqual(self.decision_of("find .as-agreed -delete"), "deny")
+
+    def test_find_from_root_glob_name_jsonl_delete(self):
+        self.assertEqual(self.decision_of("find . -name '*.jsonl' -delete"), "deny")
+
+    def test_find_elsewhere_delete_stays_free(self):
+        self.assertNotEqual(self.decision_of("find sub -name '*.py' -delete"), "deny")
+
+    def test_find_from_root_other_name_delete_stays_free(self):
+        self.assertNotEqual(self.decision_of("find . -name '*.py' -delete"), "deny")
+
+    def test_find_that_only_reads_stays_free(self):
+        self.assertNotEqual(self.decision_of("find . -name '*.jsonl'"), "deny")
+
+    def test_find_parent_start_name_log_delete(self):
+        self.assertEqual(self.decision_of("find .. -name hook.jsonl -delete"), "deny")
+
+    def test_find_start_inside_the_folder(self):
+        self.assertEqual(self.decision_of("find .as-agreed/runs -name '*' -delete"), "deny")
+
+
 class MatcherNamesNothingOnABareWildcard(unittest.TestCase):
     """The token-level fault: a word of only glob characters names nothing; an unclosed `[` is literal text."""
 
