@@ -5,8 +5,10 @@ As-Agreed runs on your machine. It keeps no account, sends no telemetry, and mak
 ## What to report
 
 - A way to make the library write outside its run folder, or read a file it was not given.
-- A way around the hold: a changed must term reaches its effect, with no hold and no receipt.
+- A way to switch off or skip the check on purpose, so that a step runs unchecked.
 - Anything in a released package that should not be there.
+
+A wrong comparison is an ordinary bug, not a security report. Post it in issue #6.
 
 ## How to report
 
