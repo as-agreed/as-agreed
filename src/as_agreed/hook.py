@@ -89,6 +89,7 @@ _SHELL_SAFE = ("grep", "egrep", "fgrep", "rg", "cat", "more", "less", "head", "t
                "type", "whoami", "date", "true", "false", "test", "basename", "dirname", "readlink", "du",
                "df", "ps", "id", "groups", "hostname", "uname", "tty", "sleep")
 _SHELL_PREFIXES = ("env", "nohup", "nice", "time")  # runners: the command they run decides (security r2)
+_SHELL_RUNNERS = ("sh", "bash", "zsh", "dash", "ksh")  # a nested shell: its quoted -c argument decides (ASAG-549)
 _SHELL_WRITES = ("rm", "cp", "mv", "touch", "truncate", "install", "tee", "dd", "sed")
 
 
@@ -100,19 +101,33 @@ def _resolve_write(cwd: str, target: str) -> str:
     return os.path.normpath(os.path.join(cwd, target)) if cwd else target
 
 
-def _bash_write_analysis(command: str, deletes: bool = False) -> Tuple[List[str], bool, str]:
+def _bash_write_analysis(command: str, deletes: bool = False, depth: int = 0) -> Tuple[List[str], bool, str]:
     """(write targets, unknown?, the folder a plain `cd` prefix reached) for one shell command, read as the
     shell would: segments split on ;, |, &&, || and newlines (security round 2); a redirect's target (`>`,
-    `>>`, `>|`, `n>`) whatever the command is; the write utilities' target arguments; a plain `cd` prefix
-    resolving later relative targets; a prefix runner (env, nohup, nice, time) skipped to the command it
-    runs; a command substitution ($(), backticks) or find's write flags (-delete, -exec, -fprint*) marking
-    the segment unknown. `deletes` (ASAG-549) also reads `mv`'s sources: moving a file out of a folder
+    `>>`, `>|`, `n>`) whatever the command is; the write utilities' target arguments; a plain `cd` or `pushd`
+    prefix resolving later relative targets (ASAG-549 send-back, finding 2: pushd moves the shell the same
+    way); a prefix runner (env, nohup, nice, time) skipped to the command it runs; a nested shell's quoted
+    `-c` argument read once by this same parser (finding 2: `sh -c 'cd .as-agreed && rm *'`), never deeper;
+    a command substitution ($(), backticks) or find's write flags (-delete, -exec, -fprint*) marking the
+    segment unknown. `deletes` (ASAG-549) also reads `mv`'s sources: moving a file out of a folder
     erases it there, so the guard on the record's folder sees them. `unknown` says the targets cannot be
     decided — an interpreter's code, a script, a variable-built or unparsable target — and the caller fails
     closed on it. A command that builds its text at run time is still not seen (the registered limit)."""
     out: List[str] = []
     unknown = False
     cwd = ""
+    if depth == 0:
+        # finding 2, the nested shell: the quoted argument after `sh|bash|zsh|dash|ksh -c` is itself a command
+        # (it may hold `&&` and `;` inside the quotes, so it is read from the whole command, before the
+        # segment split cuts through it). One recursion of this same parser; its targets come back resolved
+        # against its own `cd`s (a nested cd never moves the outer shell, so its tracked folder is not
+        # carried out); its unknown marks the whole call. A heredoc whose body holds such a line as text is
+        # read the same way — the conservative side of the registered limit.
+        for m in re.finditer(r"(?:^|[\s;&|])(?:" + "|".join(_SHELL_RUNNERS) + r")\s+(?:-\S+\s+)*?-c\s+"
+                             r"(['\"])(.+?)\1", command, re.I | re.S):
+            t2, u2, _c2 = _bash_write_analysis(m.group(2), deletes, depth + 1)
+            out.extend(t2)
+            unknown = unknown or u2
     # `>|` (the clobber redirect) is not a pipe: its target belongs to the same segment. A newline separates
     # commands exactly as ; does (security round 2: `echo ok\nrm <log>` erased the log undenied).
     for seg in re.split(r"\s*(?:&&|\|\||(?<!>)[|]|[;&\n])\s*", command):
@@ -135,7 +150,7 @@ def _bash_write_analysis(command: str, deletes: bool = False) -> Tuple[List[str]
                     ("-fprint", "-fprintf", "-fls")) for t in tokens):
                 unknown = True
             continue
-        if base == "cd":
+        if base in ("cd", "pushd"):
             if len(bare) < 2 or "$" in bare[1] or "*" in bare[1] or "?" in bare[1]:
                 unknown = True  # the call went to a folder code cannot read
             else:
@@ -270,7 +285,7 @@ def _reaches(target: str, path: str, inside: bool = True) -> bool:
     return all(_shell_match(t, p) for t, p in zip(tcomps, pcomps))
 
 
-def _names_hook_log(tool: str, tool_input: Dict[str, Any], folder: str = "", root: str = "") -> bool:
+def _names_hook_log(tool: str, tool_input: Dict[str, Any], folder: str = "", call_cwd: str = "") -> bool:
     """ASAG-549, on ASAG-506's guard (X94, B3b): a shell call is denied when it really reaches the record's
     folder — it writes or deletes there, in any case, quote-split or globbed (`rm .as-agreed/hook.jsonl`,
     `rm .as-agreed/*`, `cd .as-agreed && rm *`, `mv` of anything out of it, a `$VAR` head whose literal tail
@@ -279,8 +294,10 @@ def _names_hook_log(tool: str, tool_input: Dict[str, Any], folder: str = "", roo
     outside the folder is never a reason (`git add *`, `rm *`, a Markdown heredoc), and a call whose writes
     stay unreadable without naming the log passes and keeps its `?` marker, so the close still never counts a
     file the session may have written as the party's — the doubt is noted on the receipt, not stopped. A
-    read-only use (grep, cat) is not denied. The registered limits stand: a command that assembles its path
-    at run time is not seen; a `..` that leaves the folder through a link is read lexically."""
+    read-only use (grep, cat) is not denied. `call_cwd` is the event's own working folder (security send-back,
+    finding 1: a session in a subfolder reaches the folder through `..`), validated by the caller. The
+    registered limits stand: a command that assembles its path at run time is not seen; a `..` that leaves
+    the folder through a link is read lexically."""
     if tool.casefold() != "bash":
         return False
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
@@ -290,7 +307,7 @@ def _names_hook_log(tool: str, tool_input: Dict[str, Any], folder: str = "", roo
                                          os.path.join(folder, HOOK_LOG)) if n)
     targets, unknown, cwd = _bash_write_analysis(command, deletes=True)
     for t in targets:
-        p = t if os.path.isabs(t) or not root else _resolve_write(root, t)
+        p = t if os.path.isabs(t) or not call_cwd else _resolve_write(call_cwd, t)
         if _reaches(p, folder):
             return True
     if unknown:  # the writes cannot be read: deny only when the text names the log inside the folder
@@ -298,7 +315,8 @@ def _names_hook_log(tool: str, tool_input: Dict[str, Any], folder: str = "", roo
         folded = [t.replace("'", "").replace('"', "").replace("`", "").casefold() for t in tokens]
         there = any(FOLDER.casefold() in t for t in folded) or any(
             _fold(os.path.normpath(folder)) in t for t in folded) or bool(
-            cwd and _reaches(_resolve_write(root, cwd) if root and not os.path.isabs(cwd) else cwd, folder))
+            cwd and _reaches(_resolve_write(call_cwd, cwd) if call_cwd and not os.path.isabs(cwd) else cwd,
+                             folder))
         return there and any(_could_name_log(t, names) for t in tokens)
     return False
 
@@ -687,6 +705,15 @@ def _not_compared(rows: List[Dict[str, Any]], commitments: List[Dict[str, Any]])
     return out, names
 
 
+def _call_cwd(event: Dict[str, Any], start: str) -> str:
+    """The shell's real working folder for one PreToolUse event (ASAG-549 security send-back, finding 1): the
+    event's own `cwd` when it is absolute and a directory, else the record's start — the same rule `_checked`
+    applies. A session sitting in a subfolder reaches the record's `.as-agreed/` through `..`, so relative
+    write targets resolve against this, never against the start."""
+    base = str(event.get("cwd") or "")
+    return base if os.path.isabs(base) and os.path.isdir(base) else start
+
+
 def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[List[Dict[str, Any]]] = None,
            found: Optional[Located] = None, info: Optional[Dict[str, Any]] = None,
            prior: Sequence[Mapping[str, Any]] = ()) -> Tuple[str, List[str], List[str]]:
@@ -708,16 +735,20 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
     hd = headless.is_headless(event)  # ASAG-397: a session that cannot ask a person never waits for a confirm
     path = _path(tool_input, root)
     aimed = _aims_at_folder(tool, path, folder)
+    # ASAG-549 security send-back, finding 1: the shell's working folder is the event's own cwd — a session that
+    # sat down in a subfolder reaches the record's `.as-agreed/` through `..`, so relative write targets resolve
+    # against it, never against the record's start.
+    cwd = _call_cwd(event, root)
     if runs_confirm(tool_input):
         return "refused", [CONFIRM_IS_THE_PERSONS], []
-    if _switches_mode(tool, tool_input, path, folder, root=root):
+    if _switches_mode(tool, tool_input, path, folder, root=cwd):
         return "refused", [mode.ONLY_THE_PERSON], []
     # ASAG-506 (X94, B3/B3b): the hook's own log is the evidence behind the unlisted-call naming; the agent may
     # not erase or replace it with a file tool or a shell call, or every surface would claim a clean run while a
     # payment went out. The person may clear it in their own terminal, outside this hook.
     # ASAG-549: the shell guard reaches by path, so a bare wildcard outside the folder never refuses.
     if (tool in WRITE_TOOLS and path and _same(path, os.path.join(folder, HOOK_LOG))) or _names_hook_log(
-            tool, tool_input, folder, root):
+            tool, tool_input, folder, cwd):
         return "refused", [f"as-agreed: {where}{HOOK_LOG} is this run's own evidence of the calls that ran, and "
                            f"the agent may not write it; the person clears it in their own terminal if it must "
                            f"be cleared"], []
@@ -1562,7 +1593,8 @@ def main(stdin: str) -> int:
                 sys.stdout.flush()
             elif _event_name(stdin) in (None, "PreToolUse") and _switches_mode(  # nor switches the mode (ASAG-326)
                     str(event.get("tool_name", "")), tool_input, _path(tool_input, found.start),
-                    os.path.join(found.start, FOLDER), named=f"{FOLDER}/{mode.FILE}", root=found.start):
+                    os.path.join(found.start, FOLDER), named=f"{FOLDER}/{mode.FILE}", root=_call_cwd(
+                        event, found.start)):
                 _deny([mode.ONLY_THE_PERSON])
                 sys.stdout.flush()
         except (ValueError, AttributeError):

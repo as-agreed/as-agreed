@@ -205,6 +205,74 @@ class ModeSwitchStillDenied(Decisions):
         self.assertEqual(self.decision_of("mv .as-agreed/mode.json /tmp/"), "deny")
 
 
+class SubfolderCwd(Decisions):
+    """Security send-back finding 1: the event's cwd is the call's real working folder — a session sitting in a
+    subfolder reaches the record's `.as-agreed/` through `..`, and the harmless list stays free from there."""
+
+    def decision_from(self, command, cwd):
+        ev = {"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_use_id": "x9",
+              "cwd": str(cwd), "tool_input": {"command": command}}
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(hook_main(json.dumps(ev)), 0)
+        try:
+            return (json.loads(out.getvalue() or "{}").get("hookSpecificOutput") or {}).get(
+                "permissionDecision", "")
+        except ValueError:
+            return ""
+
+    def setUp(self):
+        super().setUp()
+        self.sub = self.dir / "sub"
+        self.sub.mkdir()
+
+    def test_rm_log_through_dotdot_from_subfolder(self):
+        self.assertEqual(self.decision_from("rm ../.as-agreed/hook.jsonl", self.sub), "deny")
+
+    def test_redirect_log_through_dotdot_from_subfolder(self):
+        self.assertEqual(self.decision_from("echo x > ../.as-agreed/hook.jsonl", self.sub), "deny")
+
+    def test_folder_itself_through_dotdot_from_subfolder(self):
+        self.assertEqual(self.decision_from("rm ../.as-agreed", self.sub), "deny")
+
+    def test_mode_json_through_dotdot_from_subfolder(self):
+        self.assertEqual(self.decision_from("cp f ../.as-agreed/mode.json", self.sub), "deny")
+
+    def test_glob_folder_through_dotdot_from_subfolder(self):
+        self.assertEqual(self.decision_from("rm ../.as-agreed/*", self.sub), "deny")
+
+    def test_harmless_star_from_subfolder(self):
+        for command in ("git add *", "rm *", "rm *.jsonl", "for f in *; do echo \"$f\"; done",
+                        "python3 -c 'print(\"*\")'"):
+            self.assertNotEqual(self.decision_from(command, self.sub), "deny", command)
+
+    def test_dotdot_elsewhere_from_subfolder(self):
+        self.assertNotEqual(self.decision_from("rm ../other/notes.md", self.sub), "deny")
+
+
+class FolderChangers(Decisions):
+    """Security send-back finding 2: `pushd` moves the shell as `cd` does, and a nested `sh -c` runs its quoted
+    text as a shell command — both reach the record's folder and are denied; a pushd elsewhere stays free."""
+
+    def test_pushd_into_folder_then_rm_star(self):
+        self.assertEqual(self.decision_of("pushd .as-agreed && rm *"), "deny")
+
+    def test_nested_shell_cd_then_rm_star(self):
+        self.assertEqual(self.decision_of("sh -c 'cd .as-agreed && rm *'"), "deny")
+
+    def test_nested_shell_bash_spelling(self):
+        self.assertEqual(self.decision_of("bash -c \"cd .as-agreed && rm hook.jsonl\""), "deny")
+
+    def test_pushd_elsewhere_stays_free(self):
+        self.assertNotEqual(self.decision_of("pushd sub && rm x"), "deny")
+
+    def test_nested_shell_elsewhere_stays_free(self):
+        self.assertNotEqual(self.decision_of("sh -c 'cd sub && rm x'"), "deny")
+
+    def test_nested_shell_without_c_stays_free(self):
+        self.assertNotEqual(self.decision_of("sh script.sh"), "deny")
+
+
 class MatcherNamesNothingOnABareWildcard(unittest.TestCase):
     """The token-level fault: a word of only glob characters names nothing; an unclosed `[` is literal text."""
 

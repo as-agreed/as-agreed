@@ -81,9 +81,10 @@ _SWITCH = re.compile(r"(?:as-agreed|as_agreed(?:\.__main__)?)['\"]?(?:\s+-\S+)*\
 
 
 def agent_switches(tool_input: Any, folder: Optional[str] = None, named: str = FILE, root: str = "") -> bool:
-    """A shell call whose text runs the switch, or writes the mode file: a write target that, resolved, is the
-    record's `mode.json` (a `cd .as-agreed` prefix resolved; ASAG-549 — a copy that only names mode.json, or
-    writes a same-named file elsewhere, no longer reads as a switch), or, when the targets cannot be read (an
+    """A shell call whose text runs the switch, or writes the mode file: a write target that, resolved against
+    the call's own working folder (`root`, the event's cwd — ASAG-549 send-back finding 1), is the record's
+    `mode.json` (a `cd .as-agreed` prefix resolved; ASAG-549 — a copy that only names mode.json, or writes a
+    same-named file elsewhere, no longer reads as a switch), or, when the targets cannot be read (an
     interpreter, a script), a command whose own text names the file inside the record's folder
     (`.as-agreed/mode.json`, or the file alone after the folder is named). Its words are read with the quotes
     the shell removes, so `as-agreed  mode  'watch'` and `mode.js""on` are seen; a command built at run time is
