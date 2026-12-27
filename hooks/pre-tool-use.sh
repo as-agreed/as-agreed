@@ -20,15 +20,27 @@ d="$p"
 while [ ! -e "$d/.as-agreed-record" ] && [ ! -L "$d/.as-agreed-record" ] && [ "${d%/*}" != "$d" ]; do
   d="${d%/*}"
 done
+# ASAG-557 (a): PreToolUse is read first. A call whose input holds a nested "hook_event_name" of another kind
+# (a tool sending a hook payload through its own fields) was taken for that event - Stop was read first, so with
+# the check broken a held payment ran. When in doubt the call is read as the kind that can be stopped.
 kind=pre
-if printf '%s' "$input" | grep -q '"hook_event_name": *"Stop"'; then
-  kind=stop
+if printf '%s' "$input" | grep -q '"hook_event_name": *"PreToolUse"'; then
+  kind=pre
 elif printf '%s' "$input" | grep -q '"hook_event_name": *"PostToolUse"'; then
   kind=post
+elif printf '%s' "$input" | grep -q '"hook_event_name": *"Stop"'; then
+  kind=stop
 fi
 if [ "$kind" = post ] && printf '%s' "$input" | grep -q '"tool_name": *"AskUserQuestion"'; then
-  cd "${CLAUDE_PLUGIN_ROOT}/src" 2>/dev/null && \
+  # ASAG-557 (c): the person's answer is kept after the fact, so this never stops work - but its own failure is
+  # said in one visible line, never silent.
+  if cd "${CLAUDE_PLUGIN_ROOT}/src" 2>/dev/null; then
     printf '%s' "$input" | CLAUDE_PROJECT_DIR="$p" python3 -m as_agreed.approved >/dev/null 2>&1
+    s=$?
+    [ "$s" -eq 0 ] || printf '{"systemMessage": "as-agreed: your answer was not kept - our own step could not run (python3 exit %s). Nothing was written to the record."}\n' "$s"
+  else
+    printf '{"systemMessage": "as-agreed: your answer was not kept - our own step could not run (the plugin files could not be reached; reinstall the plugin). Nothing was written to the record."}\n'
+  fi
   exit 0
 fi
 if [ -z "$dotted" ] && [ ! -f "$p/.as-agreed/binding.json" ] && [ -z "${AS_AGREED_RECORD:-}" ] &&
@@ -46,7 +58,7 @@ note() {
       rec="$p/.as-agreed"
     elif [ -n "${AS_AGREED_RECORD:-}" ]; then
       case "$AS_AGREED_RECORD" in
-        "~"*) rec="$HOME/${AS_AGREED_RECORD#~/}" ;;
+        "~"*) rec="$HOME/${AS_AGREED_RECORD#"~/"}" ;;  # ASAG-557 (b): quoted, or the tilde stays in the path
         /*) rec="$AS_AGREED_RECORD" ;;
         *) rec="$p/$AS_AGREED_RECORD" ;;
       esac
@@ -54,7 +66,7 @@ note() {
       line=$(cat "$d/.as-agreed-record" 2>/dev/null) || line=""
       if [ -n "$line" ]; then
         case "$line" in
-          "~"*) rec="$HOME/${line#~/}" ;;
+          "~"*) rec="$HOME/${line#"~/"}" ;;  # ASAG-557 (b): quoted, or the tilde stays in the path
           /*) rec="$line" ;;
           *) rec="$d/$line" ;;
         esac

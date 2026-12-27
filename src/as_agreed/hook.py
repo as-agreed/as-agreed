@@ -933,7 +933,7 @@ def _checked(event: Dict[str, Any], root: str, call: int, rows_out: Optional[Lis
             return "pass", [f"{secure.step_name(step, index)}: the result could not be read ({e}), so its owed terms "
                             f"are written unchecked; write it as a JSON object or a list of JSON objects with the "
                             f"carried keys"], []
-        raise
+        raise read_error  # ASAG-557 (d): the person reads the real reason, not "No active exception to reraise"
     outputs = delivery["values"]  # the decision reads the values only, so a plain output reads as before (ASAG-290)
     steps = conf.get("steps") or []
     orig = rec  # the record as agreed; hop_view's view trims each term to the keys that arrive
