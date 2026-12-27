@@ -346,21 +346,29 @@ class ThePluginCommand(Tree):
         self.stderr = p.stderr
         return json.loads(p.stdout) if p.stdout.strip() else None
 
-    def test_a_check_that_cannot_start_stops_the_call(self):
+    def test_a_check_that_cannot_start_stops_a_call_the_person_asked_to_hold(self):
+        """ASAG-556: the example record's mode is Proactive, so every form of a broken check stops the call with
+        why and how to continue. In Watch the call goes through with one plain line instead
+        (test_asag556_consents.TheBrokenCheck)."""
         plugin = os.path.join(self.dir, "plugin")  # the plugin's hooks, without its src folder
         shutil.copytree(str(ROOT / "hooks"), os.path.join(plugin, "hooks"))
         self.assertIsNone(self.run_plugin("faithful", {ENV: self.record, "CLAUDE_PLUGIN_ROOT": plugin}, code=2))
-        self.assertIn("src folder cannot be reached", self.stderr)
-        only_sh = os.path.join(self.dir, "only-sh")  # a PATH with no python3 on it
-        os.makedirs(only_sh)
-        os.symlink(SH, os.path.join(only_sh, "sh"))
-        self.assertIsNone(self.run_plugin("faithful", {ENV: self.record, "PATH": only_sh}, code=2))
+        self.assertIn("src folder could not be reached", self.stderr)
+        self.assertIn("mode watch", self.stderr)  # how to continue
+        only_basic = os.path.join(self.dir, "only-basic")  # the POSIX tools, no python3 on it
+        os.makedirs(only_basic)
+        for tool in ("sh", "cat", "grep", "sed", "head"):
+            at = shutil.which(tool)
+            if at and at != os.path.join(only_basic, tool):
+                os.symlink(at, os.path.join(only_basic, tool))
+        self.assertIsNone(self.run_plugin("faithful", {ENV: self.record, "PATH": only_basic}, code=2))
         self.assertIn("python3 exit 127", self.stderr)
         broken = os.path.join(self.dir, "broken-python")  # a python3 that fails before it decides
         Path(broken).write_text("#!/bin/sh\nexit 1\n")
         os.chmod(broken, stat.S_IRWXU)
         self.assertIsNone(self.run_plugin("faithful", {ENV: self.record}, python=broken, code=2))
         self.assertIn("python3 exit 1", self.stderr)
+        self.assertIn("mode watch", self.stderr)
 
     @unittest.skipUnless(hasattr(os, "symlink"), "needs links")
     def test_a_dotted_start_folder_through_a_link_is_checked(self):
