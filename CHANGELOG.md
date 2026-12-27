@@ -8,14 +8,12 @@
   blocked by our own failure. The lines a newcomer reads are in plain words, and the install consent is
   smaller: four hook entries served by two commands, with matchers that leave out only the read-only
   tools (Read, Glob, Grep), so every call that can carry an agreed term still reaches the check.
-- Four repairs in the same release. The event kind is read PreToolUse first: before, a call whose input
-  held a nested "hook_event_name" naming Stop was taken for the end of the turn, and with the check
-  broken a held payment ran; when in doubt, a call is now read as the kind that can be stopped. A record
-  named by a tilde path — in the pointer file or in AS_AGREED_RECORD — was not found, because the tilde
-  stayed in the path, so a failure of our own stopped every call in Watch; the shell pattern is quoted
-  now and the tilde is stripped. The prompt step and the answer-keeping step said nothing when python3 or
-  the plugin files failed; each prints one visible line now. And when a delivery could not be read, the
-  reason shown is the real one, not Python's "No active exception to reraise".
+- Four repairs in the same release. The event kind is read PreToolUse first; when in doubt, a call is
+  read as the kind that can be stopped. A record named by a tilde path, in the pointer file or in
+  AS_AGREED_RECORD, is found; the shell pattern strips the tilde. The prompt step and the answer-keeping
+  step said nothing when python3 or the plugin files failed; each prints one visible line now. And when
+  a delivery could not be read, the reason shown is the real one, not Python's "No active exception to
+  reraise".
 
 Known limits:
 
