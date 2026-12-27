@@ -15,7 +15,7 @@ As-Agreed records the terms you agreed for an AI agent's task before the run. It
 
 In Claude Code, three modes, one switch. Watch (the default) shows a sure loss and lets the work go on. Ask me asks you first. Proactive stops a sure loss of a must term before the tool call runs.
 In Python, LangGraph and Temporal, a changed must term stops the step by default.
-Keep every effect in `commit=`: in 0.4.6 the step's body runs again before the hold.
+Keep every effect in `commit=`: in 0.4.7 the step's body runs again before the hold.
 
 Works with Claude Code (plugin), Python, LangGraph and Temporal. It imports Langfuse, LangSmith and OpenTelemetry trace exports.
 

@@ -1,10 +1,12 @@
 """The flag's first line names the hold (0.1.3): a reader of that line alone sees that the run is held.
 
-When the gate holds a run only because of an untyped MUST or MUST_NOT term (named on the line "Terms not restated,
+When the gate holds a run only because of an untyped MUST term (named on the line "Terms not restated,
 untyped"), the first line used to read "0 held" beside "gate: HOLD". The first line now says the run is held, and by
 which untyped terms. It keeps everything else: the typed count (S12: the headline counts typed terms only), the line
 shape the data lab's parser reads, and the line as it was whenever no untyped term holds the run or a typed term
-already shows the hold.
+already shows the hold. Since ASAG-543 an untyped MUST_NOT term never holds the run (a must-not without a field is
+kept by absence), so a chain whose only untyped term is a MUST_NOT reads as a pass, with the term recorded on the
+untyped line.
 
 The chains are the invented ones in tests/fixtures/flag_truth/, two of them changed in a temporary folder.
 """
@@ -73,10 +75,12 @@ class TheFirstLineNamesTheHold(unittest.TestCase):
         self.assertEqual(first, "Kept as agreed: 0 of 3 binding terms, checked at delivery; 0 held (the run is held "
                                 "by 1 untyped term: prose_1 MUST); 3 unchecked")
 
-    def test_a_chain_held_only_by_a_prose_must_not_names_its_modality(self):
-        code, _, first = reconcile(FIX / "must-not-prose-dropped")
-        self.assertEqual(code, 1)
-        self.assertIn("0 held (the run is held by 1 untyped term: prose_1 MUST_NOT);", first)
+    def test_a_chain_with_a_prose_must_not_passes_and_records_it_with_its_modality(self):
+        # ASAG-543: a must-not without a field no longer holds the run (it is kept by absence, and no link can
+        # prove it), so the first line reads as a pass; the untyped line still names the term and its modality
+        code, gate, first = reconcile(FIX / "must-not-prose-dropped")
+        self.assertEqual((code, gate), (0, "gate: pass"))
+        self.assertEqual(first, "Kept as agreed: 0 of 3 binding terms, checked at delivery; 0 held; 3 unchecked")
 
     def test_a_chain_with_no_typed_term_reads_the_hold_on_its_first_line(self):
         code, _, first = reconcile(FIX / "prose-only")

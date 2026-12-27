@@ -37,14 +37,19 @@ def row(reason):
 
 
 class BoardHeadline(unittest.TestCase):
-    """H83's second clause, kept: where code did compare and only independent evidence is missing, the
-    headline says that, never "code could not compare"."""
+    """H83's second clause, kept and taken further by ASAG-544 (C1): where code did compare and only independent
+    evidence is missing, the page says the proof — the agent's own words — never "code could not compare"."""
 
-    def test_self_worded_waits_no_longer_say_code_could_not_compare(self):
-        for name in ("kept", "unchecked"):  # both waits shapes: values the agent reported about itself
-            html = band.board_html(rows(name))
-            self.assertNotIn("code could not compare", html, name)
-            self.assertIn("no check measured them", html, name)
+    def test_self_worded_waits_name_the_proof(self):
+        # "kept": both waits are values the agent reported about itself, compared at every step
+        html = band.board_html(rows("kept"))
+        self.assertNotIn("code could not compare", html)
+        self.assertNotIn("no check measured", html)
+        self.assertIn("the agent&#x27;s own words", html)
+        # "unchecked": the amount in words code genuinely could not decide keeps today's words
+        html = band.board_html(rows("unchecked"))
+        self.assertNotIn("code could not compare", html)
+        self.assertIn("Code could not decide", html)
 
 
 class ReceiptKeepsTodaysWord(unittest.TestCase):

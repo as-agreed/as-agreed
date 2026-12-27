@@ -185,8 +185,17 @@ class OnlyThePerson(Example):
         for command in ("as-agreed mode watch", "python3 -m as_agreed mode ask", "python -m as_agreed mode --next",
                         "cd x && as-agreed  mode  'watch'", "echo '{\"mode\": \"watch\"}' > .as-agreed/mode.json",
                         "cp /tmp/m .as-agreed/mode.json", "python3 -c 'from as_agreed import mode; mode.write(1, 2)'",
-                        "mv draft mode.json", "printf x > mode.js\"\"on"):
+                        "cd .as-agreed && mv draft mode.json", "printf x > .as-agreed/mode.js\"\"on"):
             self.refused("Bash", {"command": command})
+        self.assertEqual(mode.read(self.folder), "proactive")
+
+    def test_naming_a_mode_json_elsewhere_is_not_a_switch(self):
+        """ASAG-549: writing a same-named file outside the record's folder is not a mode switch (0.4.6
+        refused any command naming the file, so a copy to a backup was refused as a switch)."""
+        for command in ("mv draft mode.json", "printf x > mode.js\"\"on", "cp mode.json backup/"):
+            answer = self.call({"session_id": "example", "hook_event_name": "PreToolUse", "tool_name": "Bash",
+                                "tool_input": {"command": command}})
+            self.assertEqual(self.decision(answer), "allow", (command, answer))
         self.assertEqual(mode.read(self.folder), "proactive")
 
     def test_reading_the_mode_is_not_refused(self):
