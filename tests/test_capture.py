@@ -397,7 +397,7 @@ class TheHookAfterCapture(Project):
             for c in commands:
                 decision, lines, _ = self.call(bash(c))
                 self.assertEqual(decision, "refused", (stage, c))
-                self.assertIn("only the person runs as-agreed confirm", lines[0])
+                self.assertIn("only the person confirms a record", lines[0])  # ASAG-556's plain words
         for c in ("as-agreed show", "grep confirmed_by .as-agreed/record.json", "echo confirm"):
             self.assertNotEqual(self.call(bash(c))[0], "refused", c)
 

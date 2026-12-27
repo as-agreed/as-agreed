@@ -5,6 +5,7 @@ beside the term whose `said` quotes it, and an item no term quotes as "approved,
 Code only shows: nothing here decides or holds. Every order below is invented."""
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -21,7 +22,9 @@ sys.path.insert(0, str(ROOT / "src"))
 from as_agreed import approved, capture  # noqa: E402
 
 PROMPT_SH = ROOT / "hooks" / "prompt-submit.sh"
-ANSWER_SH = ROOT / "hooks" / "approved.sh"
+# ASAG-556: approved.sh is gone; the one PostToolUse command routes an AskUserQuestion post to the approved
+# module, so its contract is tested as that module runs from the plugin's src, exactly as the command runs it.
+APPROVED_CMD = 'cd "' + str(ROOT / "src") + '" && python3 -m as_agreed.approved'
 SH = shutil.which("sh")
 
 RU_ORDER = ("Найди гранты для нашей лаборатории и сведи их в таблицу.\n"
@@ -389,6 +392,12 @@ class Hooks(Base):
         return subprocess.run([SH, str(script)], input=json.dumps(event).encode(), capture_output=True, env=env,
                               cwd=str(self.dir), timeout=30)
 
+    def run_approved(self, event):
+        env = {k: v for k, v in os.environ.items() if k not in ("AS_AGREED_RECORD", "CLAUDE_CODE_SESSION_ATTENDED", "AS_AGREED_HEADLESS")}
+        env.update(CLAUDE_PROJECT_DIR=str(self.dir))
+        return subprocess.run([SH, "-c", APPROVED_CMD], input=json.dumps(event).encode(), capture_output=True,
+                              env=env, cwd=str(self.dir), timeout=30)
+
     def test_the_prompt_hook_keeps_the_prompt_and_still_adds_its_line(self):
         p = self.run_sh(PROMPT_SH, prompt_event(RU_ORDER))
         self.assertEqual(p.returncode, 0, p.stderr)
@@ -396,22 +405,25 @@ class Hooks(Base):
         self.assertEqual(self.entries()[0]["text"], RU_ORDER)
 
     def test_the_answer_hook_keeps_the_answers_and_prints_nothing(self):
-        p = self.run_sh(ANSWER_SH, answer_event(RU_QUESTIONS, RU_ANSWERS))
+        p = self.run_approved(answer_event(RU_QUESTIONS, RU_ANSWERS))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(p.stdout, b"")
         self.assertEqual(len(self.entries()), 2)
 
     def test_bad_input_never_stops_anything(self):
-        for script in (PROMPT_SH, ANSWER_SH):
-            env = dict(os.environ, CLAUDE_PLUGIN_ROOT=str(ROOT), CLAUDE_PROJECT_DIR=str(self.dir))
-            p = subprocess.run([SH, str(script)], input=b"not json", capture_output=True, env=env, timeout=30)
-            self.assertEqual(p.returncode, 0)
+        for run in (lambda e: self.run_sh(PROMPT_SH, e), self.run_approved):
+            p = run({"not": "json"})
+            self.assertEqual(p.returncode, 0, p.stderr)
 
     def test_hooks_json_wires_ask_user_question(self):
+        """ASAG-556: the person's answers ride the one PostToolUse entry (no approved.sh of its own); the
+        command routes an AskUserQuestion post to the approved module (test_asag556_consents proves the routing)."""
         hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text())["hooks"]["PostToolUse"]
-        ours = [h for h in hooks if h.get("matcher") == "AskUserQuestion"]
-        self.assertEqual(len(ours), 1)
-        self.assertIn("approved.sh", ours[0]["hooks"][0]["command"])
+        self.assertEqual(len(hooks), 1)
+        rx = re.compile(hooks[0]["matcher"])  # as Claude Code tests a matcher (re.search, not fullmatch)
+        self.assertTrue(rx.search("AskUserQuestion"))
+        self.assertFalse(rx.search("Read"))
+        self.assertIn("pre-tool-use.sh", hooks[0]["hooks"][0]["command"])
 
 
 class Skill(unittest.TestCase):

@@ -151,7 +151,9 @@ The plugin adds a skill and a hook. The skill tells the agent to write the agree
 
 After the confirm, the hook stops every call while the record or the binding differs from its hash. Confirm again to go on. It does not stop a program that writes the hashes again, or removes both. A record confirmed by hand, as in 0.1.2, still works.
 
-The hook runs before each tool call. It checks only the calls in `.as-agreed/binding.json`. It stops a call if a term changed, or if a must term is missing. It also stops a file tool that changes the record after the confirm. Each checked call writes one line to `hook.jsonl`, without the values of the call. That file is next to the record that the hook found. The hook uses `python3`, version 3.10 or higher. It uses the `src/` folder of the plugin, and it does not use the network.
+The hook runs before each call except the read-only ones (Read, Glob, Grep). It checks only the calls in `.as-agreed/binding.json`. It stops a call if a term changed, or if a must term is missing. It also stops a file tool that changes the record after the confirm. Each checked call writes one line to `hook.jsonl`, without the values of the call. That file is next to the record that the hook found. The hook uses `python3`, version 3.10 or higher. It uses the `src/` folder of the plugin, and it does not use the network.
+
+If our own check fails, the mode decides, and a line always says so. In Watch the call goes through, with one line that it was not checked. In Ask me and Proactive the call stops, with why our check could not run and how to continue. A term with its own hold or ask setting stops the call in every mode. No failure is silent.
 
 The hook has three modes. Watch is the default. It stops nothing, a payment or a push included, and counts each change on the band. Ask me asks you at each break. Proactive stops the call with its reason, and the agent redoes the step. After 2 tries, Claude Code asks you. A term with its own setting keeps it. Only you change the mode, not the agent. Click the mode on the band, or type one of these lines in Claude Code:
 
