@@ -14,7 +14,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "*",
+        "matcher": "^(?!(Read|Glob|Grep)$)",
         "hooks": [
           {
             "type": "command",
@@ -27,24 +27,13 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "*",
+        "matcher": "^(?!(Read|Glob|Grep)$)",
         "hooks": [
           {
             "type": "command",
             "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/pre-tool-use.sh\"",
             "timeout": 30,
-            "statusMessage": "As-Agreed: recording what arrived"
-          }
-        ]
-      },
-      {
-        "matcher": "AskUserQuestion",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/approved.sh\"",
-            "timeout": 10,
-            "statusMessage": "As-Agreed: reading your confirm"
+            "statusMessage": "As-Agreed: recording what this call delivered"
           }
         ]
       }
@@ -56,7 +45,7 @@
             "type": "command",
             "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/pre-tool-use.sh\"",
             "timeout": 30,
-            "statusMessage": "As-Agreed: closing the turn's tally"
+            "statusMessage": "As-Agreed: writing this task's statement"
           }
         ]
       }

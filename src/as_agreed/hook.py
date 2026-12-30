@@ -933,7 +933,7 @@ def _checked(event: Dict[str, Any], root: str, call: int, rows_out: Optional[Lis
             return "pass", [f"{secure.step_name(step, index)}: the result could not be read ({e}), so its owed terms "
                             f"are written unchecked; write it as a JSON object or a list of JSON objects with the "
                             f"carried keys"], []
-        raise
+        raise read_error  # ASAG-557 (d): the person reads the real reason, not "No active exception to reraise"
     outputs = delivery["values"]  # the decision reads the values only, so a plain output reads as before (ASAG-290)
     steps = conf.get("steps") or []
     orig = rec  # the record as agreed; hop_view's view trims each term to the keys that arrive
@@ -1230,8 +1230,10 @@ def _post(stdin: str, root: str, folder: str, record: Optional[str], found: Opti
     try:
         said_w, block = _written(event, root, folder, record, found, confirmed_here=confirmed_here)
         said += said_w
-    except Exception:  # noqa: BLE001 (the call has run; a check after it that fails changes nothing)
-        pass
+    except Exception as e:  # noqa: BLE001 (the call has run and is never stopped; a check after it that fails is
+        # said, never silent — ASAG-556)
+        said += [f"as-agreed: what this call left was not checked - our check could not run after the call "
+                 f"({type(e).__name__}: {' '.join(str(e).split())})"]
     if said or block or told:
         out: Dict[str, Any] = {"systemMessage": "\n".join(said)} if said else {}
         if told:  # review round 1 (ASAG-443 item 3): the model reads the confirm at the allowing call itself
@@ -1587,9 +1589,9 @@ def _written(event: Dict[str, Any], root: str, folder: str, record: Optional[str
 
 
 ASK_MOMENT = 30.0  # seconds: the calls one turn launches together reach the hook within it (ASAG-309)
-WAITING = ("as-agreed: the person is being asked to confirm the record on another call of this moment, so this call "
-           "did not run and is not asked again: waiting for the person's answer. When they have answered, repeat this "
-           "call. If they declined, run `as-agreed show` to ask again")
+WAITING = ("as-agreed: the person is being shown the record at another call of this turn, so this call did not "
+           "run; there is one ask, and it is waiting for the person's answer. When they have answered, repeat "
+           "this call. If they said no, run `as-agreed show` to ask again")
 
 
 def _claim_ask(root: str, session: Any, record: Optional[str], tid: str, sha: str, force: bool) -> bool:
@@ -1620,12 +1622,42 @@ def _claim_ask(root: str, session: Any, record: Optional[str], tid: str, sha: st
             os.close(lock)
 
 
-SHOW_ALONE = ("as-agreed: this call runs `as-agreed show` together with other commands, which may change the record or "
-              "the binding after the person is asked about them, so they would be asked twice. Make every change "
-              "first, then run `as-agreed show` alone, in its own call: the person is asked once, about what it "
-              "prints")
-CONFIRM_IS_THE_PERSONS = ("as-agreed: only the person runs as-agreed confirm, in their own terminal; an agent's call "
-                          "may not run it. Show them the record with `as-agreed show` and ask them to confirm it")
+SHOW_ALONE = ("as-agreed: this call runs `as-agreed show` together with other commands, which could change the "
+              "record or the binding after the person has answered, so they would confirm words they no longer "
+              "see. Make every change first; then run `as-agreed show` alone, in its own call: the person is "
+              "asked once, about exactly what they are shown")
+CONFIRM_IS_THE_PERSONS = ("as-agreed: only the person confirms a record, in their own terminal; an agent may not "
+                          "run `as-agreed confirm`. Show them the record with `as-agreed show`, and they confirm "
+                          "it")
+# ASAG-556, Yuri's words of 2026-12-27 evening: "Not fail-open everywhere. If our check fails: in Watch mode let
+# the call through and say in one plain line that it was not checked; for an act the person asked us to hold, stop
+# and say why and how to continue. Never fail silently." The designed holds stay: a broken must term in a bound
+# call still stops, in every mode (decide, above); these lines are only for our own plumbing failing.
+NOT_CHECKED_LINE = ("as-agreed: this call was not checked. Our own check could not run ({why}). Watch is on, so the "
+                    "call ran; nothing was compared with the record.")
+CHECK_FAILED_HELD = ("as-agreed: this call did not run. Our own check could not run ({why}). The record asks for "
+                     "holds here ({held}), so a call that could not be checked is stopped rather than let "
+                     "through. How to continue: tell the person - repair the plugin (reinstall it) and repeat "
+                     "this call; when only the mode held it, they can run `as-agreed mode watch` to let calls run "
+                     "while the check is broken; a term's own hold or ask stays. Nothing was compared with the "
+                     "record.")
+CHECK_FAILED_NO_MODE = ("as-agreed: this call did not run. Our own check could not even find the record ({why}), so "
+                        "the call is stopped rather than let through unchecked - the mode could not be read "
+                        "either. How to continue: tell the person - repair the plugin (reinstall it) and repeat "
+                        "this call, or they run `as-agreed mode watch` in their own terminal to let calls run "
+                        "while the check is broken. Nothing was compared with the record.")
+_SETTINGS_HELD = re.compile(r'"setting"\s*:\s*"(?:hold|ask)"')
+
+
+def _a_term_asks_for_holds(folder: str) -> bool:
+    """A term's own `setting` (hold or ask; setting.py) survives a failed check (ASAG-556, reviewer finding 1):
+    plain text in record.json, read without the engine, because the engine is what may be broken. An unreadable
+    record counts as held: pass only when the count is 0."""
+    try:
+        with open(os.path.join(folder, "record.json"), encoding="utf-8") as f:
+            return bool(_SETTINGS_HELD.search(f.read()))
+    except (OSError, ValueError):
+        return True
 
 
 def _deny(lines: List[str], decision: str = "deny") -> None:
@@ -1635,11 +1667,15 @@ def _deny(lines: List[str], decision: str = "deny") -> None:
 
 def main(stdin: str) -> int:
     """Claude Code's PreToolUse contract: JSON with a deny decision on stdout stops the call; nothing lets it run.
-    The decision is printed before anything is logged, so a log that cannot be written never lets a step through."""
+    The decision is printed before anything is logged, so a log that cannot be written never lets a step through.
+    ASAG-556: when our own check fails, the record's mode decides - Watch lets the call through with one plain
+    line that it was not checked; a person who asked for holds gets the call stopped, with why and how to
+    continue; no failure is ever silent."""
     try:
         found = locate(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
-    except Exception as e:  # noqa: BLE001 (a lookup that fails must stop the call, never let it through)
-        print(f"as-agreed could not find the record: {type(e).__name__}: {' '.join(str(e).split())}", file=sys.stderr)
+    except Exception as e:  # noqa: BLE001 (the lookup itself failed, so the mode cannot be read either: the call
+        # stops - never fail-open on a mode we could not see - and the line says how to continue)
+        print(CHECK_FAILED_NO_MODE.format(why=f"{type(e).__name__}: {' '.join(str(e).split())}"), file=sys.stderr)
         return 2
     if found.how == "none":
         try:  # no record here: still, the agent never runs confirm (it could confirm a record elsewhere)
@@ -1677,15 +1713,31 @@ def main(stdin: str) -> int:
         prior = band.run_rows(root, event.get("session_id"), record=record)
         call = sum(1 for r in prior if r.get("kind") == "hold") + 1
         decision, lines, held = decide(event, root, call, rows, found=found, info=info, prior=prior)
-    except Exception as e:  # a call in a project that declared steps, and that cannot be checked, does not run
-        print(f"as-agreed could not check this call: {type(e).__name__}: {' '.join(str(e).split())}", file=sys.stderr)
-        if info.get("receipt") is not None:  # a bound hand-off whose output could not be read: its line (ASAG-295)
+    except Exception as e:  # ASAG-556: the check failed. A bound hand-off whose delivery could not be read
+        # (ASAG-295: its receipt was built) stops with that one receipt line and how to continue; any earlier
+        # failure of our own plumbing follows the record's mode: Watch lets the call through with one plain line,
+        # a hold the person asked for stops the call - why and how to continue - and no failure is ever silent.
+        why = f"{type(e).__name__}: {' '.join(str(e).split())}"
+        if info.get("receipt") is not None:  # the receipt was built: a bound hand-off mid-check
             try:
                 _write_receipt(root, event.get("session_id"), record, info, call, "refused",
                                round((time.monotonic() - started) * 1000, 1), folder)
             except Exception:  # noqa: BLE001 (the call is refused either way)
                 pass
-        return 2
+            print(f"as-agreed could not check this call: {why}. Redo the call with a result the record can read - "
+                  f"a JSON object, or a list of them, with the carried keys - or the person runs "
+                  f"`as-agreed mode watch` to let it go unchecked", file=sys.stderr)
+            return 2
+        current = mode.read(folder)
+        held_by = (mode.NAMES[current] if current != mode.DEFAULT else
+                   "a term with its own hold or ask")  # the setting is read without the engine (finding 1)
+        if current == mode.DEFAULT and not _a_term_asks_for_holds(folder):
+            print(json.dumps({"systemMessage": NOT_CHECKED_LINE.format(why=why)}))  # Watch: one plain line
+            sys.stdout.flush()
+            return 0
+        _deny([CHECK_FAILED_HELD.format(why=why, held=held_by)])
+        sys.stdout.flush()
+        return 0
     if decision == "confirm":  # one dialog for the calls of one moment; the others wait for its answer (ASAG-309)
         try:
             if _claim_ask(root, event.get("session_id"), record, str(event.get("tool_use_id")),

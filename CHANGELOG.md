@@ -1,5 +1,25 @@
 # Changes
 
+## 0.4.8, 2026-12-28
+
+- A check that cannot run now follows the record's mode, the consents fix. In Watch the call goes through
+  and one plain line says it was not checked. A hold the person asked for — the mode, or a term's own hold
+  or ask setting — stops the call, with why and how to continue. A Stop or PostToolUse event is not
+  blocked by our own failure. The lines a newcomer reads are in plain words, and the install consent is
+  smaller: four hook entries served by two commands, with matchers that leave out only the read-only
+  tools (Read, Glob, Grep), so every call that can carry an agreed term still reaches the check.
+- Four repairs in the same release. The event kind is read PreToolUse first; when in doubt, a call is
+  read as the kind that can be stopped. A record named by a tilde path, in the pointer file or in
+  AS_AGREED_RECORD, is found; the shell pattern strips the tilde. The prompt step and the answer-keeping
+  step said nothing when python3 or the plugin files failed; each prints one visible line now. And when
+  a delivery could not be read, the reason shown is the real one, not Python's "No active exception to
+  reraise".
+
+Known limits:
+
+- A check that hangs is dropped after 30 seconds and the call runs, held or not (Claude Code hooks
+  reference, Timeouts).
+
 ## 0.4.7, 2026-12-26
 
 - The hook no longer refuses harmless shell commands. Before 0.4.7, the hook could not read the writes of
