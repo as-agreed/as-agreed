@@ -135,6 +135,9 @@ def run_demo(fixture: str = "widened", *, retry: bool = True, out_dir: Optional[
 GUIDE = "https://asagreed.dev/agent/"
 NEXT = ("Next, if you use Claude Code: claude plugin marketplace add as-agreed/as-agreed",
         "  then: claude plugin install as-agreed@as-agreed")
+# The one ask the demo makes (ASAG-503): printed by the CLI as the last console line of `as-agreed demo` only,
+# never in a run's own output, the plugin hooks or the band.
+STAR = "If this was useful: star github.com/as-agreed/as-agreed"
 _WIDENED = re.compile(r"^(?P<asked>[\d.]+) where at most (?P<limit>[\d.]+) (?P<unit>\S+) was agreed$")
 _UNITS = {"USD": "dollars", "EUR": "euros", "GBP": "pounds"}
 _LEFT_OUT = {"deadline": "due date", "limit.amount": "amount"}  # a dropped term of the done story, in plain words

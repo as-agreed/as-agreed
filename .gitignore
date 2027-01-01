@@ -3,6 +3,7 @@ __pycache__/
 ledger.jsonl
 *.svg
 !examples/*/flow.svg
+!docs/demo-recording.svg
 .DS_Store
 build/
 dist/

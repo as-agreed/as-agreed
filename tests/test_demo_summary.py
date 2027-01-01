@@ -51,7 +51,7 @@ class DemoSummary(unittest.TestCase):
     def test_no_retry_default_is_short_and_says_the_three_things(self):
         r = self.cli("--fixture", "widened", "--no-retry", "--out", self.tmp)
         lines = r.stdout.splitlines()
-        self.assertLessEqual(len(lines), 10, r.stdout)
+        self.assertLessEqual(len(lines), 11, r.stdout)  # the star ask is the 11th line (ASAG-503)
         self.assertTrue(any("invented" in ln for ln in lines), r.stdout)
         self.assertTrue(any("stopped" in ln and "before the payment system was called" in ln for ln in lines), r.stdout)
         self.assertTrue(any("if you use Claude Code" in ln for ln in lines), r.stdout)
@@ -171,7 +171,7 @@ class DemoOnProblemOne(unittest.TestCase):
         r = self.cli("--no-retry", "--out", self.tmp)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         lines = r.stdout.splitlines()
-        self.assertLessEqual(len(lines), 10, r.stdout)
+        self.assertLessEqual(len(lines), 11, r.stdout)  # the star ask is the 11th line (ASAG-503)
         self.assertEqual(lines[:4], [
             "This is an invented example: the client, the invoice and the amounts are made up; nothing leaves this "
             "machine.",
@@ -187,7 +187,7 @@ class DemoOnProblemOne(unittest.TestCase):
         r = self.cli("--out", self.tmp)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         lines = r.stdout.splitlines()
-        self.assertLessEqual(len(lines), 10, r.stdout)
+        self.assertLessEqual(len(lines), 11, r.stdout)  # the star ask is the 11th line (ASAG-503)
         self.assertEqual(lines[:3], self.cli("--no-retry", "--out", os.path.join(self.tmp, "n")).stdout.splitlines()[:3])
         self.assertEqual(lines[3], "As-Agreed sent the step back once; the corrected step kept the due date, and the "
                                    "invoice was saved once (gate: pass).")

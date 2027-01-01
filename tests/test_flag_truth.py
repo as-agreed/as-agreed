@@ -5,7 +5,9 @@
 - the headline counts the fields code can decide (typed); obligor, obligee, act and modality that no link declared go on
   their own line, as not checked by code;
 - an untyped term (no typed field, declared at no link) is listed on a line with the words "not restated, untyped":
-  a MUST or MUST_NOT one is held at the commit, as in 0.1.0; a SHOULD or MAY one is recorded and never held.
+  a MUST one is held at the commit, as in 0.1.0; a SHOULD or MAY one is recorded and never held; since ASAG-543 a
+  MUST_NOT one is recorded and never held too — it is kept by absence, no link can declare its obedience, and
+  holding on it stopped only correct work.
 
 The chains in tests/fixtures/flag_truth/ are invented, in the lab's shape (typed keys carried by `carried_by`, one
 untyped prose term); none is a row of the lab's datasets.
@@ -145,11 +147,15 @@ class NotRestatedUntyped(unittest.TestCase):
         self.assertIn("1 held (prose_1 MUST: Label every tray with its allergens)", line)
         self.assertNotIn("recorded", line)
 
-    def test_a_must_not_prose_term_dropped_after_hop_1_holds_the_chain(self):
+    def test_a_must_not_prose_term_dropped_after_hop_1_is_recorded_not_held(self):
+        # ASAG-543: a must-not that types nothing it keeps back is kept by absence; no link can prove it, so the
+        # chain passes and the term is recorded on the untyped line, as a SHOULD always was
         code, lines = reconcile("must-not-prose-dropped")
-        self.assertEqual(code, 1, "\n".join(lines))
+        self.assertEqual(code, 0, "\n".join(lines))
         self.assertEqual(parsed(lines)["held"], 0)
-        self.assertIn("1 held (prose_1 MUST_NOT: share the guest list with suppliers)", untyped_line(lines))
+        self.assertEqual(untyped_line(lines),
+                         "Terms not restated, untyped: 0 held; 1 recorded, not held "
+                         "(prose_1 MUST_NOT: share the guest list with suppliers)")
 
     def test_a_must_not_term_carried_at_hop_1_then_gone_is_held_as_a_typed_loss(self):
         # tier 1 read its act at hop 1, so code decides it: it counts in the headline, as 0.1.0 held it

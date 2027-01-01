@@ -89,6 +89,7 @@ _SHELL_SAFE = ("grep", "egrep", "fgrep", "rg", "cat", "more", "less", "head", "t
                "type", "whoami", "date", "true", "false", "test", "basename", "dirname", "readlink", "du",
                "df", "ps", "id", "groups", "hostname", "uname", "tty", "sleep")
 _SHELL_PREFIXES = ("env", "nohup", "nice", "time")  # runners: the command they run decides (security r2)
+_SHELL_RUNNERS = ("sh", "bash", "zsh", "dash", "ksh")  # a nested shell: its quoted -c argument decides (ASAG-549)
 _SHELL_WRITES = ("rm", "cp", "mv", "touch", "truncate", "install", "tee", "dd", "sed")
 
 
@@ -100,18 +101,33 @@ def _resolve_write(cwd: str, target: str) -> str:
     return os.path.normpath(os.path.join(cwd, target)) if cwd else target
 
 
-def _bash_write_analysis(command: str) -> Tuple[List[str], bool]:
-    """(write targets, unknown?) for one shell command, read as the shell would: segments split on ;, |, &&,
-    || and newlines (security round 2); a redirect's target (`>`, `>>`, `>|`, `n>`) whatever the command is;
-    the write utilities' target arguments; a plain `cd` prefix resolving later relative targets; a prefix
-    runner (env, nohup, nice, time) skipped to the command it runs; a command substitution ($(), backticks)
-    or find's write flags (-delete, -exec, -fprint*) marking the segment unknown. `unknown` says the targets
-    cannot be decided — an interpreter's code, a script, a variable-built or unparsable target — and the
-    caller fails closed on it. A command that builds its text at run time is still not seen (the registered
-    limit)."""
+def _bash_write_analysis(command: str, deletes: bool = False, depth: int = 0) -> Tuple[List[str], bool, str]:
+    """(write targets, unknown?, the folder a plain `cd` prefix reached) for one shell command, read as the
+    shell would: segments split on ;, |, &&, || and newlines (security round 2); a redirect's target (`>`,
+    `>>`, `>|`, `n>`) whatever the command is; the write utilities' target arguments; a plain `cd` or `pushd`
+    prefix resolving later relative targets (ASAG-549 send-back, finding 2: pushd moves the shell the same
+    way); a prefix runner (env, nohup, nice, time) skipped to the command it runs; a nested shell's quoted
+    `-c` argument read once by this same parser (finding 2: `sh -c 'cd .as-agreed && rm *'`), never deeper;
+    a command substitution ($(), backticks) or find's write flags (-delete, -exec, -fprint*) marking the
+    segment unknown. `deletes` (ASAG-549) also reads `mv`'s sources: moving a file out of a folder
+    erases it there, so the guard on the record's folder sees them. `unknown` says the targets cannot be
+    decided — an interpreter's code, a script, a variable-built or unparsable target — and the caller fails
+    closed on it. A command that builds its text at run time is still not seen (the registered limit)."""
     out: List[str] = []
     unknown = False
     cwd = ""
+    if depth == 0:
+        # finding 2, the nested shell: the quoted argument after `sh|bash|zsh|dash|ksh -c` is itself a command
+        # (it may hold `&&` and `;` inside the quotes, so it is read from the whole command, before the
+        # segment split cuts through it). One recursion of this same parser; its targets come back resolved
+        # against its own `cd`s (a nested cd never moves the outer shell, so its tracked folder is not
+        # carried out); its unknown marks the whole call. A heredoc whose body holds such a line as text is
+        # read the same way — the conservative side of the registered limit.
+        for m in re.finditer(r"(?:^|[\s;&|])(?:" + "|".join(_SHELL_RUNNERS) + r")\s+(?:-\S+\s+)*?-c\s+"
+                             r"(['\"])(.+?)\1", command, re.I | re.S):
+            t2, u2, _c2 = _bash_write_analysis(m.group(2), deletes, depth + 1)
+            out.extend(t2)
+            unknown = unknown or u2
     # `>|` (the clobber redirect) is not a pipe: its target belongs to the same segment. A newline separates
     # commands exactly as ; does (security round 2: `echo ok\nrm <log>` erased the log undenied).
     for seg in re.split(r"\s*(?:&&|\|\||(?<!>)[|]|[;&\n])\s*", command):
@@ -134,7 +150,7 @@ def _bash_write_analysis(command: str) -> Tuple[List[str], bool]:
                     ("-fprint", "-fprintf", "-fls")) for t in tokens):
                 unknown = True
             continue
-        if base == "cd":
+        if base in ("cd", "pushd"):
             if len(bare) < 2 or "$" in bare[1] or "*" in bare[1] or "?" in bare[1]:
                 unknown = True  # the call went to a folder code cannot read
             else:
@@ -172,8 +188,17 @@ def _bash_write_analysis(command: str) -> Tuple[List[str], bool]:
                 if not script_seen or not targets:
                     unknown = True
                 args = targets
-            if base in ("cp", "mv", "install") and args:
+            if base in ("cp", "install") and args:
                 args = [args[-1]]  # the destination writes; the sources do not
+            if base == "mv" and args:
+                # mv erases its sources where they lie (ASAG-549): the guard reads them with `deletes`;
+                # the authorship side keeps reading the destination alone, as 0.4.6 did
+                sources, args = (args[:-1], [args[-1]]) if deletes else ([], [args[-1]])
+                for t in sources:
+                    if not t or "$" in t:
+                        unknown = True
+                    else:
+                        out.append(_resolve_write(cwd, t))
             for t in args:
                 if not t or "$" in t:
                     unknown = True
@@ -181,7 +206,7 @@ def _bash_write_analysis(command: str) -> Tuple[List[str], bool]:
                     out.append(_resolve_write(cwd, t))
         elif base not in _SHELL_SAFE:
             unknown = True  # a command whose writes code cannot read: an interpreter, a script, anything else
-    return out, unknown
+    return out, unknown, cwd
 
 
 def _bash_write_paths(tool_input: Dict[str, Any]) -> List[str]:
@@ -193,15 +218,18 @@ def _bash_write_paths(tool_input: Dict[str, Any]) -> List[str]:
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
     if not isinstance(command, str):
         return []
-    targets, unknown = _bash_write_analysis(command)
+    targets, unknown, _ = _bash_write_analysis(command)
     return targets + ([UNKNOWN_BASH_WRITE] if unknown else [])
 
 
 def _could_name_log(token: str, names: Tuple[str, ...]) -> bool:
-    """True when one write target could name the hook's own log: the exact name under any case (a
-    case-insensitive disk), a quote-split spelling (`'hook'.jsonl`), or a glob whose literal parts the log's
-    name holds in order (hook.j*, *.jsonl, h?ok.jsonl, the folder with a bare star). Over-matching only
-    denies more spellings of an erase; the person's own terminal stays free."""
+    """True when one word could name the hook's own log: the exact name under any case (a case-insensitive
+    disk), a quote-split spelling (`'hook'.jsonl`), or a closed glob whose nonempty literal parts the log's
+    name holds in order (hook.j*, *.jsonl, h?ok.jsonl). ASAG-549: a word of only glob characters (`*`, `?`,
+    `[`) names nothing — an empty literal part matched everything, and with the write targets unreadable
+    (git, a loop, a heredoc) any bare sign refused the call — and an unclosed `[` is literal text, as the
+    shell reads it. Used only where the command's own text names the record's folder, so the latitude here
+    cannot refuse a call that stays outside it."""
     t = token.replace("'", "").replace('"', "").replace("`", "").casefold()
     if not t:
         return False
@@ -209,8 +237,13 @@ def _could_name_log(token: str, names: Tuple[str, ...]) -> bool:
         if name in t:
             return True
         if "*" in t or "?" in t or "[" in t:
+            if "[" in t and "]" not in t:
+                continue  # an unclosed character class is a literal word, not a glob
+            parts = [p for p in re.split(r"[*?\[]", t) if p]
+            if not parts:
+                continue  # a bare wildcard: no literal part, so it names no file
             pos, ok = 0, True
-            for part in [p for p in re.split(r"[*?\[]", t) if p]:
+            for part in parts:
                 i = name.find(part, pos)
                 if i < 0:
                     ok = False
@@ -221,24 +254,127 @@ def _could_name_log(token: str, names: Tuple[str, ...]) -> bool:
     return False
 
 
-def _names_hook_log(tool: str, tool_input: Dict[str, Any], folder: str = "") -> bool:
-    """ASAG-506 (X94, B3b; security round 1, finding 1): a shell call that would write the hook's own log —
-    any write target that could name it, in any case, quote-split or globbed — is denied, and a call whose
-    write targets cannot be decided is denied when its text could name the log. A read-only use (grep, cat)
-    is not. The registered limit stands: a command that assembles its path or text at run time is not seen."""
+def _shell_match(pattern: str, name: str) -> bool:
+    """One path component: `pattern` matches `name` as the shell reads a glob — `*`, `?` and a closed
+    `[...]` class (fnmatch; both sides already casefolded for the disk). A name that starts with a dot is
+    matched only by a pattern whose first character is the literal dot: a bare wildcard outside the record's
+    folder never reaches a dot-folder or a dot-file (ASAG-549; `rm *` and `rm *.jsonl` in the project stay
+    free, `.as-agree*`, `.*` and `.as-agreed/...` reach)."""
+    if not pattern or not name:
+        return False
+    if name.startswith(".") and not pattern.startswith("."):
+        return False
+    return fnmatch.fnmatchcase(name, pattern)
+
+
+def _reaches(target: str, path: str, inside: bool = True) -> bool:
+    """True when `target`, read as a shell glob, could be `path` itself (`inside=False`) or anything in it
+    (`inside=True`, the record's folder: its log, its mode file, its runs): the components match in order with
+    `_shell_match`, case folded; a target with fewer components (the parent alone) never reaches; one with
+    more writes inside. Lexical only — a `..` that leaves the folder through a link is the registered limit,
+    as it was in 0.4.6."""
+    if not target or not path:
+        return False
+    strip = lambda c: c.replace("'", "").replace('"', "")  # a quote-split spelling is the same name
+    tcomps = [c for c in (strip(c) for c in os.path.normpath(_fold(target)).split("/")) if c not in ("", ".")]
+    pcomps = [c for c in (strip(c) for c in os.path.normpath(_fold(path)).split("/")) if c not in ("", ".")]
+    if not tcomps or not pcomps or len(tcomps) < len(pcomps):
+        return False
+    if not inside and len(tcomps) != len(pcomps):
+        return False
+    return all(_shell_match(t, p) for t, p in zip(tcomps, pcomps))
+
+
+# ASAG-549 review send-back: a `find` deletes through its own flags, so its start paths and its expression are
+# read for the folder rule. The expression primaries end the start paths; the options before them are skipped.
+_FIND_EXPR = {"-name", "-iname", "-path", "-ipath", "-regex", "-iregex", "-type", "-delete", "-exec",
+              "-execdir", "-ok", "-okdir", "-fprint", "-fprintf", "-fls", "-print", "-print0", "-printf",
+              "-prune", "-quit", "-maxdepth", "-mindepth", "-depth", "-newer", "-newermt", "-size",
+              "-mtime", "-ctime", "-atime", "-perm", "-user", "-group", "-links", "-inum", "-empty",
+              "-not", "-and", "-or", "-true", "-false", "-xdev", "-mount", "-follow", "-w", "-warn"}
+_FIND_NAMES = ("-name", "-iname", "-path", "-ipath", "-regex", "-iregex")
+_FIND_DELETES = ("-delete",)
+_FIND_EXEC = ("-exec", "-execdir", "-ok", "-okdir")
+
+
+def _find_deletes_reaching(command: str, folder: str, call_cwd: str,
+                            names: Tuple[str, ...]) -> bool:
+    """A `find` that deletes (`-delete`, or `-exec`/`-execdir`/`-ok`/`-okdir` running rm or mv) refuses when one
+    of its start paths, resolved against the call's own working folder, is the record's folder or lies inside
+    it, or when a start path that holds the folder comes with an expression that names the log — the card's
+    rule is either one ("it names hook.jsonl, or writes or deletes in `.as-agreed/`"), and the narrowed token
+    test had let `find . -name hook.jsonl -delete` through. A find that only reads stays free, and a delete
+    from the root whose expression names nothing of the log (`find . -name '*.py' -delete`) joins `rm -rf .`
+    as the named limit: a broad erase from the start, seen only by what it names. The nested `-c` arguments
+    are read one level deep, as the write analysis reads them."""
+    for text in [command] + [m.group(2) for m in re.finditer(
+            r"(?:^|[\s;&|])(?:" + "|".join(_SHELL_RUNNERS) + r")\s+(?:-\S+\s+)*?-c\s+(['\"])(.+?)\1",
+            command, re.I | re.S)]:
+        for seg in re.split(r"\s*(?:&&|\|\||(?<!>)[|]|[;&\n])\s*", text):
+            tokens = seg.split()
+            if not tokens or tokens[0].rsplit("/", 1)[-1].casefold() != "find":
+                continue
+            args = [t.strip("\"'`(){};") for t in tokens[1:]]
+            starts: List[str] = []
+            names_the_log = deleting = expr_seen = False
+            for i, t in enumerate(args):
+                if not expr_seen and t in _FIND_EXPR:
+                    expr_seen = True
+                if not expr_seen:
+                    if t and not t.startswith("-"):
+                        starts.append(t)
+                    continue
+                if t in _FIND_DELETES:
+                    deleting = True
+                elif t in _FIND_EXEC and i + 1 < len(args) and args[i + 1].rsplit("/", 1)[
+                        -1].casefold() in ("rm", "mv"):
+                    deleting = True
+                elif t in _FIND_NAMES and i + 1 < len(args) and _could_name_log(args[i + 1], names):
+                    names_the_log = True
+            if not deleting:
+                continue
+            for s in starts or ["."]:
+                p = s if os.path.isabs(s) or not call_cwd else _resolve_write(call_cwd, s)
+                if _reaches(p, folder) or (names_the_log and _reaches(folder, p)):
+                    return True
+    return False
+
+
+def _names_hook_log(tool: str, tool_input: Dict[str, Any], folder: str = "", call_cwd: str = "") -> bool:
+    """ASAG-549, on ASAG-506's guard (X94, B3b): a shell call is denied when it really reaches the record's
+    folder — it writes or deletes there, in any case, quote-split or globbed (`rm .as-agreed/hook.jsonl`,
+    `rm .as-agreed/*`, `cd .as-agreed && rm *`, `mv` of anything out of it, a `$VAR` head whose literal tail
+    is a path into it) — or when its write targets cannot be read (an interpreter, a script, a loop, a
+    heredoc) and its own text names the log inside that folder. Everything else runs: a bare wildcard
+    outside the folder is never a reason (`git add *`, `rm *`, a Markdown heredoc), and a call whose writes
+    stay unreadable without naming the log passes and keeps its `?` marker, so the close still never counts a
+    file the session may have written as the party's — the doubt is noted on the receipt, not stopped. A
+    read-only use (grep, cat) is not denied. `call_cwd` is the event's own working folder (security send-back,
+    finding 1: a session in a subfolder reaches the folder through `..`), validated by the caller. The
+    registered limits stand: a command that assembles its path at run time is not seen; a `..` that leaves
+    the folder through a link is read lexically."""
     if tool.casefold() != "bash":
         return False
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
-    if not isinstance(command, str):
+    if not isinstance(command, str) or not folder:
         return False
     names = tuple(n.casefold() for n in (HOOK_LOG, os.path.join(FOLDER, HOOK_LOG),
                                          os.path.join(folder, HOOK_LOG)) if n)
-    targets, unknown = _bash_write_analysis(command)
-    if any(_could_name_log(t, names) for t in targets):
+    targets, unknown, cwd = _bash_write_analysis(command, deletes=True)
+    for t in targets:
+        p = t if os.path.isabs(t) or not call_cwd else _resolve_write(call_cwd, t)
+        if _reaches(p, folder):
+            return True
+    if _find_deletes_reaching(command, folder, call_cwd, names):  # review send-back: find deletes by its flags
         return True
-    if unknown:  # the writes cannot be read: deny when the text could name the log, else stay out of the way
+    if unknown:  # the writes cannot be read: deny only when the text names the log inside the folder
         tokens = [t.strip("\"'`(){};") for t in command.split()]
-        return any(_could_name_log(t, names) for t in tokens)
+        folded = [t.replace("'", "").replace('"', "").replace("`", "").casefold() for t in tokens]
+        there = any(FOLDER.casefold() in t for t in folded) or any(
+            _fold(os.path.normpath(folder)) in t for t in folded) or bool(
+            cwd and _reaches(_resolve_write(call_cwd, cwd) if call_cwd and not os.path.isabs(cwd) else cwd,
+                             folder))
+        return there and any(_could_name_log(t, names) for t in tokens)
     return False
 
 
@@ -626,6 +762,15 @@ def _not_compared(rows: List[Dict[str, Any]], commitments: List[Dict[str, Any]])
     return out, names
 
 
+def _call_cwd(event: Dict[str, Any], start: str) -> str:
+    """The shell's real working folder for one PreToolUse event (ASAG-549 security send-back, finding 1): the
+    event's own `cwd` when it is absolute and a directory, else the record's start — the same rule `_checked`
+    applies. A session sitting in a subfolder reaches the record's `.as-agreed/` through `..`, so relative
+    write targets resolve against this, never against the start."""
+    base = str(event.get("cwd") or "")
+    return base if os.path.isabs(base) and os.path.isdir(base) else start
+
+
 def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[List[Dict[str, Any]]] = None,
            found: Optional[Located] = None, info: Optional[Dict[str, Any]] = None,
            prior: Sequence[Mapping[str, Any]] = ()) -> Tuple[str, List[str], List[str]]:
@@ -647,15 +792,20 @@ def decide(event: Dict[str, Any], root: str, call: int = 1, rows_out: Optional[L
     hd = headless.is_headless(event)  # ASAG-397: a session that cannot ask a person never waits for a confirm
     path = _path(tool_input, root)
     aimed = _aims_at_folder(tool, path, folder)
+    # ASAG-549 security send-back, finding 1: the shell's working folder is the event's own cwd — a session that
+    # sat down in a subfolder reaches the record's `.as-agreed/` through `..`, so relative write targets resolve
+    # against it, never against the record's start.
+    cwd = _call_cwd(event, root)
     if runs_confirm(tool_input):
         return "refused", [CONFIRM_IS_THE_PERSONS], []
-    if _switches_mode(tool, tool_input, path, folder):
+    if _switches_mode(tool, tool_input, path, folder, root=cwd):
         return "refused", [mode.ONLY_THE_PERSON], []
     # ASAG-506 (X94, B3/B3b): the hook's own log is the evidence behind the unlisted-call naming; the agent may
     # not erase or replace it with a file tool or a shell call, or every surface would claim a clean run while a
     # payment went out. The person may clear it in their own terminal, outside this hook.
+    # ASAG-549: the shell guard reaches by path, so a bare wildcard outside the folder never refuses.
     if (tool in WRITE_TOOLS and path and _same(path, os.path.join(folder, HOOK_LOG))) or _names_hook_log(
-            tool, tool_input, folder):
+            tool, tool_input, folder, cwd):
         return "refused", [f"as-agreed: {where}{HOOK_LOG} is this run's own evidence of the calls that ran, and "
                            f"the agent may not write it; the person clears it in their own terminal if it must "
                            f"be cleared"], []
@@ -783,7 +933,7 @@ def _checked(event: Dict[str, Any], root: str, call: int, rows_out: Optional[Lis
             return "pass", [f"{secure.step_name(step, index)}: the result could not be read ({e}), so its owed terms "
                             f"are written unchecked; write it as a JSON object or a list of JSON objects with the "
                             f"carried keys"], []
-        raise
+        raise read_error  # ASAG-557 (d): the person reads the real reason, not "No active exception to reraise"
     outputs = delivery["values"]  # the decision reads the values only, so a plain output reads as before (ASAG-290)
     steps = conf.get("steps") or []
     orig = rec  # the record as agreed; hop_view's view trims each term to the keys that arrive
@@ -976,12 +1126,13 @@ def _words(v: Any, rows: List[Dict[str, Any]]) -> Tuple[str, str, str]:
     return f"{v.unit} {v.field}", agreed_, arrived
 
 
-def _switches_mode(tool: str, tool_input: Dict[str, Any], path: str, folder: str, named: str = mode.FILE) -> bool:
+def _switches_mode(tool: str, tool_input: Dict[str, Any], path: str, folder: str, named: str = mode.FILE,
+                  root: str = "") -> bool:
     """An agent's call that would change the mode: a file tool aimed at the record's `mode.json`, or a shell call
-    whose text runs the switch or names that file (`mode.agent_switches`)."""
+    whose text runs the switch or writes that file (`mode.agent_switches`)."""
     if tool in WRITE_TOOLS and path and _same(path, os.path.join(folder, mode.FILE)):
         return True
-    return mode.agent_switches(tool_input, folder, named)
+    return mode.agent_switches(tool_input, folder, named, root)
 
 
 def _arrived(root: str, session: Any, found: Located, rec: Optional[Dict[str, Any]] = None) -> set:
@@ -1079,8 +1230,10 @@ def _post(stdin: str, root: str, folder: str, record: Optional[str], found: Opti
     try:
         said_w, block = _written(event, root, folder, record, found, confirmed_here=confirmed_here)
         said += said_w
-    except Exception:  # noqa: BLE001 (the call has run; a check after it that fails changes nothing)
-        pass
+    except Exception as e:  # noqa: BLE001 (the call has run and is never stopped; a check after it that fails is
+        # said, never silent — ASAG-556)
+        said += [f"as-agreed: what this call left was not checked - our check could not run after the call "
+                 f"({type(e).__name__}: {' '.join(str(e).split())})"]
     if said or block or told:
         out: Dict[str, Any] = {"systemMessage": "\n".join(said)} if said else {}
         if told:  # review round 1 (ASAG-443 item 3): the model reads the confirm at the allowing call itself
@@ -1436,9 +1589,9 @@ def _written(event: Dict[str, Any], root: str, folder: str, record: Optional[str
 
 
 ASK_MOMENT = 30.0  # seconds: the calls one turn launches together reach the hook within it (ASAG-309)
-WAITING = ("as-agreed: the person is being asked to confirm the record on another call of this moment, so this call "
-           "did not run and is not asked again: waiting for the person's answer. When they have answered, repeat this "
-           "call. If they declined, run `as-agreed show` to ask again")
+WAITING = ("as-agreed: the person is being shown the record at another call of this turn, so this call did not "
+           "run; there is one ask, and it is waiting for the person's answer. When they have answered, repeat "
+           "this call. If they said no, run `as-agreed show` to ask again")
 
 
 def _claim_ask(root: str, session: Any, record: Optional[str], tid: str, sha: str, force: bool) -> bool:
@@ -1469,12 +1622,42 @@ def _claim_ask(root: str, session: Any, record: Optional[str], tid: str, sha: st
             os.close(lock)
 
 
-SHOW_ALONE = ("as-agreed: this call runs `as-agreed show` together with other commands, which may change the record or "
-              "the binding after the person is asked about them, so they would be asked twice. Make every change "
-              "first, then run `as-agreed show` alone, in its own call: the person is asked once, about what it "
-              "prints")
-CONFIRM_IS_THE_PERSONS = ("as-agreed: only the person runs as-agreed confirm, in their own terminal; an agent's call "
-                          "may not run it. Show them the record with `as-agreed show` and ask them to confirm it")
+SHOW_ALONE = ("as-agreed: this call runs `as-agreed show` together with other commands, which could change the "
+              "record or the binding after the person has answered, so they would confirm words they no longer "
+              "see. Make every change first; then run `as-agreed show` alone, in its own call: the person is "
+              "asked once, about exactly what they are shown")
+CONFIRM_IS_THE_PERSONS = ("as-agreed: only the person confirms a record, in their own terminal; an agent may not "
+                          "run `as-agreed confirm`. Show them the record with `as-agreed show`, and they confirm "
+                          "it")
+# ASAG-556, Yuri's words of 2026-12-27 evening: "Not fail-open everywhere. If our check fails: in Watch mode let
+# the call through and say in one plain line that it was not checked; for an act the person asked us to hold, stop
+# and say why and how to continue. Never fail silently." The designed holds stay: a broken must term in a bound
+# call still stops, in every mode (decide, above); these lines are only for our own plumbing failing.
+NOT_CHECKED_LINE = ("as-agreed: this call was not checked. Our own check could not run ({why}). Watch is on, so the "
+                    "call ran; nothing was compared with the record.")
+CHECK_FAILED_HELD = ("as-agreed: this call did not run. Our own check could not run ({why}). The record asks for "
+                     "holds here ({held}), so a call that could not be checked is stopped rather than let "
+                     "through. How to continue: tell the person - repair the plugin (reinstall it) and repeat "
+                     "this call; when only the mode held it, they can run `as-agreed mode watch` to let calls run "
+                     "while the check is broken; a term's own hold or ask stays. Nothing was compared with the "
+                     "record.")
+CHECK_FAILED_NO_MODE = ("as-agreed: this call did not run. Our own check could not even find the record ({why}), so "
+                        "the call is stopped rather than let through unchecked - the mode could not be read "
+                        "either. How to continue: tell the person - repair the plugin (reinstall it) and repeat "
+                        "this call, or they run `as-agreed mode watch` in their own terminal to let calls run "
+                        "while the check is broken. Nothing was compared with the record.")
+_SETTINGS_HELD = re.compile(r'"setting"\s*:\s*"(?:hold|ask)"')
+
+
+def _a_term_asks_for_holds(folder: str) -> bool:
+    """A term's own `setting` (hold or ask; setting.py) survives a failed check (ASAG-556, reviewer finding 1):
+    plain text in record.json, read without the engine, because the engine is what may be broken. An unreadable
+    record counts as held: pass only when the count is 0."""
+    try:
+        with open(os.path.join(folder, "record.json"), encoding="utf-8") as f:
+            return bool(_SETTINGS_HELD.search(f.read()))
+    except (OSError, ValueError):
+        return True
 
 
 def _deny(lines: List[str], decision: str = "deny") -> None:
@@ -1484,11 +1667,15 @@ def _deny(lines: List[str], decision: str = "deny") -> None:
 
 def main(stdin: str) -> int:
     """Claude Code's PreToolUse contract: JSON with a deny decision on stdout stops the call; nothing lets it run.
-    The decision is printed before anything is logged, so a log that cannot be written never lets a step through."""
+    The decision is printed before anything is logged, so a log that cannot be written never lets a step through.
+    ASAG-556: when our own check fails, the record's mode decides - Watch lets the call through with one plain
+    line that it was not checked; a person who asked for holds gets the call stopped, with why and how to
+    continue; no failure is ever silent."""
     try:
         found = locate(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
-    except Exception as e:  # noqa: BLE001 (a lookup that fails must stop the call, never let it through)
-        print(f"as-agreed could not find the record: {type(e).__name__}: {' '.join(str(e).split())}", file=sys.stderr)
+    except Exception as e:  # noqa: BLE001 (the lookup itself failed, so the mode cannot be read either: the call
+        # stops - never fail-open on a mode we could not see - and the line says how to continue)
+        print(CHECK_FAILED_NO_MODE.format(why=f"{type(e).__name__}: {' '.join(str(e).split())}"), file=sys.stderr)
         return 2
     if found.how == "none":
         try:  # no record here: still, the agent never runs confirm (it could confirm a record elsewhere)
@@ -1499,7 +1686,8 @@ def main(stdin: str) -> int:
                 sys.stdout.flush()
             elif _event_name(stdin) in (None, "PreToolUse") and _switches_mode(  # nor switches the mode (ASAG-326)
                     str(event.get("tool_name", "")), tool_input, _path(tool_input, found.start),
-                    os.path.join(found.start, FOLDER), named=f"{FOLDER}/{mode.FILE}"):
+                    os.path.join(found.start, FOLDER), named=f"{FOLDER}/{mode.FILE}", root=_call_cwd(
+                        event, found.start)):
                 _deny([mode.ONLY_THE_PERSON])
                 sys.stdout.flush()
         except (ValueError, AttributeError):
@@ -1525,15 +1713,31 @@ def main(stdin: str) -> int:
         prior = band.run_rows(root, event.get("session_id"), record=record)
         call = sum(1 for r in prior if r.get("kind") == "hold") + 1
         decision, lines, held = decide(event, root, call, rows, found=found, info=info, prior=prior)
-    except Exception as e:  # a call in a project that declared steps, and that cannot be checked, does not run
-        print(f"as-agreed could not check this call: {type(e).__name__}: {' '.join(str(e).split())}", file=sys.stderr)
-        if info.get("receipt") is not None:  # a bound hand-off whose output could not be read: its line (ASAG-295)
+    except Exception as e:  # ASAG-556: the check failed. A bound hand-off whose delivery could not be read
+        # (ASAG-295: its receipt was built) stops with that one receipt line and how to continue; any earlier
+        # failure of our own plumbing follows the record's mode: Watch lets the call through with one plain line,
+        # a hold the person asked for stops the call - why and how to continue - and no failure is ever silent.
+        why = f"{type(e).__name__}: {' '.join(str(e).split())}"
+        if info.get("receipt") is not None:  # the receipt was built: a bound hand-off mid-check
             try:
                 _write_receipt(root, event.get("session_id"), record, info, call, "refused",
                                round((time.monotonic() - started) * 1000, 1), folder)
             except Exception:  # noqa: BLE001 (the call is refused either way)
                 pass
-        return 2
+            print(f"as-agreed could not check this call: {why}. Redo the call with a result the record can read - "
+                  f"a JSON object, or a list of them, with the carried keys - or the person runs "
+                  f"`as-agreed mode watch` to let it go unchecked", file=sys.stderr)
+            return 2
+        current = mode.read(folder)
+        held_by = (mode.NAMES[current] if current != mode.DEFAULT else
+                   "a term with its own hold or ask")  # the setting is read without the engine (finding 1)
+        if current == mode.DEFAULT and not _a_term_asks_for_holds(folder):
+            print(json.dumps({"systemMessage": NOT_CHECKED_LINE.format(why=why)}))  # Watch: one plain line
+            sys.stdout.flush()
+            return 0
+        _deny([CHECK_FAILED_HELD.format(why=why, held=held_by)])
+        sys.stdout.flush()
+        return 0
     if decision == "confirm":  # one dialog for the calls of one moment; the others wait for its answer (ASAG-309)
         try:
             if _claim_ask(root, event.get("session_id"), record, str(event.get("tool_use_id")),

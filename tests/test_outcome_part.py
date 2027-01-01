@@ -175,8 +175,10 @@ class S2Reasons(unittest.TestCase):
             if r.get("kind") == "verdict" and r["unit"] == "currency" and r["link"] == "Write#2@1":
                 r.update(drift_class=None, undecided="ESCALATED", reason="x" * 400)
         t = part_rows(rs)
-        # 0.4.0 ASAG-427: the two faithful self-reported keeps join it, unchecked, not proven
-        self.assertIn("Code could not decide · 3", t)
+        # 0.4.0 ASAG-427: the two faithful self-reported keeps join it, unchecked, not proven; ASAG-544 (C1):
+        # they are their own group — compared at every step, proved by the agent's own words
+        self.assertIn("Compared, not measured · 2", t)
+        self.assertIn("Code could not decide · 1", t)
         line = re.search(r"currency: code could not decide it at hand-off 2 \(pay\): (x+)", t)
         self.assertIsNotNone(line)
         self.assertLessEqual(len(line.group(1)), 160)
